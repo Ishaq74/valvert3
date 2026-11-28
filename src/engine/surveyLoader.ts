@@ -1,0 +1,900 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { SeasonId } from '../types/game';
+import {
+  attachRoofSeasonShader,
+  attachTerrainMicroDetail,
+  type SeasonUniforms,
+  synthesizeSeynodGround,
+} from './groundSynthesizer';
+import {
+  createBuildingFacadeTexture,
+  createPlasterWallTexture,
+  createRoofTexture,
+  createSoftShadowTexture,
+} from './skyDome';
+
+export interface RawSurveyData {
+  H: string;
+  T?: string;
+  B: string;
+  R: number;
+  M: string;
+  TR: string;
+  start: [number, number];
+  benches: Array<[number, number, number]>;
+  door: [number, number];
+  wp: Array<[number, number]>;
+  adj: number[][];
+}
+
+export interface BenchSpot {
+  id: string;
+  x: number;
+  z: number;
+  ry: number;
+}
+
+export interface LampSpot {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface SeynodWorldData {
+  km: number;
+  kv: number;
+  hw: number;
+  rr: number;
+  cel: number;
+  getHeight: (x: number, z: number) => number;
+  isBlocked: (x: number, z: number) => boolean;
+  benches: BenchSpot[];
+  lamps: LampSpot[];
+  aptDoor: { x: number; z: number; exitX: number; exitZ: number; exitYaw: number };
+  schoolDoor: { x: number; z: number; exitX: number; exitZ: number; exitYaw: number };
+  startPos: { x: number; z: number; yaw: number };
+  waypoints: Array<[number, number]>;
+  adj: number[][];
+  minimapCanvas: HTMLCanvasElement;
+  shadowTexture: THREE.CanvasTexture;
+  exteriorGroup: THREE.Group;
+  applySeason: (season: SeasonId) => void;
+  setLampGlow: (nightFactor: number) => void;
+  dispose: () => void;
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function seededRand(seedRef: { v: number }): number {
+  let t = (seedRef.v = (seedRef.v + 0x6d2b79f5) | 0);
+  t = Math.imul(t ^ (t >>> 15), 1 | t);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/**
+ * Canopée organique optimisée (~60 triangles par arbre au lieu de 320),
+ * avec dégradé lumineux vertical précalculé en vertexColors.
+ */
+function buildOrganicCanopyGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const specs: Array<[number, number, number, number]> = [
+    [0, 0.25, 0, 2.05],
+    [-1.02, -0.28, 0.68, 1.44],
+    [1.06, -0.22, -0.62, 1.38],
+  ];
+  for (const [cx, cy, cz, r] of specs) {
+    const g = new THREE.IcosahedronGeometry(r, 0);
+    const pos = g.attributes.position;
+    const cols = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const wobble = 1 + Math.sin(vx * 1.9 + vz * 1.5) * 0.13;
+      const py = vy * 0.88 + cy;
+      pos.setXYZ(i, vx * wobble + cx, py, vz * wobble + cz);
+      const shade = Math.max(0.68, Math.min(1.06, 0.84 + py * 0.1));
+      cols[i * 3] = shade;
+      cols[i * 3 + 1] = shade;
+      cols[i * 3 + 2] = shade;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  return merged;
+}
+
+function freezeStatic(obj: THREE.Object3D): void {
+  obj.updateMatrix();
+  obj.matrixAutoUpdate = false;
+}
+
+export async function loadSeynodWorld(): Promise<SeynodWorldData> {
+  const response = await fetch('/data/seynod-survey.json');
+  if (!response.ok) {
+    throw new Error(`Impossible de charger le relevé de Seynod (${response.status})`);
+  }
+  const D = (await response.json()) as RawSurveyData;
+
+  const KM = 2.8;
+  const KV = 1.6;
+  const HW = 161;
+  const H8 = decodeBase64Bytes(D.H);
+  const hz = (i: number, j: number): number => (H8[j * HW + i] / 15) * KV;
+  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+  const getHeight = (X: number, Z: number): number => {
+    const x = clamp(X / KM + 80, 0, 159.999);
+    const y = clamp(-Z / KM + 80, 0, 159.999);
+    const i = x | 0;
+    const j = y | 0;
+    const fx = x - i;
+    const fy = y - j;
+    return (
+      (hz(i, j) * (1 - fx) + hz(i + 1, j) * fx) * (1 - fy) +
+      (hz(i, j + 1) * (1 - fx) + hz(i + 1, j + 1) * fx) * fy
+    );
+  };
+
+  const RR = D.R;
+  const CEL = 160 / RR;
+  const mk = decodeBase64Bytes(D.M);
+  const BL = new Uint8Array(RR * RR);
+  for (let i = 0; i < RR * RR; i++) {
+    BL[i] = (mk[i >> 3] >> (7 - (i & 7))) & 1;
+  }
+
+  const cellOf = (X: number, Z: number): number => {
+    const i = Math.floor((X / KM + 80) / CEL);
+    const j = Math.floor((80 + Z / KM) / CEL);
+    return i < 0 || j < 0 || i >= RR || j >= RR ? -1 : j * RR + i;
+  };
+
+  const isBlocked = (X: number, Z: number): boolean => {
+    const c = cellOf(X, Z);
+    return c < 0 || BL[c] === 1;
+  };
+
+  // Coordonnées clés du relevé réel
+  const benches: BenchSpot[] = D.benches.map((b, idx) => ({
+    id: `bench-${idx}`,
+    x: b[0] * KM,
+    z: -b[1] * KM,
+    ry: b[2],
+  }));
+
+  const waypoints: Array<[number, number]> = D.wp.map((p) => [p[0] * KM, -p[1] * KM]);
+
+  const startX = D.start[0] * KM;
+  const startZ = -D.start[1] * KM;
+  const startYaw = benches.length
+    ? Math.atan2(-(benches[0].x - startX), -(benches[0].z - startZ))
+    : Math.PI;
+
+  const aptX = D.door[0] * KM;
+  const aptZ = -D.door[1] * KM;
+  const aptFaceYaw = Math.atan2(startX - aptX, startZ - aptZ);
+  const aptExitX = aptX + Math.sin(aptFaceYaw) * 3.2;
+  const aptExitZ = aptZ + Math.cos(aptFaceYaw) * 3.2;
+
+  const schoolX = 60.8;
+  const schoolZ = -81.9;
+  const schoolFaceYaw = -Math.PI / 2;
+  const schoolExitX = 57.8;
+  const schoolExitZ = -81.9;
+
+  // Décodage préalable des bâtiments et arbres pour synthèse propre du sol + minimap
+  const rawB = decodeBase64Bytes(D.B);
+  const qB = new Int16Array(rawB.buffer, rawB.byteOffset, rawB.byteLength / 2);
+  const bVertCount = qB.length / 3;
+  const bPositions = new Float32Array(qB.length);
+  for (let i = 0; i < bVertCount; i++) {
+    bPositions[i * 3] = (qB[i * 3] / 100) * KM;
+    bPositions[i * 3 + 1] = (qB[i * 3 + 2] / 100 - 1) * KV;
+    bPositions[i * 3 + 2] = (-qB[i * 3 + 1] / 100) * KM;
+  }
+
+  const rawTr = decodeBase64Bytes(D.TR);
+  const qTr = new Int16Array(rawTr.buffer, rawTr.byteOffset, rawTr.byteLength / 2);
+  const treeCount = qTr.length / 3;
+  const treeCoords: Array<{ x: number; z: number; kind: number }> = [];
+  for (let i = 0; i < treeCount; i++) {
+    const x = (qTr[i * 3] / 100) * KM;
+    const z = (-qTr[i * 3 + 1] / 100) * KM;
+    treeCoords.push({ x, z, kind: qTr[i * 3 + 2] });
+    const c = cellOf(x, z);
+    if (c >= 0) BL[c] = 1;
+  }
+
+  const exteriorGroup = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+  const shadowTexture = createSoftShadowTexture();
+  disposables.push(shadowTexture);
+
+  // 1. Sol réel synthétisé depuis le relevé + micro-détail procédural monde (net à courte distance)
+  const { groundTexture, minimapCanvas } = synthesizeSeynodGround({
+    km: KM,
+    rr: RR,
+    blockedMask: BL,
+    buildingCoords: bPositions,
+    treeCoords,
+    benches,
+    waypoints,
+    adj: D.adj,
+    startPos: { x: startX, z: startZ },
+    aptDoor: { x: aptX, z: aptZ, exitX: aptExitX, exitZ: aptExitZ },
+    schoolDoor: { x: schoolX, z: schoolZ, exitX: schoolExitX, exitZ: schoolExitZ },
+    getHeight,
+  });
+
+  const STEP = 2;
+  const GW = Math.floor((HW - 1) / STEP) + 1; // 81x81 = 12 800 tris au lieu de 51 200 (physique getHeight reste à 161x161)
+  const terrainPos = new Float32Array(GW * GW * 3);
+  const terrainUv = new Float32Array(GW * GW * 2);
+  const terrainIdx: number[] = [];
+  for (let gj = 0; gj < GW; gj++) {
+    const j = gj * STEP;
+    for (let gi = 0; gi < GW; gi++) {
+      const i = gi * STEP;
+      const n = gj * GW + gi;
+      terrainPos[n * 3] = (i - 80) * KM;
+      terrainPos[n * 3 + 1] = hz(i, j);
+      terrainPos[n * 3 + 2] = -(j - 80) * KM;
+      terrainUv[n * 2] = i / 160;
+      terrainUv[n * 2 + 1] = j / 160;
+      if (gi < GW - 1 && gj < GW - 1) {
+        terrainIdx.push(n, n + 1, n + GW, n + 1, n + GW + 1, n + GW);
+      }
+    }
+  }
+  const terrainGeo = new THREE.BufferGeometry();
+  terrainGeo.setAttribute('position', new THREE.BufferAttribute(terrainPos, 3));
+  terrainGeo.setAttribute('uv', new THREE.BufferAttribute(terrainUv, 2));
+  terrainGeo.setIndex(terrainIdx);
+  terrainGeo.computeVertexNormals();
+
+  const seasonUniforms: SeasonUniforms = {
+    uSnowFactor: { value: 0 },
+    uSpringLush: { value: 0 },
+    uSummerWarm: { value: 0 },
+  };
+
+  const terrainMat = new THREE.MeshLambertMaterial({ map: groundTexture });
+  attachTerrainMicroDetail(terrainMat, seasonUniforms);
+  const terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  freezeStatic(terrainMesh);
+  exteriorGroup.add(terrainMesh);
+  disposables.push(terrainGeo, terrainMat, groundTexture);
+
+  // 2. Bâtiments réels de Seynod : regroupement par bâtiment connexe (Union-Find),
+  // séparation façades multi-étages / annexes enduites / toitures, zéro damier arbitraire
+  {
+    const triCount = (bVertCount / 3) | 0;
+
+    // Union-Find sur sommets 2D quantifiés pour regrouper les triangles d'un même bâtiment
+    const parent = new Int32Array(triCount);
+    for (let i = 0; i < triCount; i++) parent[i] = i;
+    const find = (x: number): number => {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    };
+    const union = (a: number, b: number) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent[rb] = ra;
+    };
+
+    const vertToTri = new Map<number, number>();
+    for (let t = 0; t < triCount; t++) {
+      for (let k = 0; k < 3; k++) {
+        const vi = t * 3 + k;
+        const key = ((qB[vi * 3] + 32768) << 16) | (qB[vi * 3 + 1] + 32768);
+        const prev = vertToTri.get(key);
+        if (prev !== undefined) union(t, prev);
+        else vertToTri.set(key, t);
+      }
+    }
+
+    interface BldgBounds {
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      minZ: number;
+      maxZ: number;
+      hash: number;
+    }
+    const clusterStats = new Map<number, BldgBounds>();
+    for (let t = 0; t < triCount; t++) {
+      const r = find(t);
+      let st = clusterStats.get(r);
+      if (!st) {
+        const qx = qB[t * 9];
+        const qy = qB[t * 9 + 1];
+        const h = Math.abs(Math.imul(qx + 37, 73856093) ^ Math.imul(qy + 19, 19349663));
+        st = {
+          minX: 1e9,
+          maxX: -1e9,
+          minY: 1e9,
+          maxY: -1e9,
+          minZ: 1e9,
+          maxZ: -1e9,
+          hash: h,
+        };
+        clusterStats.set(r, st);
+      }
+      for (let k = 0; k < 3; k++) {
+        const idx = (t * 3 + k) * 3;
+        const px = bPositions[idx];
+        const py = bPositions[idx + 1];
+        const pz = bPositions[idx + 2];
+        if (px < st.minX) st.minX = px;
+        if (px > st.maxX) st.maxX = px;
+        if (py < st.minY) st.minY = py;
+        if (py > st.maxY) st.maxY = py;
+        if (pz < st.minZ) st.minZ = pz;
+        if (pz > st.maxZ) st.maxZ = pz;
+      }
+    }
+
+    const wallPos: number[] = [];
+    const wallCol: number[] = [];
+    const wallUv: number[] = [];
+    const plasterPos: number[] = [];
+    const plasterCol: number[] = [];
+    const plasterUv: number[] = [];
+    const roofPos: number[] = [];
+    const roofCol: number[] = [];
+    const roofUv: number[] = [];
+
+    const facadePalette: Array<[number, number, number]> = [
+      [0.95, 0.92, 0.87], // Enduit savoyard crème
+      [0.90, 0.87, 0.81], // Pierre calcaire claire
+      [0.89, 0.84, 0.76], // Ocre doux
+      [0.87, 0.88, 0.89], // Béton clair minéral
+      [0.88, 0.89, 0.85], // Sauge très pâle
+    ];
+
+    const roofPalette: Array<[number, number, number]> = [
+      [0.54, 0.35, 0.29], // Tuile terre cuite
+      [0.44, 0.45, 0.49], // Ardoise / zinc savoyard
+      [0.57, 0.54, 0.49], // Toit-terrasse gravillonné
+    ];
+
+    for (let t = 0; t < triCount; t++) {
+      const i0 = t * 9;
+      const x0 = bPositions[i0];
+      const y0 = bPositions[i0 + 1];
+      const z0 = bPositions[i0 + 2];
+      const x1 = bPositions[i0 + 3];
+      const y1 = bPositions[i0 + 4];
+      const z1 = bPositions[i0 + 5];
+      const x2 = bPositions[i0 + 6];
+      const y2 = bPositions[i0 + 7];
+      const z2 = bPositions[i0 + 8];
+
+      const ux = x1 - x0;
+      const uy = y1 - y0;
+      const uz = z1 - z0;
+      const vx = x2 - x0;
+      const vy = y2 - y0;
+      const vz = z2 - z0;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+
+      const st = clusterStats.get(find(t))!;
+      const clusterHash = st.hash;
+
+      if (Math.abs(ny) > 0.48) {
+        const rc = roofPalette[clusterHash % roofPalette.length];
+        const shade = 0.92 + (clusterHash % 5) * 0.025;
+        roofPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+        for (let k = 0; k < 3; k++) {
+          const px = k === 0 ? x0 : k === 1 ? x1 : x2;
+          const pz = k === 0 ? z0 : k === 1 ? z1 : z2;
+          roofCol.push(rc[0] * shade, rc[1] * shade, rc[2] * shade);
+          roofUv.push(px * 0.14, pz * 0.14);
+        }
+      } else {
+        const fc = facadePalette[clusterHash % facadePalette.length];
+        const hLen = Math.hypot(nx, nz) || 1;
+        const tx = -nz / hLen;
+        const tz = nx / hLen;
+
+        const relH = st.maxY - st.minY;
+        const minSpan = Math.min(st.maxX - st.minX, st.maxZ - st.minZ);
+        const triMinY = Math.min(y0, y1, y2);
+        const triMaxY = Math.max(y0, y1, y2);
+        const isMultiStory = relH >= 4.5 && minSpan >= 3.0 && triMaxY - triMinY >= 2.2;
+
+        const verts: Array<[number, number, number]> = [
+          [x0, y0, z0],
+          [x1, y1, z1],
+          [x2, y2, z2],
+        ];
+
+        if (isMultiStory) {
+          wallPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+          for (const [px, py, pz] of verts) {
+            const gh = getHeight(px, pz);
+            const relY = py - gh;
+            const ao = clamp(0.78 + relY * 0.06, 0.78, 1.0);
+            const plinth = relY < 2.2 ? 0.92 : 1.0;
+            wallCol.push(fc[0] * ao * plinth, fc[1] * ao * plinth, fc[2] * ao * plinth);
+            // 1 unité V = 3,1 m d'étage, aligné sur la base réelle de la face pour ne jamais couper une fenêtre
+            wallUv.push((px * tx + pz * tz) * 0.125, (py - triMinY) / 3.1);
+          }
+        } else {
+          plasterPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
+          for (const [px, py, pz] of verts) {
+            const gh = getHeight(px, pz);
+            const relY = py - gh;
+            const ao = clamp(0.8 + relY * 0.05, 0.8, 1.0);
+            plasterCol.push(fc[0] * ao * 0.95, fc[1] * ao * 0.95, fc[2] * ao * 0.95);
+            plasterUv.push((px * tx + pz * tz) * 0.18, (py - st.minY) * 0.18);
+          }
+        }
+      }
+    }
+
+    const facadeTex = createBuildingFacadeTexture();
+    const plasterTex = createPlasterWallTexture();
+    const roofTex = createRoofTexture();
+
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+    wallGeo.setAttribute('color', new THREE.Float32BufferAttribute(wallCol, 3));
+    wallGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2));
+    wallGeo.computeVertexNormals();
+
+    const wallMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      map: facadeTex,
+    });
+    const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+    freezeStatic(wallMesh);
+    exteriorGroup.add(wallMesh);
+
+    const plasterGeo = new THREE.BufferGeometry();
+    plasterGeo.setAttribute('position', new THREE.Float32BufferAttribute(plasterPos, 3));
+    plasterGeo.setAttribute('color', new THREE.Float32BufferAttribute(plasterCol, 3));
+    plasterGeo.setAttribute('uv', new THREE.Float32BufferAttribute(plasterUv, 2));
+    plasterGeo.computeVertexNormals();
+
+    const plasterMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      map: plasterTex,
+    });
+    const plasterMesh = new THREE.Mesh(plasterGeo, plasterMat);
+    freezeStatic(plasterMesh);
+    exteriorGroup.add(plasterMesh);
+
+    const roofGeo = new THREE.BufferGeometry();
+    roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3));
+    roofGeo.setAttribute('color', new THREE.Float32BufferAttribute(roofCol, 3));
+    roofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roofUv, 2));
+    roofGeo.computeVertexNormals();
+
+    const roofMat = new THREE.MeshLambertMaterial({
+      vertexColors: true,
+      map: roofTex,
+    });
+    attachRoofSeasonShader(roofMat, seasonUniforms);
+    const roofMesh = new THREE.Mesh(roofGeo, roofMat);
+    freezeStatic(roofMesh);
+    exteriorGroup.add(roofMesh);
+
+    disposables.push(
+      wallGeo,
+      wallMat,
+      facadeTex,
+      plasterGeo,
+      plasterMat,
+      plasterTex,
+      roofGeo,
+      roofMat,
+      roofTex,
+    );
+  }
+
+  // 3. Arbres naturels organiques (~60 tris/arbre) + buissons de sous-bois instanciés
+  let crownsInstanced: THREE.InstancedMesh | null = null;
+  let shrubsInstanced: THREE.InstancedMesh | null = null;
+  const shrubTreeKinds: number[] = [];
+  {
+    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.28, 4.1, 6);
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x563f2a });
+    const crownGeo = buildOrganicCanopyGeometry();
+    const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
+    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+    crownsInstanced = crowns;
+
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    const pal = [0x937236, 0x457338, 0x315936];
+    const seed = { v: 7 };
+
+    const shrubPositions: Array<{ x: number; z: number; s: number; c: number; kind: number }> = [];
+
+    for (let i = 0; i < treeCount; i++) {
+      const tr = treeCoords[i];
+      const s = 0.78 + seededRand(seed) * 0.56;
+      const rot = seededRand(seed) * Math.PI * 2;
+      const y = getHeight(tr.x, tr.z);
+
+      dummy.position.set(tr.x, y + 1.95 * s, tr.z);
+      dummy.rotation.set(0, rot, 0);
+      dummy.scale.set(s, s, s);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(tr.x, y + 4.95 * s, tr.z);
+      dummy.rotation.set(0, rot + 0.5, 0);
+      dummy.scale.set(s * 0.98, s * (0.9 + seededRand(seed) * 0.24), s * 0.98);
+      dummy.updateMatrix();
+      crowns.setMatrixAt(i, dummy.matrix);
+      crowns.setColorAt(i, color.setHex(pal[tr.kind] ?? pal[1]));
+
+      if (i % 3 === 0) {
+        const ang = seededRand(seed) * Math.PI * 2;
+        const dist = 1.6 + seededRand(seed) * 1.6;
+        const bx = tr.x + Math.cos(ang) * dist;
+        const bz = tr.z + Math.sin(ang) * dist;
+        shrubPositions.push({
+          x: bx,
+          z: bz,
+          s: 0.65 + seededRand(seed) * 0.55,
+          c: tr.kind === 0 ? 0x6c6d36 : 0x3d6634,
+          kind: tr.kind,
+        });
+      }
+    }
+
+    trunks.instanceMatrix.needsUpdate = true;
+    crowns.instanceMatrix.needsUpdate = true;
+    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    trunks.computeBoundingSphere();
+    crowns.computeBoundingSphere();
+
+    freezeStatic(trunks);
+    freezeStatic(crowns);
+    exteriorGroup.add(trunks, crowns);
+    disposables.push(trunkGeo, trunkMat, crownGeo, crownMat);
+
+    if (shrubPositions.length > 0) {
+      const shrubGeo = new THREE.DodecahedronGeometry(0.75, 0);
+      shrubGeo.scale(1.2, 0.72, 1.15);
+      const shrubMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubPositions.length);
+      shrubsInstanced = shrubs;
+      shrubPositions.forEach((sb, idx) => {
+        shrubTreeKinds.push(sb.kind);
+        const sy = getHeight(sb.x, sb.z);
+        dummy.position.set(sb.x, sy + 0.35 * sb.s, sb.z);
+        dummy.rotation.set(0, idx * 1.1, 0);
+        dummy.scale.setScalar(sb.s);
+        dummy.updateMatrix();
+        shrubs.setMatrixAt(idx, dummy.matrix);
+        shrubs.setColorAt(idx, color.setHex(sb.c));
+      });
+      shrubs.instanceMatrix.needsUpdate = true;
+      if (shrubs.instanceColor) shrubs.instanceColor.needsUpdate = true;
+      shrubs.computeBoundingSphere();
+      freezeStatic(shrubs);
+      exteriorGroup.add(shrubs);
+      disposables.push(shrubGeo, shrubMat);
+    }
+  }
+
+  // 4. Bancs du parc fusionnés en 2 géométries statiques + ombres instanciées (3 draw calls)
+  {
+    const woodGeos: THREE.BufferGeometry[] = [];
+    const ironGeos: THREE.BufferGeometry[] = [];
+    const benchShadowGeo = new THREE.PlaneGeometry(2.2, 1.1);
+    const benchShadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTexture,
+      transparent: true,
+      depthWrite: false,
+    });
+    const benchShadows = new THREE.InstancedMesh(benchShadowGeo, benchShadowMat, benches.length);
+
+    const mat4 = new THREE.Matrix4();
+    const rotMat = new THREE.Matrix4();
+    const dummy = new THREE.Object3D();
+
+    const plankSpecs: Array<[number, number, number, number, number, number]> = [
+      [1.65, 0.06, 0.16, 0, 0.45, -0.15],
+      [1.65, 0.06, 0.16, 0, 0.45, 0.04],
+      [1.65, 0.06, 0.16, 0, 0.45, 0.22],
+      [1.65, 0.22, 0.05, 0, 0.72, -0.22],
+      [1.65, 0.16, 0.05, 0, 0.92, -0.22],
+    ];
+    const ironSpecs: Array<[number, number, number, number, number, number]> = [
+      [0.07, 0.45, 0.44, -0.7, 0.22, 0.02],
+      [0.07, 0.45, 0.44, 0.7, 0.22, 0.02],
+    ];
+
+    benches.forEach((b, idx) => {
+      const by = getHeight(b.x, b.z);
+      rotMat.makeRotationY(b.ry);
+
+      for (const [w, h, d, px, py, pz] of plankSpecs) {
+        const g = new THREE.BoxGeometry(w, h, d);
+        mat4.makeTranslation(px, py, pz).premultiply(rotMat);
+        mat4.elements[12] += b.x;
+        mat4.elements[13] += by;
+        mat4.elements[14] += b.z;
+        g.applyMatrix4(mat4);
+        woodGeos.push(g);
+      }
+
+      for (const [w, h, d, px, py, pz] of ironSpecs) {
+        const g = new THREE.BoxGeometry(w, h, d);
+        mat4.makeTranslation(px, py, pz).premultiply(rotMat);
+        mat4.elements[12] += b.x;
+        mat4.elements[13] += by;
+        mat4.elements[14] += b.z;
+        g.applyMatrix4(mat4);
+        ironGeos.push(g);
+      }
+
+      dummy.position.set(b.x, by + 0.03, b.z);
+      dummy.rotation.set(-Math.PI / 2, 0, b.ry);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      benchShadows.setMatrixAt(idx, dummy.matrix);
+    });
+
+    if (woodGeos.length > 0) {
+      const mergedWood = mergeGeometries(woodGeos, false);
+      const woodMat = new THREE.MeshLambertMaterial({ color: 0x8d6c45 });
+      const woodMesh = new THREE.Mesh(mergedWood, woodMat);
+      freezeStatic(woodMesh);
+      exteriorGroup.add(woodMesh);
+      woodGeos.forEach((g) => g.dispose());
+      disposables.push(mergedWood, woodMat);
+    }
+    if (ironGeos.length > 0) {
+      const mergedIron = mergeGeometries(ironGeos, false);
+      const ironMat = new THREE.MeshLambertMaterial({ color: 0x2c3034 });
+      const ironMesh = new THREE.Mesh(mergedIron, ironMat);
+      freezeStatic(ironMesh);
+      exteriorGroup.add(ironMesh);
+      ironGeos.forEach((g) => g.dispose());
+      disposables.push(mergedIron, ironMat);
+    }
+
+    benchShadows.instanceMatrix.needsUpdate = true;
+    benchShadows.computeBoundingSphere();
+    freezeStatic(benchShadows);
+    exteriorGroup.add(benchShadows);
+    disposables.push(benchShadowGeo, benchShadowMat);
+  }
+
+  // 5. Lampadaires de quartier instanciés + positions pour éclairage dynamique de proximité
+  const lamps: LampSpot[] = [];
+  let lampBulbMat: THREE.MeshBasicMaterial | null = null;
+  let lampPoolMat: THREE.MeshBasicMaterial | null = null;
+  {
+    const lampIndices = [0, 4, 5, 8, 9, 12];
+    const lampCandidates: LampSpot[] = [];
+    lampIndices.forEach((idx) => {
+      const wp = D.wp[idx];
+      if (!wp) return;
+      const lx = wp[0] * KM + 1.8;
+      const lz = -wp[1] * KM + 1.2;
+      const ly = getHeight(lx, lz);
+      lampCandidates.push({ x: lx, y: ly, z: lz });
+    });
+    // Lampadaires devant l'immeuble et le lycée pour guider l'œil au crépuscule
+    lampCandidates.push(
+      { x: aptExitX + 2.4, y: getHeight(aptExitX + 2.4, aptExitZ + 1.4), z: aptExitZ + 1.4 },
+      { x: schoolExitX - 1.5, y: getHeight(schoolExitX - 1.5, schoolExitZ + 2.5), z: schoolExitZ + 2.5 },
+    );
+    lamps.push(...lampCandidates);
+
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.08, 3.7, 7);
+    const headGeo = new THREE.SphereGeometry(0.16, 8, 6);
+    const poolGeo = new THREE.PlaneGeometry(5.8, 5.8);
+
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0x272d33 });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe0ac });
+    const poolMat = new THREE.MeshBasicMaterial({
+      color: 0xffba6a,
+      map: shadowTexture,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    lampBulbMat = bulbMat;
+    lampPoolMat = poolMat;
+
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, lamps.length);
+    const bulbs = new THREE.InstancedMesh(headGeo, bulbMat, lamps.length);
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, lamps.length);
+    const dummy = new THREE.Object3D();
+
+    lamps.forEach((lp, idx) => {
+      dummy.position.set(lp.x, lp.y + 1.85, lp.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      poles.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(lp.x, lp.y + 3.72, lp.z);
+      dummy.updateMatrix();
+      bulbs.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(lp.x, lp.y + 0.05, lp.z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      pools.setMatrixAt(idx, dummy.matrix);
+    });
+
+    poles.instanceMatrix.needsUpdate = true;
+    bulbs.instanceMatrix.needsUpdate = true;
+    pools.instanceMatrix.needsUpdate = true;
+    poles.computeBoundingSphere();
+    bulbs.computeBoundingSphere();
+    pools.computeBoundingSphere();
+    freezeStatic(poles);
+    freezeStatic(bulbs);
+    freezeStatic(pools);
+    exteriorGroup.add(poles, bulbs, pools);
+    disposables.push(poleGeo, headGeo, poolGeo, poleMat, bulbMat, poolMat);
+  }
+
+  // 6. Portes d'entrée : Immeuble familial & Lycée
+  const doorWoodMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f });
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x26292d });
+  const schoolDoorMat = new THREE.MeshLambertMaterial({ color: 0x3b5266 });
+  const warmLightMat = new THREE.MeshBasicMaterial({ color: 0xffd79e });
+  disposables.push(doorWoodMat, frameMat, schoolDoorMat, warmLightMat);
+
+  {
+    const g = new THREE.Group();
+    const doorGeo = new THREE.BoxGeometry(1.5, 2.35, 0.16);
+    const frameGeo = new THREE.BoxGeometry(1.78, 2.52, 0.12);
+    const transomGeo = new THREE.BoxGeometry(1.3, 0.25, 0.18);
+    disposables.push(doorGeo, frameGeo, transomGeo);
+
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    frame.position.y = 1.26;
+    const leaf = new THREE.Mesh(doorGeo, doorWoodMat);
+    leaf.position.set(0, 1.18, 0.03);
+    const transom = new THREE.Mesh(transomGeo, warmLightMat);
+    transom.position.set(0, 2.25, 0.04);
+
+    g.add(frame, leaf, transom);
+    g.position.set(aptX, getHeight(aptX, aptZ), aptZ);
+    g.rotation.y = aptFaceYaw;
+    freezeStatic(g);
+    exteriorGroup.add(g);
+  }
+
+  {
+    const g = new THREE.Group();
+    const doorGeo = new THREE.BoxGeometry(2.1, 2.55, 0.18);
+    const frameGeo = new THREE.BoxGeometry(2.45, 2.75, 0.14);
+    const glassGeo = new THREE.BoxGeometry(1.6, 0.45, 0.2);
+    disposables.push(doorGeo, frameGeo, glassGeo);
+
+    const frame = new THREE.Mesh(frameGeo, frameMat);
+    frame.position.y = 1.38;
+    const leaf = new THREE.Mesh(doorGeo, schoolDoorMat);
+    leaf.position.set(0, 1.28, 0.03);
+    const transom = new THREE.Mesh(glassGeo, warmLightMat);
+    transom.position.set(0, 2.35, 0.04);
+
+    g.add(frame, leaf, transom);
+    g.position.set(schoolX, getHeight(schoolX, schoolZ), schoolZ);
+    g.rotation.y = schoolFaceYaw;
+    freezeStatic(g);
+    exteriorGroup.add(g);
+  }
+
+  const seasonPalettes: Record<SeasonId, [number, number, number]> = {
+    spring: [0xd993a8, 0x5e9c46, 0x3b763c], // Cerisiers roses / jeunes pousses / feuillus verts
+    summer: [0x51883c, 0x3c7131, 0x2a572c], // Verts denses et profonds
+    autumn: [0x9c7232, 0x4b7438, 0x315936], // Dorés / roux / conifères
+    winter: [0x8e9ba6, 0x626b6e, 0x2c4738], // Branches givrées / conifères sombres
+  };
+  const shrubPalettes: Record<SeasonId, [number, number]> = {
+    spring: [0x75a654, 0x4b8542],
+    summer: [0x4c7e3b, 0x356430],
+    autumn: [0x6c6d36, 0x3d6634],
+    winter: [0x7e8a92, 0x364f42],
+  };
+
+  const applySeason = (season: SeasonId) => {
+    seasonUniforms.uSnowFactor.value = season === 'winter' ? 1 : 0;
+    seasonUniforms.uSpringLush.value = season === 'spring' ? 1 : 0;
+    seasonUniforms.uSummerWarm.value = season === 'summer' ? 1 : 0;
+
+    const col = new THREE.Color();
+    if (crownsInstanced) {
+      const pal = seasonPalettes[season];
+      for (let i = 0; i < treeCount; i++) {
+        crownsInstanced.setColorAt(i, col.setHex(pal[treeCoords[i].kind] ?? pal[1]));
+      }
+      if (crownsInstanced.instanceColor) crownsInstanced.instanceColor.needsUpdate = true;
+    }
+    if (shrubsInstanced) {
+      const sp = shrubPalettes[season];
+      for (let i = 0; i < shrubTreeKinds.length; i++) {
+        shrubsInstanced.setColorAt(i, col.setHex(shrubTreeKinds[i] === 0 ? sp[0] : sp[1]));
+      }
+      if (shrubsInstanced.instanceColor) shrubsInstanced.instanceColor.needsUpdate = true;
+    }
+  };
+
+  const bulbOff = new THREE.Color(0x9ca4ad);
+  const bulbOn = new THREE.Color(0xffe0ac);
+  const setLampGlow = (nightFactor: number) => {
+    if (lampBulbMat) {
+      lampBulbMat.color.copy(bulbOff).lerp(bulbOn, nightFactor);
+    }
+    if (lampPoolMat) {
+      lampPoolMat.opacity = nightFactor * 0.34;
+    }
+  };
+
+  return {
+    km: KM,
+    kv: KV,
+    hw: HW,
+    rr: RR,
+    cel: CEL,
+    getHeight,
+    isBlocked,
+    benches,
+    lamps,
+    aptDoor: {
+      x: aptX,
+      z: aptZ,
+      exitX: aptExitX,
+      exitZ: aptExitZ,
+      exitYaw: aptFaceYaw,
+    },
+    schoolDoor: {
+      x: schoolX,
+      z: schoolZ,
+      exitX: schoolExitX,
+      exitZ: schoolExitZ,
+      exitYaw: schoolFaceYaw,
+    },
+    startPos: { x: startX, z: startZ, yaw: startYaw },
+    waypoints,
+    adj: D.adj,
+    minimapCanvas,
+    shadowTexture,
+    exteriorGroup,
+    applySeason,
+    setLampGlow,
+    dispose: () => {
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}

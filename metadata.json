@@ -1,0 +1,6 @@
+{
+  "name": "Val Vert II",
+  "description": "Simulation narrative contemporaine en monde ouvert à Seynod (Annecy) — Parc du Val Vert, appartement familial et salle de classe.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

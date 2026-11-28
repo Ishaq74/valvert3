@@ -1,0 +1,322 @@
+import type { SeynodWorldData } from '../engine/surveyLoader';
+import type { GameState, PhoneReplyOption, ProtagonistId, SceneId } from '../types/game';
+
+export interface ProtagonistMeta {
+  id: ProtagonistId;
+  firstName: string;
+  fullName: string;
+  role: string;
+  summary: string;
+  coatColor: number;
+  trouserColor: number;
+  hasBackpack?: boolean;
+  hasScarf?: boolean;
+}
+
+export const PROTAGONISTS: Record<ProtagonistId, ProtagonistMeta> = {
+  karim: {
+    id: 'karim',
+    firstName: 'Karim',
+    fullName: 'Karim Benali',
+    role: 'Lycéen · 17 ans',
+    summary: 'Sorti du lycée en fin d’après-midi, il traverse le parc du Val Vert avant de rentrer à l’appartement.',
+    coatColor: 0xb5523a,
+    trouserColor: 0x262e3a,
+    hasBackpack: true,
+  },
+  prof: {
+    id: 'prof',
+    firstName: 'Claire',
+    fullName: 'Claire Vasseur',
+    role: 'Professeure de lettres',
+    summary: 'Encore en salle de classe après les cours entre copies à terminer, collègues et retour vers le quartier.',
+    coatColor: 0x4c6b53,
+    trouserColor: 0x2b2c32,
+    hasScarf: true,
+  },
+  pere: {
+    id: 'pere',
+    firstName: 'Rachid',
+    fullName: 'Rachid Benali',
+    role: 'Père de Karim · Artisan',
+    summary: 'Rentré de sa tournée dans Seynod avec les contraintes matérielles du foyer et le dîner à préparer.',
+    coatColor: 0x2d4363,
+    trouserColor: 0x282b2e,
+  },
+};
+
+export const PHONE_REPLY_OPTIONS: Record<string, PhoneReplyOption[]> = {
+  karim_maman_missed: [
+    { label: 'J’arrive.', effectKey: 'karim_soon' },
+    { label: 'Je te réponds plus tard.', effectKey: 'karim_later' },
+  ],
+  karim_papa_check: [
+    { label: 'Tout va bien, je rentre bientôt.', effectKey: 'karim_soon' },
+    { label: 'Je prends l’air, ne vous inquiétez pas.', effectKey: 'karim_later' },
+  ],
+  karim_yanis_hangout: [
+    { label: 'Je reste encore un peu vers le parc.', effectKey: 'yanis_stay' },
+    { label: 'Je rentre chez moi ce soir.', effectKey: 'yanis_home' },
+  ],
+  claire_marc_keys: [
+    { label: 'Merci Marc, je descends d’ici vingt minutes.', effectKey: 'claire_soon' },
+    { label: 'Ferme sans m’attendre, j’ai le double.', effectKey: 'claire_late' },
+  ],
+  rachid_nadia_dinner: [
+    { label: 'Je m’en occupe, je suis presque à l’immeuble.', effectKey: 'rachid_home' },
+    { label: 'Je passe voir si Karim traîne encore dehors.', effectKey: 'rachid_look' },
+  ],
+};
+
+export function formatClock(worldTimeSec: number): string {
+  const totalMin = Math.floor(worldTimeSec / 60);
+  const hh = Math.floor(totalMin / 60) % 24;
+  const mm = totalMin % 60;
+  return `${String(hh).padStart(2, '0')} h ${String(mm).padStart(2, '0')}`;
+}
+
+export function formatPhoneClock(worldTimeSec: number): string {
+  const totalMin = Math.floor(worldTimeSec / 60);
+  const hh = Math.floor(totalMin / 60) % 24;
+  const mm = totalMin % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function getSceneLabel(scene: SceneId): string {
+  switch (scene) {
+    case 'exterior':
+      return 'Parc du Val Vert · Seynod';
+    case 'apartment':
+      return 'Appartement familial';
+    case 'classroom':
+      return 'Salle de classe · Lycée';
+  }
+}
+
+export function createFreshGameState(world: SeynodWorldData): GameState {
+  const wp0 = world.waypoints[0] ?? [-90, 90];
+  const wp12 = world.waypoints[12] ?? [65, 63];
+  const wp8 = world.waypoints[8] ?? [59.5, -81.9];
+
+  // Position de départ de Rachid : proche de l'entrée de l'immeuble, tourné vers le parc
+  const rachidX = world.aptDoor.exitX + 2.8;
+  const rachidZ = world.aptDoor.exitZ - 3.6;
+  const rachidYaw = Math.atan2(-(world.aptDoor.x - rachidX), -(world.aptDoor.z - rachidZ));
+
+  return {
+    version: 2,
+    worldTimeSec: 18 * 3600 + 50 * 60, // 18 h 50
+    season: 'autumn',
+    activeProtagonist: 'karim',
+    characters: {
+      karim: {
+        scene: 'exterior',
+        x: world.startPos.x,
+        z: world.startPos.z,
+        yaw: world.startPos.yaw,
+        pitch: 0,
+        seatedId: null,
+        crouched: false,
+      },
+      prof: {
+        scene: 'classroom',
+        x: -1.4,
+        z: -3.45,
+        yaw: Math.PI,
+        pitch: 0,
+        seatedId: 'class-teacher-chair',
+        crouched: false,
+      },
+      pere: {
+        scene: 'exterior',
+        x: rachidX,
+        z: rachidZ,
+        yaw: rachidYaw,
+        pitch: 0,
+        seatedId: null,
+        crouched: false,
+      },
+    },
+    npcs: {
+      garnier: {
+        id: 'garnier',
+        name: 'M. Garnier',
+        role: 'Voisin du quartier',
+        scene: 'exterior',
+        x: wp0[0],
+        z: wp0[1],
+        yaw: 0,
+        wpIdx: (world.adj[0] && world.adj[0][0]) || 0,
+        wait: 2,
+        talking: false,
+        outfitColor: 0x3a5a8a,
+        hairColor: 0xb9bcc2,
+      },
+      yanis: {
+        id: 'yanis',
+        name: 'Yanis',
+        role: 'Camarade de lycée',
+        scene: 'exterior',
+        x: wp12[0],
+        z: wp12[1],
+        yaw: 2.1,
+        wpIdx: (world.adj[12] && world.adj[12][0]) || 12,
+        wait: 5,
+        talking: false,
+        outfitColor: 0xb8863b,
+        hairColor: 0x201a17,
+      },
+      marc: {
+        id: 'marc',
+        name: 'Marc',
+        role: 'Collègue d’histoire-géo',
+        scene: 'exterior',
+        x: wp8[0] - 1.5,
+        z: wp8[1] + 2.2,
+        yaw: 0.6,
+        wpIdx: 8,
+        wait: 6,
+        talking: false,
+        outfitColor: 0x6b675e,
+        hairColor: 0x4b3b30,
+      },
+    },
+    facts: {
+      karimCallStatus: null,
+      karimPromise: null,
+      garnierHeardCall: false,
+      garnierKnowsCall: false,
+      garnierSpokeKarim: false,
+      garnierSpokeRachid: false,
+      karimMetYanis: false,
+      karimEnteredApt: false,
+      karimReadKitchenNote: false,
+      karimSawBills: false,
+      rachidCheckedBills: false,
+      rachidPreparedDinner: false,
+      rachidTalkedKarim: false,
+      claireGradedCopies: false,
+      claireReviewedKarimFile: false,
+      claireTalkedMarc: false,
+      claireSpokeKarim: false,
+      claireEnteredPark: false,
+    },
+    phones: {
+      karim: {
+        battery: 42,
+        silentMode: false,
+        unreadCount: 1,
+        messages: [
+          {
+            id: 'k-init-1',
+            from: 'Maman',
+            contactId: 'maman',
+            time: '18:10',
+            text: 'Ton père finit sa tournée vers 19 h, on dîne tous ensemble.',
+            incoming: true,
+          },
+          {
+            id: 'k-init-2',
+            from: 'Yanis',
+            contactId: 'yanis',
+            time: '18:32',
+            text: 'Je suis encore vers les bancs côté est si tu passes avant de rentrer.',
+            incoming: true,
+            replyKind: 'karim_yanis_hangout',
+            repliedText: null,
+          },
+        ],
+        calls: [],
+        agenda: [
+          { id: 'ka-1', time: '18:50', title: 'Traverser le bois du Val Vert', place: 'Seynod', done: true },
+          { id: 'ka-2', time: '19:30', title: 'Dîner à la maison', place: 'Appartement familial', done: false },
+        ],
+        notes: [
+          {
+            id: 'kn-1',
+            title: 'Devoir de français',
+            body: 'Rendre le commentaire pour Mme Vasseur vendredi matin.',
+            time: 'Hier',
+          },
+        ],
+      },
+      prof: {
+        battery: 64,
+        silentMode: false,
+        unreadCount: 1,
+        messages: [
+          {
+            id: 'p-init-1',
+            from: 'Marc (Collègue)',
+            contactId: 'marc',
+            time: '18:20',
+            text: 'Je traîne encore quelques minutes devant le lycée avant de filer. Tu sors bientôt ?',
+            incoming: true,
+            replyKind: 'claire_marc_keys',
+            repliedText: null,
+          },
+          {
+            id: 'p-init-2',
+            from: 'Vie scolaire',
+            contactId: 'secretariat',
+            time: '17:55',
+            text: 'Rappel : fiches d’orientation de 2nde 4 à relire avant la réunion de jeudi.',
+            incoming: true,
+          },
+        ],
+        calls: [],
+        agenda: [
+          { id: 'pa-1', time: '18:45', title: 'Boucler le paquet de copies (2nde 4)', place: 'Salle de classe', done: false },
+          { id: 'pa-2', time: '19:20', title: 'Rentrer vers le centre de Seynod', place: 'Extérieur', done: false },
+        ],
+        notes: [
+          {
+            id: 'pn-1',
+            title: 'Suivi 2nde 4',
+            body: 'Karim Benali semble plus distrait cette semaine. Prendre deux minutes pour son dossier sans le brusquer.',
+            time: 'Aujourd’hui',
+          },
+        ],
+      },
+      pere: {
+        battery: 31,
+        silentMode: false,
+        unreadCount: 1,
+        messages: [
+          {
+            id: 'r-init-1',
+            from: 'Nadia (Maman)',
+            contactId: 'nadia',
+            time: '18:28',
+            text: 'Je termine le service à 19 h 45. Il y a le mot sur le comptoir et les factures sur la table.',
+            incoming: true,
+            replyKind: 'rachid_nadia_dinner',
+            repliedText: null,
+          },
+          {
+            id: 'r-init-2',
+            from: 'Garage du Semnoz',
+            contactId: 'garage',
+            time: '16:40',
+            text: 'Facture révision utilitaire disponible : 384 € TTC. À régler sous quinzaine.',
+            incoming: true,
+          },
+        ],
+        calls: [],
+        agenda: [
+          { id: 'ra-1', time: '18:55', title: 'Vérifier le courrier et préparer le dîner', place: 'Appartement familial', done: false },
+          { id: 'ra-2', time: '19:30', title: 'Manger avec Karim avant le retour de Nadia', place: 'Appartement familial', done: false },
+        ],
+        notes: [
+          {
+            id: 'rn-1',
+            title: 'Comptes du mois',
+            body: 'Relance EDF reçue mardi + révision utilitaire. Éviter d’en parler à Karim dès la porte si tout va bien.',
+            time: '17:15',
+          },
+        ],
+      },
+    },
+    doneEvents: {},
+  };
+}

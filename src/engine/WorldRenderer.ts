@@ -1,0 +1,898 @@
+import * as THREE from 'three';
+import { PROTAGONISTS } from '../simulation/storyData';
+import type { NarrativeWorldEngine } from '../simulation/worldEngine';
+import type { ComfortSettings, DevControlsState, ProtagonistId, SceneId, SeasonId, UiMode } from '../types/game';
+import { soundEngine } from './audio';
+import { createCharacterRig, type ArticulatedCharacter } from './characterRig';
+import type { BuiltInterior } from './interiors';
+import { createTwilightSky, type SkySystem } from './skyDome';
+import type { SeynodWorldData } from './surveyLoader';
+
+export interface RendererCallbacks {
+  onPromptChange: (label: string | null) => void;
+  onPauseRequest: () => void;
+  onWebglError: (msg: string) => void;
+  onDevFlySpeedChange?: (speed: number) => void;
+  onFpsUpdate?: (fps: number) => void;
+}
+
+const SKY_INTERIOR = new THREE.Color(0x10141c);
+
+export class WorldRenderer {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private world: SeynodWorldData;
+  private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
+  private engine: NarrativeWorldEngine;
+  private settings: ComfortSettings;
+  private cb: RendererCallbacks;
+
+  private sky: SkySystem;
+  private hemi: THREE.HemisphereLight;
+  private sun: THREE.DirectionalLight;
+  private lampLightA: THREE.PointLight;
+
+  private snowPoints: THREE.Points;
+  private snowGeo: THREE.BufferGeometry;
+  private snowMat: THREE.PointsMaterial;
+  private snowVelocities: Float32Array;
+
+  private protagonistRigs: Record<ProtagonistId, ArticulatedCharacter>;
+  private npcRigs: Record<string, ArticulatedCharacter> = {};
+  private actorRoot = new THREE.Group();
+
+  private keys: Record<string, boolean> = {};
+  private mode: UiMode = 'menu';
+  private devState: DevControlsState = {
+    panelOpen: false,
+    freeFly: false,
+    flySpeed: 18,
+    timePaused: false,
+    timeScale: 12,
+  };
+  private flyPos = new THREE.Vector3(0, 12, 0);
+  private flyYaw = 0;
+  private flyPitch = -0.25;
+  private appliedSeason: SeasonId | null = null;
+
+  private hadPointerLock = false;
+  private pointerLockUnsupported = false;
+  private isDragging = false;
+  private lastDragX = 0;
+  private lastDragY = 0;
+  private rafId = 0;
+  private lastFrameMs = performance.now();
+  private fpsAccumFrames = 0;
+  private fpsAccumMs = performance.now();
+  private lastMinimapMs = 0;
+  private lastMiniX = 1e9;
+  private lastMiniZ = 1e9;
+  private lastMiniYaw = 1e9;
+  private lastMiniScene: SceneId | null = null;
+  private lastPrompt: string | null = null;
+  private activeRenderedScene: SceneId = 'exterior';
+  private snapCameraNextFrame = true;
+
+  private vx = 0;
+  private vz = 0;
+  private currentEyeHeight = 1.65;
+  private bobTimer = 0;
+  private camPosCurrent = new THREE.Vector3();
+  private camTargetCurrent = new THREE.Vector3();
+  private prevGamepadButtons: boolean[] = [];
+
+  private minimapCanvas: HTMLCanvasElement | null = null;
+
+  constructor(
+    container: HTMLElement,
+    world: SeynodWorldData,
+    interiors: Record<'apartment' | 'classroom', BuiltInterior>,
+    engine: NarrativeWorldEngine,
+    initialSettings: ComfortSettings,
+    callbacks: RendererCallbacks,
+  ) {
+    this.container = container;
+    this.world = world;
+    this.interiors = interiors;
+    this.engine = engine;
+    this.settings = initialSettings;
+    this.cb = callbacks;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: initialSettings.quality === 'high',
+      stencil: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xda9b72);
+    this.scene.fog = new THREE.FogExp2(0xda9b72, 0.0024);
+
+    this.camera = new THREE.PerspectiveCamera(
+      initialSettings.fov,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.1,
+      420,
+    );
+    this.camera.rotation.order = 'YXZ';
+
+    this.sky = createTwilightSky();
+
+    this.hemi = new THREE.HemisphereLight(0xffe9d4, 0x4b5c6e, 1.32);
+    this.sun = new THREE.DirectionalLight(0xffbe82, 1.16);
+    this.sun.position.set(-48, 48, -34);
+
+    this.lampLightA = new THREE.PointLight(0xffb96d, 0, 15, 1.6);
+    this.lampLightA.visible = false;
+
+    this.scene.add(this.hemi, this.sun, this.lampLightA);
+
+    // Particules hivernales légères (500 flocons recyclés autour de la caméra)
+    const snowCount = 500;
+    const snowPositions = new Float32Array(snowCount * 3);
+    this.snowVelocities = new Float32Array(snowCount * 2);
+    for (let i = 0; i < snowCount; i++) {
+      snowPositions[i * 3] = (Math.random() - 0.5) * 44;
+      snowPositions[i * 3 + 1] = Math.random() * 20;
+      snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 44;
+      this.snowVelocities[i * 2] = 1.6 + Math.random() * 1.4; // vitesse chute
+      this.snowVelocities[i * 2 + 1] = Math.random() * Math.PI * 2; // phase dérive
+    }
+    this.snowGeo = new THREE.BufferGeometry();
+    this.snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+    this.snowMat = new THREE.PointsMaterial({
+      color: 0xf2f7ff,
+      size: 0.14,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+    });
+    this.snowPoints = new THREE.Points(this.snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+
+    // Géométrie opaque d'abord, puis ciel (early-Z hardware élimine les pixels cachés)
+    this.scene.add(this.world.exteriorGroup);
+    this.scene.add(this.interiors.apartment.group);
+    this.scene.add(this.interiors.classroom.group);
+    this.scene.add(this.actorRoot);
+    this.scene.add(this.sky.group);
+    this.scene.add(this.snowPoints);
+
+    this.protagonistRigs = {
+      karim: createCharacterRig({
+        coatColor: PROTAGONISTS.karim.coatColor,
+        trouserColor: PROTAGONISTS.karim.trouserColor,
+        hasBackpack: true,
+        shadowTexture: world.shadowTexture,
+      }),
+      prof: createCharacterRig({
+        coatColor: PROTAGONISTS.prof.coatColor,
+        trouserColor: PROTAGONISTS.prof.trouserColor,
+        hairColor: 0x4b2f21,
+        heightScale: 0.97,
+        hasScarf: true,
+        shadowTexture: world.shadowTexture,
+      }),
+      pere: createCharacterRig({
+        coatColor: PROTAGONISTS.pere.coatColor,
+        trouserColor: PROTAGONISTS.pere.trouserColor,
+        hairColor: 0x2a2a2d,
+        heightScale: 1.03,
+        shadowTexture: world.shadowTexture,
+      }),
+    };
+    Object.values(this.protagonistRigs).forEach((rig) => this.actorRoot.add(rig.group));
+
+    Object.values(this.engine.state.npcs).forEach((npc) => {
+      const rig = createCharacterRig({
+        coatColor: npc.outfitColor,
+        trouserColor: 0x282b30,
+        hairColor: npc.hairColor,
+        shadowTexture: world.shadowTexture,
+      });
+      this.npcRigs[npc.id] = rig;
+      this.actorRoot.add(rig.group);
+    });
+
+    this.applySettings(initialSettings);
+    this.syncActiveSceneVisibility(this.engine.getActivePose().scene);
+    this.bindEvents();
+    this.handleResize();
+    this.lastFrameMs = performance.now();
+    this.loop(this.lastFrameMs);
+  }
+
+  public setMinimapCanvas(canvas: HTMLCanvasElement | null): void {
+    this.minimapCanvas = canvas;
+    this.lastMiniScene = null;
+  }
+
+  public releasePointerLockSilently(): void {
+    this.hadPointerLock = false;
+    this.isDragging = false;
+    try {
+      if (document.pointerLockElement === this.renderer.domElement) {
+        document.exitPointerLock?.();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  public setMode(mode: UiMode): void {
+    this.mode = mode;
+    if (mode !== 'play') {
+      this.releasePointerLockSilently();
+    }
+    if (mode === 'menu') {
+      this.keys = {};
+      this.vx = 0;
+      this.vz = 0;
+    }
+  }
+
+  public setDevState(next: DevControlsState): void {
+    const enteringFly = next.freeFly && !this.devState.freeFly;
+    this.devState = next;
+    if (enteringFly) {
+      this.flyPos.copy(this.camera.position);
+      const pose = this.engine.getActivePose();
+      this.flyYaw = pose.yaw;
+      this.flyPitch = pose.pitch;
+      this.vx = 0;
+      this.vz = 0;
+    }
+  }
+
+  public getFlyPose(): { x: number; y: number; z: number; yaw: number } {
+    return { x: this.flyPos.x, y: this.flyPos.y, z: this.flyPos.z, yaw: this.flyYaw };
+  }
+
+  public moveFlyCameraTo(x: number, y: number, z: number, yaw = 0, pitch = -0.35): void {
+    this.flyPos.set(x, y, z);
+    this.flyYaw = yaw;
+    this.flyPitch = pitch;
+  }
+
+  public requestPointerLock(): void {
+    if (this.pointerLockUnsupported || typeof this.renderer.domElement.requestPointerLock !== 'function') {
+      return;
+    }
+    try {
+      const maybePromise = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          this.pointerLockUnsupported = true;
+        });
+      }
+    } catch {
+      this.pointerLockUnsupported = true;
+    }
+  }
+
+  public applySettings(next: ComfortSettings): void {
+    const viewChanged = next.thirdPerson !== this.settings.thirdPerson;
+    this.settings = next;
+    const dpr = window.devicePixelRatio || 1;
+    const dprCap = next.quality === 'low' ? 0.7 : next.quality === 'medium' ? Math.min(dpr, 0.92) : Math.min(dpr, 1.25);
+    this.renderer.setPixelRatio(dprCap);
+    this.camera.fov = next.fov;
+    this.camera.updateProjectionMatrix();
+    if (viewChanged) {
+      this.snapCameraNextFrame = true;
+    }
+  }
+
+  public syncActiveSceneVisibility(sceneId: SceneId): void {
+    this.activeRenderedScene = sceneId;
+    this.snapCameraNextFrame = true;
+    this.lastMiniScene = null;
+    const isExt = sceneId === 'exterior';
+    this.sky.group.visible = isExt;
+    this.world.exteriorGroup.visible = isExt;
+    this.interiors.apartment.group.visible = sceneId === 'apartment';
+    this.interiors.classroom.group.visible = sceneId === 'classroom';
+    this.hemi.visible = isExt;
+    this.sun.visible = isExt;
+    if (!isExt) {
+      this.lampLightA.visible = false;
+    }
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('mousemove', this.handleMouseMove);
+    window.addEventListener('mouseup', this.handleMouseUp);
+    this.renderer.domElement.addEventListener('mousedown', this.handleMouseDown);
+    this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.addEventListener('pointerlockerror', this.handlePointerLockError);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+  }
+
+  private handlePointerLockError = (): void => {
+    this.pointerLockUnsupported = true;
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.cb.onWebglError('Le contexte WebGL a été interrompu par le navigateur. Tentative de récupération…');
+  };
+
+  private handleContextRestored = (): void => {
+    this.cb.onWebglError('');
+  };
+
+  private handleResize = (): void => {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    this.keys[e.code] = true;
+    if (this.mode === 'play' && !this.devState.freeFly && e.code === 'KeyC') {
+      const pose = this.engine.getActivePose();
+      if (!pose.seatedId) pose.crouched = !pose.crouched;
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys[e.code] = false;
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    if (this.mode !== 'play' || !this.devState.freeFly) return;
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const nextSpeed = Math.round(THREE.MathUtils.clamp(this.devState.flySpeed * factor, 4, 80));
+    if (nextSpeed !== this.devState.flySpeed) {
+      this.devState.flySpeed = nextSpeed;
+      this.cb.onDevFlySpeedChange?.(nextSpeed);
+    }
+  };
+
+  private handleMouseDown = (e: MouseEvent): void => {
+    if (this.mode !== 'play') return;
+    if (e.button === 0) {
+      this.isDragging = true;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+      if (!this.devState.panelOpen && document.pointerLockElement !== this.renderer.domElement) {
+        this.requestPointerLock();
+      }
+    }
+  };
+
+  private handleMouseUp = (): void => {
+    this.isDragging = false;
+  };
+
+  private handleMouseMove = (e: MouseEvent): void => {
+    if (this.mode !== 'play') return;
+    const locked = document.pointerLockElement === this.renderer.domElement;
+    if (locked || (this.isDragging && (e.buttons & 1) !== 0)) {
+      const mx = locked ? e.movementX : e.clientX - this.lastDragX;
+      const my = locked ? e.movementY : e.clientY - this.lastDragY;
+      this.lastDragX = e.clientX;
+      this.lastDragY = e.clientY;
+      const sens = 0.0021 * this.settings.sensitivity;
+      const ySign = this.settings.invertY ? 1 : -1;
+      if (this.devState.freeFly) {
+        this.flyYaw -= mx * sens;
+        this.flyPitch = THREE.MathUtils.clamp(this.flyPitch + my * sens * ySign, -1.5, 1.5);
+      } else {
+        const pose = this.engine.getActivePose();
+        pose.yaw -= mx * sens;
+        pose.pitch = THREE.MathUtils.clamp(pose.pitch + my * sens * ySign, -1.38, 1.38);
+      }
+    }
+  };
+
+  private handlePointerLockChange = (): void => {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.hadPointerLock = true;
+    } else if (this.hadPointerLock && this.mode === 'play') {
+      this.hadPointerLock = false;
+      this.cb.onPauseRequest();
+    } else {
+      this.hadPointerLock = false;
+    }
+  };
+
+  private isBlockedInScene(sceneId: SceneId, x: number, z: number): boolean {
+    if (sceneId === 'exterior') {
+      return this.world.isBlocked(x, z);
+    }
+    const interior = this.interiors[sceneId];
+    const r = 0.34;
+    if (
+      x < interior.bounds.minX + r ||
+      x > interior.bounds.maxX - r ||
+      z < interior.bounds.minZ + r ||
+      z > interior.bounds.maxZ - r
+    ) {
+      return true;
+    }
+    for (const box of interior.colliders) {
+      if (x + r > box.minX && x - r < box.maxX && z + r > box.minZ && z - r < box.maxZ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private getGroundY(sceneId: SceneId, x: number, z: number): number {
+    return sceneId === 'exterior' ? this.world.getHeight(x, z) : 0;
+  }
+
+  private pollGamepad(dt: number): { moveX: number; moveZ: number; run: boolean } {
+    let moveX = 0;
+    let moveZ = 0;
+    let run = false;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pad = pads?.[0];
+    if (!pad) return { moveX, moveZ, run };
+
+    const dz = (v: number) => (Math.abs(v) < 0.16 ? 0 : v);
+    moveX = dz(pad.axes[0] ?? 0);
+    moveZ = dz(pad.axes[1] ?? 0);
+    const lookX = dz(pad.axes[2] ?? 0);
+    const lookY = dz(pad.axes[3] ?? 0);
+
+    if (this.mode === 'play' && (lookX !== 0 || lookY !== 0)) {
+      const sens = 2.1 * this.settings.sensitivity * dt;
+      const ySign = this.settings.invertY ? 1 : -1;
+      if (this.devState.freeFly) {
+        this.flyYaw -= lookX * sens;
+        this.flyPitch = THREE.MathUtils.clamp(this.flyPitch + lookY * sens * ySign, -1.5, 1.5);
+      } else {
+        const pose = this.engine.getActivePose();
+        pose.yaw -= lookX * sens;
+        pose.pitch = THREE.MathUtils.clamp(pose.pitch + lookY * sens * ySign, -1.38, 1.38);
+      }
+    }
+
+    run = Boolean(pad.buttons[4]?.pressed || pad.buttons[6]?.pressed);
+    const edge = (idx: number) => Boolean(pad.buttons[idx]?.pressed) && !this.prevGamepadButtons[idx];
+
+    if (this.mode === 'play' && !this.devState.freeFly) {
+      if (edge(0)) {
+        const pose = this.engine.getActivePose();
+        if (pose.seatedId) this.engine.standUp();
+        else this.engine.findBestInteraction()?.execute();
+      }
+      if (edge(1)) {
+        const pose = this.engine.getActivePose();
+        if (pose.seatedId) this.engine.standUp();
+        else pose.crouched = !pose.crouched;
+      }
+      if (edge(2)) window.dispatchEvent(new CustomEvent('vv-toggle-phone'));
+      if (edge(3)) window.dispatchEvent(new CustomEvent('vv-toggle-view'));
+    }
+    if (edge(9)) {
+      this.cb.onPauseRequest();
+    }
+
+    this.prevGamepadButtons = pad.buttons.map((b) => b.pressed);
+    return { moveX, moveZ, run };
+  }
+
+  private loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+    this.lastFrameMs = now;
+
+    this.fpsAccumFrames += 1;
+    if (now - this.fpsAccumMs >= 600) {
+      const fps = Math.round((this.fpsAccumFrames * 1000) / (now - this.fpsAccumMs));
+      this.fpsAccumFrames = 0;
+      this.fpsAccumMs = now;
+      this.cb.onFpsUpdate?.(fps);
+    }
+
+    const paused = this.mode === 'menu';
+    this.engine.stepSimulation(dt, paused, this.devState.timeScale, this.devState.timePaused);
+
+    const activeId = this.engine.state.activeProtagonist;
+    const pose = this.engine.getActivePose();
+    const season = this.engine.getSeason();
+
+    if (season !== this.appliedSeason) {
+      this.appliedSeason = season;
+      this.world.applySeason(season);
+    }
+
+    if (pose.scene !== this.activeRenderedScene) {
+      this.syncActiveSceneVisibility(pose.scene);
+    }
+
+    const gp = this.pollGamepad(dt);
+    let moveSpeed = 0;
+
+    if (this.mode === 'play' && this.devState.freeFly) {
+      const kx = (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0);
+      const kz = (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0) - (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0);
+      const ky =
+        (this.keys.Space || this.keys.KeyR ? 1 : 0) -
+        (this.keys.KeyC || this.keys.ControlLeft || this.keys.ControlRight ? 1 : 0);
+      const ix = THREE.MathUtils.clamp(kx + gp.moveX, -1, 1);
+      const iz = THREE.MathUtils.clamp(kz - gp.moveZ, -1, 1);
+      const turbo = this.keys.ShiftLeft || this.keys.ShiftRight || gp.run ? 2.5 : 1.0;
+      const speed = this.devState.flySpeed * turbo;
+
+      const cosP = Math.cos(this.flyPitch);
+      const sinP = Math.sin(this.flyPitch);
+      const sinY = Math.sin(this.flyYaw);
+      const cosY = Math.cos(this.flyYaw);
+
+      const fwdX = -sinY * cosP;
+      const fwdY = sinP;
+      const fwdZ = -cosY * cosP;
+      const rightX = cosY;
+      const rightZ = -sinY;
+
+      const dx = fwdX * iz + rightX * ix;
+      const dy = fwdY * iz + ky;
+      const dz = fwdZ * iz + rightZ * ix;
+      const len = Math.hypot(dx, dy, dz);
+      if (len > 0.01) {
+        this.flyPos.x += (dx / len) * speed * dt;
+        this.flyPos.y += (dy / len) * speed * dt;
+        this.flyPos.z += (dz / len) * speed * dt;
+      }
+      this.flyPos.x = THREE.MathUtils.clamp(this.flyPos.x, -300, 300);
+      this.flyPos.y = THREE.MathUtils.clamp(this.flyPos.y, -4, 240);
+      this.flyPos.z = THREE.MathUtils.clamp(this.flyPos.z, -300, 300);
+
+      this.camera.position.copy(this.flyPos);
+      this.camera.rotation.set(this.flyPitch, this.flyYaw, 0);
+      this.camPosCurrent.copy(this.flyPos);
+    } else if (this.mode === 'play' && !pose.seatedId) {
+      const kx = (this.keys.KeyD || this.keys.ArrowRight ? 1 : 0) - (this.keys.KeyA || this.keys.ArrowLeft ? 1 : 0);
+      const kz = (this.keys.KeyS || this.keys.ArrowDown ? 1 : 0) - (this.keys.KeyW || this.keys.ArrowUp ? 1 : 0);
+      const ix = THREE.MathUtils.clamp(kx + gp.moveX, -1, 1);
+      const iz = THREE.MathUtils.clamp(kz + gp.moveZ, -1, 1);
+      const len = Math.hypot(ix, iz);
+      const running = Boolean(this.keys.ShiftLeft || this.keys.ShiftRight || gp.run) && !pose.crouched;
+      const targetSpeed = pose.crouched ? 1.15 : running ? 4.35 : 2.2;
+
+      const sinY = Math.sin(pose.yaw);
+      const cosY = Math.cos(pose.yaw);
+      const targetVx = len > 0.05 ? ((cosY * ix + sinY * iz) / Math.max(1, len)) * targetSpeed : 0;
+      const targetVz = len > 0.05 ? ((-sinY * ix + cosY * iz) / Math.max(1, len)) * targetSpeed : 0;
+
+      const dampFactor = len > 0.05 ? 12 : 16;
+      this.vx = THREE.MathUtils.damp(this.vx, targetVx, dampFactor, dt);
+      this.vz = THREE.MathUtils.damp(this.vz, targetVz, dampFactor, dt);
+
+      const nextX = pose.x + this.vx * dt;
+      const nextZ = pose.z + this.vz * dt;
+      if (!this.isBlockedInScene(pose.scene, nextX, pose.z)) pose.x = nextX;
+      else this.vx = 0;
+      if (!this.isBlockedInScene(pose.scene, pose.x, nextZ)) pose.z = nextZ;
+      else this.vz = 0;
+
+      moveSpeed = Math.hypot(this.vx, this.vz);
+      if (moveSpeed > 0.5) {
+        soundEngine.playFootstep(running, pose.scene !== 'exterior');
+      }
+    } else {
+      this.vx = THREE.MathUtils.damp(this.vx, 0, 12, dt);
+      this.vz = THREE.MathUtils.damp(this.vz, 0, 12, dt);
+    }
+
+    const focusX = this.devState.freeFly ? this.flyPos.x : pose.x;
+    const focusZ = this.devState.freeFly ? this.flyPos.z : pose.z;
+    this.updateAtmosphere(pose.scene, season, focusX, focusZ, dt);
+
+    (['karim', 'prof', 'pere'] as ProtagonistId[]).forEach((pid) => {
+      const pState = this.engine.state.characters[pid];
+      const rig = this.protagonistRigs[pid];
+      const sameScene = pState.scene === pose.scene;
+      const isSelfFirstPerson = pid === activeId && !this.settings.thirdPerson && !this.devState.freeFly;
+      rig.group.visible = sameScene && !isSelfFirstPerson;
+      if (rig.group.visible) {
+        const py = this.getGroundY(pState.scene, pState.x, pState.z);
+        rig.group.position.set(pState.x, py, pState.z);
+        rig.group.rotation.y = pState.yaw;
+        rig.updateAnimation(
+          dt,
+          pid === activeId ? moveSpeed : 0,
+          Boolean(pState.seatedId),
+          pState.crouched,
+          this.engine.state.worldTimeSec,
+        );
+      }
+    });
+
+    Object.values(this.engine.state.npcs).forEach((npc) => {
+      const rig = this.npcRigs[npc.id];
+      if (!rig) return;
+      rig.group.visible = npc.scene === pose.scene;
+      if (rig.group.visible) {
+        const ny = this.getGroundY(npc.scene, npc.x, npc.z);
+        rig.group.position.set(npc.x, ny, npc.z);
+        rig.group.rotation.y = npc.yaw + Math.PI;
+        const npcMovingSpeed = !npc.talking && npc.wait <= 0 ? 1.3 : 0;
+        rig.updateAnimation(dt, npcMovingSpeed, false, false, this.engine.state.worldTimeSec);
+      }
+    });
+
+    if (!this.devState.freeFly) {
+      const targetEye = pose.seatedId ? 1.16 : pose.crouched ? 1.12 : 1.65;
+      this.currentEyeHeight = THREE.MathUtils.damp(this.currentEyeHeight, targetEye, 9, dt);
+      if (!this.settings.reducedMotion && moveSpeed > 0.3 && !pose.seatedId) {
+        this.bobTimer += dt * (moveSpeed * 2.4);
+      }
+      const bobY = !this.settings.reducedMotion && moveSpeed > 0.3 ? Math.sin(this.bobTimer * 2) * 0.022 : 0;
+
+      const groundY = this.getGroundY(pose.scene, pose.x, pose.z);
+      if (this.settings.thirdPerson) {
+        const maxDist = pose.scene === 'exterior' ? 3.3 : 2.15;
+        const shoulder = pose.scene === 'exterior' ? 0.28 : 0.16;
+        const dirX = Math.sin(pose.yaw);
+        const dirZ = Math.cos(pose.yaw);
+        const rightX = Math.cos(pose.yaw);
+        const rightZ = -Math.sin(pose.yaw);
+
+        let chosenDist = maxDist;
+        for (const factor of [1.0, 0.72, 0.45]) {
+          const testX = pose.x + dirX * (maxDist * factor) + rightX * shoulder * factor;
+          const testZ = pose.z + dirZ * (maxDist * factor) + rightZ * shoulder * factor;
+          if (!this.isBlockedInScene(pose.scene, testX, testZ)) {
+            chosenDist = maxDist * factor;
+            break;
+          }
+          chosenDist = 0.85;
+        }
+
+        const safeX = pose.x + dirX * chosenDist + rightX * shoulder * (chosenDist / maxDist);
+        const safeZ = pose.z + dirZ * chosenDist + rightZ * shoulder * (chosenDist / maxDist);
+        const camGround = this.getGroundY(pose.scene, safeX, safeZ);
+        const desiredY = Math.max(groundY + 1.72, camGround + 1.62) + Math.sin(-pose.pitch) * 0.9;
+
+        if (this.snapCameraNextFrame) {
+          this.camPosCurrent.set(safeX, desiredY, safeZ);
+          this.snapCameraNextFrame = false;
+        } else {
+          this.camPosCurrent.set(
+            THREE.MathUtils.damp(this.camPosCurrent.x, safeX, 14, dt),
+            THREE.MathUtils.damp(this.camPosCurrent.y, desiredY, 14, dt),
+            THREE.MathUtils.damp(this.camPosCurrent.z, safeZ, 14, dt),
+          );
+        }
+        this.camTargetCurrent.set(
+          pose.x + rightX * (shoulder * 0.45),
+          groundY + 1.46,
+          pose.z + rightZ * (shoulder * 0.45),
+        );
+        this.camera.position.copy(this.camPosCurrent);
+        this.camera.lookAt(this.camTargetCurrent);
+      } else {
+        this.snapCameraNextFrame = false;
+        this.camera.position.set(pose.x, groundY + this.currentEyeHeight + bobY, pose.z);
+        this.camera.rotation.set(pose.pitch, pose.yaw, 0);
+        this.camPosCurrent.copy(this.camera.position);
+      }
+    }
+
+    if (this.mode === 'play' && !this.devState.freeFly) {
+      const nextLabel = pose.seatedId ? 'Se lever' : (this.engine.findBestInteraction()?.label ?? null);
+      if (nextLabel !== this.lastPrompt) {
+        this.lastPrompt = nextLabel;
+        this.cb.onPromptChange(nextLabel);
+      }
+    } else if (this.lastPrompt !== null) {
+      this.lastPrompt = null;
+      this.cb.onPromptChange(null);
+    }
+
+    if (now - this.lastMinimapMs > 120) {
+      this.lastMinimapMs = now;
+      const miniYaw = this.devState.freeFly ? this.flyYaw : pose.yaw;
+      if (
+        pose.scene !== this.lastMiniScene ||
+        Math.abs(focusX - this.lastMiniX) > 0.15 ||
+        Math.abs(focusZ - this.lastMiniZ) > 0.15 ||
+        Math.abs(miniYaw - this.lastMiniYaw) > 0.02
+      ) {
+        this.renderMinimap(focusX, focusZ, miniYaw);
+      }
+    }
+
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private updateAtmosphere(sceneId: SceneId, season: SeasonId, px: number, pz: number, dt: number): void {
+    if (sceneId !== 'exterior') {
+      this.scene.background = SKY_INTERIOR;
+      this.snowPoints.visible = false;
+      if (this.scene.fog instanceof THREE.FogExp2) {
+        this.scene.fog.color.copy(SKY_INTERIOR);
+        this.scene.fog.density = 0.011;
+      }
+      return;
+    }
+
+    const hour = (this.engine.state.worldTimeSec / 3600) % 24;
+    const atmo = this.sky.update(hour, season, px, pz);
+
+    this.scene.background = atmo.horizonColor;
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(atmo.horizonColor);
+      this.scene.fog.density = atmo.fogDensity;
+    }
+
+    this.hemi.color.copy(atmo.hemiSkyColor);
+    this.hemi.groundColor.copy(atmo.hemiGroundColor);
+    this.hemi.intensity = atmo.hemiIntensity;
+
+    this.sun.position.copy(atmo.sunDir).multiplyScalar(80);
+    this.sun.color.copy(atmo.sunColor);
+    this.sun.intensity = atmo.sunIntensity;
+
+    this.world.setLampGlow(atmo.nightLampFactor);
+
+    const lamps = this.world.lamps;
+    if (this.settings.quality !== 'low' && lamps.length > 0 && atmo.nightLampFactor > 0.05) {
+      let bestA = lamps[0];
+      let distA = Infinity;
+      for (const lp of lamps) {
+        const d2 = (lp.x - px) * (lp.x - px) + (lp.z - pz) * (lp.z - pz);
+        if (d2 < distA) {
+          distA = d2;
+          bestA = lp;
+        }
+      }
+      this.lampLightA.visible = true;
+      this.lampLightA.position.set(bestA.x, bestA.y + 3.4, bestA.z);
+      this.lampLightA.intensity = atmo.nightLampFactor * 2.3;
+    } else {
+      this.lampLightA.visible = false;
+      this.lampLightA.intensity = 0;
+    }
+
+    // Flocons hivernaux légers autour de la caméra
+    const showSnow = season === 'winter';
+    this.snowPoints.visible = showSnow;
+    if (showSnow) {
+      const baseY = this.camera.position.y - 6;
+      this.snowPoints.position.set(px, baseY, pz);
+      const attr = this.snowGeo.attributes.position as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const t = performance.now() * 0.001;
+      for (let i = 0; i < arr.length / 3; i++) {
+        let sy = arr[i * 3 + 1] - this.snowVelocities[i * 2] * dt;
+        if (sy < 0) sy += 20;
+        arr[i * 3 + 1] = sy;
+        arr[i * 3] += Math.sin(t * 0.9 + this.snowVelocities[i * 2 + 1]) * 0.45 * dt;
+        if (arr[i * 3] > 22) arr[i * 3] -= 44;
+        if (arr[i * 3] < -22) arr[i * 3] += 44;
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  private renderMinimap(focusX: number, focusZ: number, focusYaw: number): void {
+    const canvas = this.minimapCanvas;
+    if (!canvas || this.mode === 'menu') return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const pose = this.engine.getActivePose();
+    this.lastMiniX = focusX;
+    this.lastMiniZ = focusZ;
+    this.lastMiniYaw = focusYaw;
+    this.lastMiniScene = pose.scene;
+
+    const w = canvas.width;
+    const h = canvas.height;
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, w / 2 - 1, 0, Math.PI * 2);
+    ctx.clip();
+
+    if (pose.scene === 'exterior') {
+      const src = this.world.minimapCanvas;
+      const srcSize = src.width;
+      const worldSpan = 160 * this.world.km;
+      const worldHalf = worldSpan * 0.5;
+      const px = ((focusX + worldHalf) / worldSpan) * srcSize;
+      const py = ((focusZ + worldHalf) / worldSpan) * srcSize;
+      const cropR = srcSize * (70 / worldSpan);
+
+      ctx.drawImage(src, px - cropR, py - cropR, cropR * 2, cropR * 2, 0, 0, w, h);
+      ctx.fillStyle = 'rgba(14, 19, 27, 0.16)';
+      ctx.fillRect(0, 0, w, h);
+
+      const scale = w / ((cropR * 2) / srcSize * worldSpan);
+      const toMini = (wx: number, wz: number) => [
+        w / 2 + (wx - focusX) * scale,
+        h / 2 + (wz - focusZ) * scale,
+      ] as const;
+
+      const [ax, az] = toMini(this.world.aptDoor.x, this.world.aptDoor.z);
+      ctx.fillStyle = '#e9a46b';
+      ctx.fillRect(ax - 3.5, az - 3.5, 7, 7);
+
+      const [sx, sz] = toMini(this.world.schoolDoor.x, this.world.schoolDoor.z);
+      ctx.fillStyle = '#a9cf8e';
+      ctx.fillRect(sx - 3.5, sz - 3.5, 7, 7);
+    } else {
+      ctx.fillStyle = '#18202b';
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(233, 234, 223, 0.3)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(20, 26, w - 40, h - 52);
+      const rx = w / 2 + (focusX / 5.5) * (w * 0.34);
+      const rz = h / 2 + (focusZ / 4.5) * (h * 0.32);
+
+      ctx.strokeStyle = 'rgba(233, 234, 223, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(rx, rz);
+      ctx.lineTo(rx - Math.sin(focusYaw) * 14, rz - Math.cos(focusYaw) * 14);
+      ctx.stroke();
+
+      ctx.fillStyle = '#e9a46b';
+      ctx.beginPath();
+      ctx.arc(rx, rz, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    ctx.strokeStyle = '#f3f4ec';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, h / 2);
+    ctx.lineTo(w / 2 - Math.sin(focusYaw) * 16, h / 2 - Math.cos(focusYaw) * 16);
+    ctx.stroke();
+
+    ctx.fillStyle = this.devState.freeFly ? '#7cc4ff' : '#e9a46b';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('mousemove', this.handleMouseMove);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    this.renderer.domElement.removeEventListener('mousedown', this.handleMouseDown);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.removeEventListener('pointerlockerror', this.handlePointerLockError);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    this.snowGeo.dispose();
+    this.snowMat.dispose();
+    this.sky.dispose();
+    Object.values(this.protagonistRigs).forEach((r) => r.dispose());
+    Object.values(this.npcRigs).forEach((r) => r.dispose());
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
