@@ -318,6 +318,7 @@ function property(properties, keys) {
     const value = properties?.[key] ?? properties?.[key.toUpperCase()];
     if (typeof value === 'string' && value.trim()) return value.trim();
     if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'boolean') return value;
   }
   return null;
 }
