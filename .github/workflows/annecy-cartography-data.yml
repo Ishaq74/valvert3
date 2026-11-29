@@ -1,0 +1,86 @@
+name: Annecy cartography data extraction
+
+on:
+  push:
+    branches:
+      - feat/annecy-city-cartography
+    paths:
+      - "scripts/fetch-annecy-bdtopo.mjs"
+      - "scripts/fetch-annecy-terrain.mjs"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/annecy-cartography-data.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: annecy-cartography-data
+  cancel-in-progress: true
+
+jobs:
+  extract:
+    name: Extract IGN city layers and terrain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Extract full Annecy BD TOPO
+        run: pnpm fetch:annecy
+
+      - name: Sample IGN RGE ALTI at 10 m
+        run: pnpm fetch:annecy:terrain
+        env:
+          ANNECY_TERRAIN_STEP_M: "10"
+
+      - name: Check generated data manifests
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const city = JSON.parse(fs.readFileSync('public/data/annecy-city.json', 'utf8'));
+          const terrain = JSON.parse(fs.readFileSync('public/data/annecy-terrain.json', 'utf8'));
+          const requiredLayers = ['roads', 'buildings'];
+          for (const layer of requiredLayers) {
+            if (!(city.source.counts[layer] > 0)) throw new Error(`Required layer ${layer} is empty`);
+          }
+          if (city.areaKm2 < 45 || city.areaKm2 > 90) throw new Error(`Unexpected area ${city.areaKm2}`);
+          if (terrain.quality.validRatio < 0.95) {
+            throw new Error(`Terrain coverage too low: ${terrain.quality.validRatio}`);
+          }
+          console.log(JSON.stringify({
+            city: city.city,
+            areaKm2: city.areaKm2,
+            counts: city.source.counts,
+            streetLabels: city.labels.streets.length,
+            sectorLabels: city.labels.sectors.length,
+            terrain: terrain.quality,
+            grid: terrain.grid,
+          }, null, 2));
+          NODE
+
+      - name: Upload city cartography snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-cartography-snapshot
+          path: |
+            public/data/annecy-city.json
+            public/data/annecy-terrain.bin
+            public/data/annecy-terrain.json
+          retention-days: 7
+          if-no-files-found: error
