@@ -2,7 +2,7 @@
 
 ## Emprise et repère
 
-Le périmètre cible est la commune nouvelle d’Annecy, code INSEE **74010** (Annecy, Annecy-le-Vieux, Cran-Gevrier, Meythet, Pringy et Seynod), soit environ **66,94 km²**. Les données sont projetées en RGF93 / Lambert-93 (EPSG:2154), puis converties dans un repère local métrique commun (X vers l’est, Z vers le sud). Aucun des anciens meshes du monde jouable n’est déplacé automatiquement : leur géoréférencement source doit être établi avant de les raccorder à cette nouvelle emprise.
+Le périmètre cible est la commune nouvelle d’Annecy, code INSEE **74010** (Annecy, Annecy-le-Vieux, Cran-Gevrier, Meythet, Pringy et Seynod). La superficie cadastrale publiée est **66,94 km²**, tandis que le polygone administratif BD TOPO mesuré en Lambert-93 couvre **69,76 km²**. Ce n’est pas un décalage de frontière : la documentation IGN précise que la superficie cadastrale exclut les lacs, étangs et glaciers de plus d’un kilomètre carré, alors que la géométrie administrative conserve la partie communale des surfaces d’eau. Le monde géographique utilise la géométrie administrative, soit 69,76 km² ; la valeur cadastrale est conservée comme référence distincte. Les données sont projetées en RGF93 / Lambert-93 (EPSG:2154), puis converties dans un repère local métrique commun (X vers l’est, Z vers le sud). Aucun des anciens meshes du monde jouable n’est déplacé automatiquement : leur géoréférencement source doit être établi avant de les raccorder à cette nouvelle emprise.
 
 ## Sources
 
@@ -11,7 +11,7 @@ Le périmètre cible est la commune nouvelle d’Annecy, code INSEE **74010** (A
 - **Admin Express COG** comme référence indépendante à comparer avec la frontière BD TOPO.
 - OpenStreetMap peut compléter des détails absents après contrôle des obligations de licence ODbL.
 
-Références : [IGN BD TOPO](https://geoservices.ign.fr/bdtopo), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
+Références : [IGN BD TOPO](https://geoservices.ign.fr/bdtopo), [Descriptif de contenu BD TOPO 3.5 — définition de la superficie cadastrale](https://geoservices.ign.fr/sites/default/files/2025-08/DC_BDTOPO_3-5.pdf), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
 
 ## Génération des données
 
