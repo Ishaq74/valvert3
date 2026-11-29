@@ -27,6 +27,7 @@ export interface CityCollisionShape {
 export interface CityCollisionIndex {
   cellSize: number;
   buckets: Map<string, CityCollisionShape[]>;
+  largeShapes: CityCollisionShape[];
   boundary: CityGeometry;
   bounds: CityCollisionData['frame']['bounds'];
 }
@@ -124,6 +125,7 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
     throw new Error('Résolution de la grille de collision urbaine invalide.');
   }
   const buckets = new Map<string, CityCollisionShape[]>();
+  const largeShapes: CityCollisionShape[] = [];
   const blockers = [...(city.features.buildings ?? []), ...(city.features.waterAreas ?? [])];
 
   for (const feature of blockers) {
@@ -137,14 +139,14 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
       const bucketCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
       // Oversized complexes are indexed by their centroid cell; collision
       // queries still test their exact polygon and bounds.
-      const cells =
-        bucketCount > 256
-          ? [[Math.floor((shape.bounds.minX + shape.bounds.maxX) / (2 * cellSize)),
-              Math.floor((shape.bounds.minZ + shape.bounds.maxZ) / (2 * cellSize))]]
-          : Array.from({ length: bucketCount }, (_, index) => [
-              minCellX + (index % (maxCellX - minCellX + 1)),
-              minCellZ + Math.floor(index / (maxCellX - minCellX + 1)),
-            ]);
+      if (bucketCount > 256) {
+        largeShapes.push(shape);
+        continue;
+      }
+      const cells = Array.from({ length: bucketCount }, (_, index) => [
+        minCellX + (index % (maxCellX - minCellX + 1)),
+        minCellZ + Math.floor(index / (maxCellX - minCellX + 1)),
+      ]);
 
       for (const [cx, cz] of cells) {
         const key = keyFor(cx, cz);
@@ -154,7 +156,7 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
       }
     }
   }
-  return { cellSize, buckets, boundary: city.boundary, bounds: city.frame.bounds };
+  return { cellSize, buckets, largeShapes, boundary: city.boundary, bounds: city.frame.bounds };
 }
 
 export function isCityPositionBlocked(
@@ -188,9 +190,8 @@ export function isCityPositionBlocked(
     const [px, pz] = [x + point[0], z + point[1]];
     const bucket = index.buckets.get(
       keyFor(Math.floor(px / index.cellSize), Math.floor(pz / index.cellSize)),
-    );
-    if (!bucket) continue;
-    for (const shape of bucket) {
+    ) ?? [];
+    for (const shape of [...bucket, ...index.largeShapes]) {
       const b = shape.bounds;
       if (px < b.minX || px > b.maxX || pz < b.minZ || pz > b.maxZ) continue;
       if (containsPolygon([px, pz], [shape.outer, ...shape.holes])) return true;
