@@ -85,7 +85,7 @@ export function formatPhoneClock(worldTimeSec: number): string {
 export function getSceneLabel(scene: SceneId): string {
   switch (scene) {
     case 'exterior':
-      return 'Parc du Val Vert · Seynod';
+      return 'Parc du Val Vert · Annecy (Seynod)';
     case 'apartment':
       return 'Appartement familial';
     case 'classroom':
@@ -97,23 +97,31 @@ export function createFreshGameState(world: WorldData): GameState {
   const wp0 = world.waypoints[0] ?? [-90, 90];
   const wp12 = world.waypoints[12] ?? [65, 63];
   const wp8 = world.waypoints[8] ?? [59.5, -81.9];
-
-  // Position de départ de Rachid : proche de l'entrée de l'immeuble, tourné vers le parc
-  const rachidX = world.aptDoor.exitX + 2.8;
-  const rachidZ = world.aptDoor.exitZ - 3.6;
-  const rachidYaw = Math.atan2(-(world.aptDoor.x - rachidX), -(world.aptDoor.z - rachidZ));
+  const anchors = world.storyAnchors;
+  const karimAnchor = anchors?.karim ?? world.startPos;
+  const pereAnchor = anchors?.pere ?? {
+    x: world.aptDoor.exitX + 2.8,
+    z: world.aptDoor.exitZ - 3.6,
+    yaw: Math.atan2(-(world.aptDoor.x - world.aptDoor.exitX), -(world.aptDoor.z - world.aptDoor.exitZ)),
+  };
+  const garnierAnchor = anchors?.garnier ?? { x: wp0[0], z: wp0[1], yaw: 0 };
+  const yanisAnchor = anchors?.yanis ?? { x: wp12[0], z: wp12[1], yaw: 2.1 };
+  const marcAnchor = anchors?.marc ?? { x: wp8[0], z: wp8[1], yaw: 0.6 };
+  const waypointFor = (x: number, z: number, fallback: number) =>
+    world.nearestWaypoint?.(x, z) ?? fallback;
 
   return {
     version: SAVE_VERSION,
+    worldId: world.worldId ?? 'seynod-legacy-v1',
     worldTimeSec: 18 * 3600 + 50 * 60, // 18 h 50
     season: 'autumn',
     activeProtagonist: 'karim',
     characters: {
       karim: {
         scene: 'exterior',
-        x: world.startPos.x,
-        z: world.startPos.z,
-        yaw: world.startPos.yaw,
+        x: karimAnchor.x,
+        z: karimAnchor.z,
+        yaw: karimAnchor.yaw,
         pitch: 0,
         seatedId: null,
         crouched: false,
@@ -129,9 +137,9 @@ export function createFreshGameState(world: WorldData): GameState {
       },
       pere: {
         scene: 'exterior',
-        x: rachidX,
-        z: rachidZ,
-        yaw: rachidYaw,
+        x: pereAnchor.x,
+        z: pereAnchor.z,
+        yaw: pereAnchor.yaw,
         pitch: 0,
         seatedId: null,
         crouched: false,
@@ -143,10 +151,10 @@ export function createFreshGameState(world: WorldData): GameState {
         name: 'M. Garnier',
         role: 'Voisin du quartier',
         scene: 'exterior',
-        x: wp0[0],
-        z: wp0[1],
-        yaw: 0,
-        wpIdx: (world.adj[0] && world.adj[0][0]) || 0,
+        x: garnierAnchor.x,
+        z: garnierAnchor.z,
+        yaw: garnierAnchor.yaw,
+        wpIdx: waypointFor(garnierAnchor.x, garnierAnchor.z, 0),
         wait: 2,
         talking: false,
         outfitColor: 0x3a5a8a,
@@ -157,10 +165,10 @@ export function createFreshGameState(world: WorldData): GameState {
         name: 'Yanis',
         role: 'Camarade de lycée',
         scene: 'exterior',
-        x: wp12[0],
-        z: wp12[1],
-        yaw: 2.1,
-        wpIdx: (world.adj[12] && world.adj[12][0]) || 12,
+        x: yanisAnchor.x,
+        z: yanisAnchor.z,
+        yaw: yanisAnchor.yaw,
+        wpIdx: waypointFor(yanisAnchor.x, yanisAnchor.z, 12),
         wait: 5,
         talking: false,
         outfitColor: 0xb8863b,
@@ -171,10 +179,10 @@ export function createFreshGameState(world: WorldData): GameState {
         name: 'Marc',
         role: 'Collègue d’histoire-géo',
         scene: 'exterior',
-        x: wp8[0] - 1.5,
-        z: wp8[1] + 2.2,
-        yaw: 0.6,
-        wpIdx: 8,
+        x: marcAnchor.x,
+        z: marcAnchor.z,
+        yaw: marcAnchor.yaw,
+        wpIdx: waypointFor(marcAnchor.x, marcAnchor.z, 8),
         wait: 6,
         talking: false,
         outfitColor: 0x6b675e,
@@ -230,7 +238,7 @@ export function createFreshGameState(world: WorldData): GameState {
         ],
         calls: [],
         agenda: [
-          { id: 'ka-1', time: '18:50', title: 'Traverser le bois du Val Vert', place: 'Seynod', done: true },
+          { id: 'ka-1', time: '18:50', title: 'Traverser le bois du Val Vert', place: 'Parc du Val Vert · Annecy', done: true },
           { id: 'ka-2', time: '19:30', title: 'Dîner à la maison', place: 'Appartement familial', done: false },
         ],
         notes: [
