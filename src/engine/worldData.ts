@@ -17,8 +17,11 @@ export interface TreeSpot {
 }
 
 export interface TreeMeshes {
-  trunks: THREE.InstancedMesh;
-  crowns: THREE.InstancedMesh;
+  /** Une paire d'InstancedMesh par essence : 0 tremble, 1 chêne, 2 pin. */
+  trunks: THREE.InstancedMesh[];
+  crowns: THREE.InstancedMesh[];
+  /** Emplacement compact de chaque TreeSpot dans le mesh de son essence. */
+  slotsBySpot: number[];
 }
 
 export interface DoorAnchor {
