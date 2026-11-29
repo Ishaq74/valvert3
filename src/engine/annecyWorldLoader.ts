@@ -45,6 +45,7 @@ interface City extends CityCollisionData {
   schemaVersion: number;
   city: { name: string; insee: string };
   areaKm2: number;
+  frame: CityCollisionData['frame'] & { crs: string; units: string; originLambert93: [number, number] };
   features: {
     roads: Feature[];
     namedRoads: Feature[];
