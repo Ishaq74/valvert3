@@ -92,11 +92,13 @@ function clipPolygonToBounds(points, bounds) {
  * Clipping the surface (not the centreline) prevents duplicate quads and
  * z-fighting where adjacent 500 m tiles meet.
  */
-function addQuadClippedToTile(mesh, points, bounds) {
+function addQuadClippedToTile(mesh, points, bounds, flipWinding = false) {
   const sourceTriangles = [
     [points[0], points[2], points[1]],
     [points[1], points[2], points[3]],
-  ];
+  ].map((triangle) =>
+    flipWinding ? [triangle[0], triangle[2], triangle[1]] : triangle,
+  );
   let emitted = false;
 
   for (const triangle of sourceTriangles) {
@@ -389,7 +391,9 @@ export function buildRoadTiles(city, terrain, tiles) {
                   [b[0] + nx * inner * side, y1 + lift + 0.025, b[1] + nz * inner * side, 0, 1, 0],
                   [b[0] + nx * outer * side, y1 + lift + 0.025, b[1] + nz * outer * side, 0, 1, 0],
                 ];
-                if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds)) {
+                // The +normal side has the opposite XZ winding; flip its
+                // triangles so both sidewalks face upward in the world frame.
+                if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds, side > 0)) {
                   sidewalkSegments++;
                 }
               }
