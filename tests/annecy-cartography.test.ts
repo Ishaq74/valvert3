@@ -202,6 +202,21 @@ test('municipal overview bakes terrain, road, building and boundary meshes', () 
           coordinates: [[[5, 5], [15, 5], [15, 15], [5, 15], [5, 5]]],
         },
       }],
+      waterAreas: [{
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]]],
+        },
+      }],
+      vegetation: [{
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[12, 12], [20, 12], [20, 20], [12, 20], [12, 12]]],
+        },
+      }],
+      waterways: [{
+        geometry: { type: 'LineString', coordinates: [[0, 15], [20, 15]] },
+      }],
     },
     boundary: {
       type: 'Polygon',
@@ -213,6 +228,9 @@ test('municipal overview bakes terrain, road, building and boundary meshes', () 
   assert.ok(overview.roads.indices.length >= 2);
   assert.ok(overview.buildings.indices.length >= 8);
   assert.ok(overview.boundary.indices.length >= 8);
+  assert.ok(overview.water.indices.length > 0);
+  assert.ok(overview.vegetation.indices.length > 0);
+  assert.ok(overview.waterways.indices.length > 0);
 });
 
 test('building baker extrudes the real footprint and keeps roof faces upward', () => {
