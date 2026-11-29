@@ -1,102 +1,89 @@
-# Cartographie complète d’Annecy — chantier
+# Cartographie complète d’Annecy — chantier de migration
 
-## Emprise verrouillée
+## Emprise et repère
 
-Le monde cible est la commune nouvelle d’Annecy, code INSEE **74010**. Elle regroupe les territoires historiques d’Annecy, Annecy-le-Vieux, Cran-Gevrier, Meythet, Pringy et Seynod. Surface de contrôle attendue : environ **66,94 km²**. Le monde de jeu existant est environ 1,3 km de côté ; il ne peut pas être simplement étiré pour couvrir la commune.
+Le périmètre cible est la commune nouvelle d’Annecy, code INSEE **74010** (Annecy, Annecy-le-Vieux, Cran-Gevrier, Meythet, Pringy et Seynod), soit environ **66,94 km²**. Les données sont projetées en RGF93 / Lambert-93 (EPSG:2154), puis converties dans un repère local métrique commun (X vers l’est, Z vers le sud). Aucun des anciens meshes du monde jouable n’est déplacé automatiquement : leur géoréférencement source doit être établi avant de les raccorder à cette nouvelle emprise.
 
-## Sources retenues et vérifiées
+## Sources
 
-- **IGN BD TOPO V3 via Géoplateforme WFS**, édition 3.5. Le pipeline interroge notamment BDTOPO_V3:commune, batiment, troncon_de_route, voie_nommee, zone_de_vegetation, surface_hydrographique, troncon_hydrographique, zone_d_activite_ou_d_interet, commune_associee_ou_deleguee et la classe BDTOPO_V3:toponymie. Les lieux-dits non habités relèvent de BDTOPO_V3_DIFF:lieu_dit_non_habite.
-- **IGN Géoplateforme — API de calcul altimétrique**, ressource ign_rge_alti_wld, utilisée pour produire une grille de terrain à partir de coordonnées échantillonnées.
-- **Admin Express COG** comme référence indépendante à comparer avec la frontière BD TOPO avant validation finale.
-- **OpenStreetMap** peut compléter les noms et détails absents, mais seulement après contrôle des droits et des obligations ODbL.
+- **IGN BD TOPO V3.5 via le WFS ouvert de la Géoplateforme** : commune, bâtiments, tronçons de route, voies nommées, végétation, hydrographie, zones d’activité/intérêt, communes déléguées, toponymie. Les lieux-dits non habités proviennent de la couche différentielle BD TOPO.
+- **IGN Géoplateforme — API de calcul altimétrique**, ressource `ign_rge_alti_wld`, pour les altitudes.
+- **Admin Express COG** comme référence indépendante à comparer avec la frontière BD TOPO.
+- OpenStreetMap peut compléter des détails absents après contrôle des obligations de licence ODbL.
 
-Références : [IGN BD TOPO — métadonnées et licences](https://geobretagne.fr/geonetwork/srv/api/records/IGNF_BD-TOPO), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
+Références : [IGN BD TOPO](https://geoservices.ign.fr/bdtopo), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
 
-## Extraction des données vectorielles
+## Génération des données
 
-Le script scripts/fetch-annecy-bdtopo.mjs :
+Depuis la branche `feat/annecy-city-cartography`, exécuter dans cet ordre :
 
-1. interroge la classe COMMUNE de la BD TOPO avec le code INSEE 74010 ;
+```bash
+pnpm install
+pnpm fetch:annecy
+pnpm fetch:annecy:terrain
+pnpm bake:annecy
+pnpm dev
+```
+
+Le script `scripts/fetch-annecy-bdtopo.mjs` :
+1. récupère la limite de la commune avec le code INSEE 74010 ;
 2. contrôle la superficie calculée en Lambert-93 (plage de sécurité 45–90 km², cible ~66,94 km²) ;
 3. télécharge les classes WFS par pagination de 1 000 objets ;
-4. interroge les couches dans la boîte englobante géographique de la commune, puis filtre les objets par intersection avec la limite communale (pas uniquement par inclusion des sommets) ;
-5. reprojette le tout dans un repère local métrique commun (X vers l’est, Z vers le sud) ;
-6. conserve les noms BAN et collaboratifs des voies, les largeurs/nombres de voies et attributs de circulation disponibles ;\n7. conserve les toponymes à partir de graphie_du_toponyme et les caractéristiques de nature/classe ;\n8. conserve les hauteurs, niveaux et altitudes de sol/toiture des bâtiments lorsqu’ils sont disponibles ;
-7. prépare les labels de rues et de secteurs pour le panneau développeur ;
-8. écrit public/data/annecy-city.json sans écraser world.json.
+4. interroge la boîte englobante de la commune, puis filtre les géométries par intersection avec la limite ;
+5. conserve les noms BAN/collaboratifs, attributs de routes, hauteurs et altitudes de bâtiments et toponymes lorsqu’ils existent ;
+6. produit `public/data/annecy-city.json` sans écraser `world.json`.
 
-Commande : pnpm fetch:annecy.
+Le script `scripts/fetch-annecy-terrain.mjs` :
+- échantillonne le MNT à **10 m** par défaut (résolution configurable de 2 à 50 m via `ANNECY_TERRAIN_STEP_M`) ;
+- rasterise la limite communale par scanlines, y compris les trous et parties multiparties ;
+- interroge l’API IGN par lots de 5 000 points, avec au plus quatre requêtes simultanées et des départs espacés de 220 ms ;
+- conserve les cellules NoData à `-99999` au lieu d’inventer une altitude ;
+- produit `annecy-terrain.bin` et son manifeste JSON avec le ratio de couverture.
 
-Le paquet indique les compteurs d’objets candidats, retenus et rejetés hors limite. Les objets intersectant la frontière sont conservés dans leur géométrie source ; ils devront être masqués/clippés à la limite au moment du rendu.
+Le script `scripts/bake-annecy-tiles.mjs` :
+- génère des tuiles détaillées de **500 m** avec terrain, rubans routiers, trottoirs urbains et bâtiments extrudés individuellement ;
+- utilise `z_max_toit - z_min_sol` quand c’est disponible, puis les hauteurs ou nombre d’étages ; les estimations sont comptabilisées à part ;
+- génère aussi un aperçu global de terrain décimé à **50 m**, axes routiers, contours de bâtiments, frontière communale, surfaces d’eau et zones végétalisées ;
+- écrit `public/data/annecy-tiles/manifest.json` et les meshes binaires.
 
-## Terrain altimétrique
+Les extractions et meshes sont ignorés par Git afin de ne pas versionner des fichiers très volumineux avant leur contrôle qualité et leur optimisation.
 
-Le script scripts/fetch-annecy-terrain.mjs lit le paquet vectoriel et échantillonne la commune sur une grille régulière. Résolution par défaut : **10 m**, configurable avec ANNECY_TERRAIN_STEP_M (2 à 50 m).
+## Inspecteur développeur 2D et 3D
 
-Commande : pnpm fetch:annecy:terrain.
+Dans le panneau développeur, ouvrir **Inspecter la carte complète d’Annecy**.
 
-- Chaque point est converti du repère local vers WGS84, puis envoyé à l’API altimétrique IGN.
-- Maximum 5 000 points par requête et cadence d’environ 4,5 requêtes/seconde, en-dessous de la limite documentée de 5 requêtes/seconde.
-- Les points hors commune sont exclus par un masque ; les points sans altitude restent marqués -99999, sans interpolation inventée.
-- Le résultat est écrit en binaire avec un manifeste adjacent : annecy-terrain.bin et annecy-terrain.json.
-- Le manifeste garde l’identifiant de ressource, la résolution, le nombre de mesures valides et le ratio de couverture.
+- **Plan 2D** : limite communale, routes, eau, végétation, grille de 500 m et couches distinctes des noms de rues et des secteurs/lieux-dits.
+- **Vue 3D** : terrain global, réseau routier, contours de bâtiments et frontière communale en aperçu peu coûteux ; les meshes détaillés de 500 m se chargent autour de la caméra et sont libérés lorsqu’ils ne sont plus proches.
+- Les noms des rues et les secteurs sont des sprites 3D géoréférencés, positionnés à partir de l’altitude MNT, avec des interrupteurs indépendants.
+- La caméra 3D permet l’orbite, le zoom et le déplacement.
 
-La grille de 10 m est une base de relief cohérente à l’échelle de la commune. Elle ne remplace pas un terrain haute résolution localisé près du joueur ; ce raffinement devra être tuilé et adapté au budget GPU. La référence verticale exacte doit être vérifiée dans les métadonnées de la ressource utilisée avant de fusionner le MNT avec d’autres modèles d’altitude.
+La vue 3D est un inspecteur cartographique indépendant de la scène narrative. Elle sert à contrôler la couverture et les géométries avant de migrer les ancres de jeu et le gameplay dans le repère communal.
 
-Les détails sont streamés par tuiles de 500 m. Chaque manifeste de tuile référence les meshes locaux terrain, routes, trottoirs et bâtiments. La vue de contrôle 3D dispose en plus de meshes d’aperçu globaux : terrain décimé à 50 m, axes routiers, contours de bâtiments, limite communale, surfaces hydrographiques et zones végétalisées. Cela permet d’afficher l’ensemble de la commune avec quelques appels de rendu, puis de remplacer les zones proches par la géométrie détaillée.
+## Automatisation et critères de qualité
 
-## Contrat de données
+Le workflow GitHub Actions `Annecy cartography data extraction` exécute les trois commandes de génération. Il vérifie :
+- routes et bâtiments non vides ;
+- surface communale dans la plage attendue ;
+- couverture d’altimétrie d’au moins 95 % ;
+- fichiers d’aperçu global terrain/routes/bâtiments/frontière présents ;
+- triangles de terrain, tronçons routiers et bâtiments extrudés non nuls.
 
-annecy-city.json (schemaVersion: 2) expose :
-- frame : EPSG:2154, origine projetée, unités et bornes métriques locales ;
-- boundary : contour de la commune reprojeté ;
-- features.roads et features.namedRoads : réseau viaire, classes, largeurs, noms ;
-- features.buildings : empreintes et attributs de hauteur/usage disponibles ;
-- features.vegetation, waterAreas, waterways, landmarks, localities, delegatedCommunes, toponyms ;
-- labels.streets et labels.sectors : ancres locales pour l’overlay développeur.
+Le workflow dépose les données générées comme artefact GitHub de courte durée. La CI code habituelle exécute lint, tests et build.
 
-annecy-terrain.bin commence par le magic VVTERRA1, suivi de la longueur et du JSON d’en-tête, du masque d’appartenance à la commune et des altitudes float32 row-major. Le manifeste JSON décrit les dimensions et le repère.
+## État de l’intégration moteur
 
-## Inspection en mode développeur
+La scène narrative existante conserve encore le monde Seynod et ses positions historiques. Elle n’est **pas** artificiellement étendue à 66,94 km². Les coordonnées de départ, portes, bancs, zones d’interaction, PNJ, sauvegardes et limites de collision doivent être recalées sur des données de référence explicites avant de remplacer le monde jouable.
 
-Le panneau développeur comporte « Inspecter la carte complète d’Annecy » et deux présentations :
+L’inspecteur 3D fournit déjà un contrôle géométrique complet et un streaming de meshes cartographiques, mais ce n’est pas encore le monde narratif jouable. La migration gameplay nécessite :
+1. géoréférencer les anciennes sources 3D et les ancres de scénario par rapport aux mêmes repères ;
+2. dériver des zones de collision et un graphe piéton praticable depuis les routes et bâtiments ;
+3. associer les personnages, portes et lieux de scénario à des objets géographiques identifiés, pas à des échantillons arbitraires ;
+4. adapter le pathfinding et les sauvegardes au nouvel identifiant de monde et aux coordonnées métriques ;
+5. tester le déplacement sur les six secteurs, puis mesurer les FPS et la mémoire sur le matériel cible.
 
-- **Plan 2D** : contour administratif, routes, eau, végétation, grille métrique et couches indépendantes de noms de rues / secteurs.
-- **Vue 3D** : relief communal global simplifié à 50 m, réseau routier et contours de bâtiments globalement regroupés, limite administrative, labels 3D géoréférencés. Les meshes détaillés terrain/routes/trottoirs/bâtiments des tuiles de 500 m sont chargés autour du point visé par la caméra et libérés quand on s’en éloigne.
+## Limites à ne pas masquer
 
-La vue 3D utilise OrbitControls (orbite, zoom, déplacement). Les sprites de rue/secteur sont positionnés avec l’altitude du MNT, et les deux couches de labels sont activables indépendamment. Les données cartographiques et binaires sont locales et ignorées par git ; exécuter les trois commandes de génération après checkout de la branche pour obtenir les vues complètes.
-
-## Automatisation
-
-Le workflow Annecy cartography data extraction lance les deux commandes sur la branche de cartographie, contrôle que les routes et bâtiments existent, vérifie la superficie et exige au moins 95 % de couverture altimétrique. Les paquets sont conservés comme artefact GitHub de courte durée ; les données massives ne sont pas ajoutées directement au dépôt source.
-
-## Étapes d’intégration moteur
-
-La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel attend un petit monde local avec heightmap et assets baked existants ; le nouveau repère doit être introduit comme une migration coordonnée.
-
-1. Contrôler l’extraction sur la commune entière : compteurs, doublons, géométries invalides, trous, couverture altimétrique et comparaison Admin Express.
-2. Transformer la grille MNT en tuiles terrain multi-LOD avec normales calculées, limites propres et chargement spatial.
-3. Construire les rubans de route à partir des polylignes réelles et de largeur, segmenter les classes de route, assembler les intersections et ajouter trottoirs / passages piétons quand les sources le permettent.
-4. Extruder chaque empreinte de bâtiment indépendamment, avec altitude de base ; la hauteur est calculée depuis z_max_toit - z_min_sol lorsqu'ils sont disponibles, puis depuis l'attribut hauteur ou le nombre d'étages. Les hauteurs reconstruites sont marquées estimées et ne sont pas confondues avec les mesures ; ne pas fusionner arbitrairement les îlots en boîtes.
-5. Migrer bounds, collisions, streaming, minimap, spawn, portes, NPC, pathfinding et sauvegardes vers EPSG:2154 local.
-6. Brancher les couches développeur : noms des rues, secteurs/toponymes, limites administratives, identifiants source, classes de route et diagnostic de terrain.
-7. Capturer des vues aériennes et au niveau de la rue dans les six secteurs, puis mesurer les FPS sur le matériel cible.
-
-## Critères d’acceptation
-
-- La couverture vectorielle correspond à toute la commune et non à une simple boîte rectangulaire.
-- Les couches obligatoires routes et bâtiments ne sont pas vides ; tous les offsets de pagination sont lus.
-- Les intersections de routes sont raccordées et les voies restent à leur largeur source raisonnablement disponible.
-- Les bâtiments ont chacun une empreinte distincte et ne flottent pas / ne sont pas enterrés.
-- Les labels rues et secteurs sont activables indépendamment et restent lisibles sans encombrer le mode normal.
-- Pas de déplacement hors commune, de couture terrain, de route flottante ou de chargement massif hors champ.
-- CI, contrôles qualité de données, captures et benchmark GPU sont verts.
-
-## Limites actuelles
-
-- La disponibilité complète des classes et de l’altimétrie doit être mesurée par une extraction réelle ; le code seul ne prouve pas la couverture.
-- Le filtrage d’intersection utilise un échantillonnage des segments ; le clipping précis de chaque objet viendra avec le tuilage.
-- Les labels existent en 2D et en sprites 3D dans l’inspecteur du mode développeur. Ils ne sont pas encore des panneaux intégrés à la scène narrative existante : celle-ci conserve volontairement l’ancien repère de Seynod tant que les ancres de départ, d’interaction et de PNJ n’ont pas été recalées sur des données vérifiées.
-- La géométrie est projetée métriquement mais reste une représentation de données, pas encore les meshes optimisés finaux.
-- Le monde jouable world.json reste inchangé tant que terrain, routes, bâtiments et gameplay ne sont pas validés ensemble.
+- Les objets traversant la frontière sont conservés entiers dans l’export vectoriel ; un clipping exact par polygone communal reste nécessaire pour supprimer tout débordement à la couture administrative.
+- Le réseau routier détaillé utilise les largeurs source lorsqu’elles sont présentes, sinon des largeurs de secours signalées dans les statistiques.
+- La hauteur de bâtiment sans mesure verticale explicite est estimée depuis le nombre d’étages ou une valeur par défaut et n’est pas une hauteur IGN mesurée.
+- La vérification visuelle réelle et le benchmark WebGL/GPU doivent être effectués sur l’application exécutée ; la CI headless ne prouve pas le framerate réel.
