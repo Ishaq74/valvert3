@@ -16,7 +16,7 @@ import {
   type QualityState,
 } from './qualityController';
 import { createTwilightSky, type SkySystem } from './skyDome';
-import { groundHeightAt, type WorldData } from './worldData';
+import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
 export interface RendererCallbacks {
   onPromptChange: (label: string | null) => void;
@@ -280,7 +280,14 @@ export class WorldRenderer {
     const enteringFly = next.freeFly && !this.devState.freeFly;
     this.devState = next;
     if (enteringFly) {
-      this.flyPos.copy(this.camera.position);
+      const p = clampFlyPosition(
+        this.world,
+        this.activeRenderedScene,
+        this.camera.position.x,
+        this.camera.position.y,
+        this.camera.position.z,
+      );
+      this.flyPos.set(p.x, p.y, p.z);
       const pose = this.engine.getActivePose();
       this.flyYaw = pose.yaw;
       this.flyPitch = pose.pitch;
@@ -294,7 +301,8 @@ export class WorldRenderer {
   }
 
   public moveFlyCameraTo(x: number, y: number, z: number, yaw = 0, pitch = -0.35): void {
-    this.flyPos.set(x, y, z);
+    const p = clampFlyPosition(this.world, this.activeRenderedScene, x, y, z);
+    this.flyPos.set(p.x, p.y, p.z);
     this.flyYaw = yaw;
     this.flyPitch = pitch;
   }
@@ -732,9 +740,14 @@ export class WorldRenderer {
         this.flyPos.y += (dy / len) * speed * dt;
         this.flyPos.z += (dz / len) * speed * dt;
       }
-      this.flyPos.x = THREE.MathUtils.clamp(this.flyPos.x, -300, 300);
-      this.flyPos.y = THREE.MathUtils.clamp(this.flyPos.y, -4, 240);
-      this.flyPos.z = THREE.MathUtils.clamp(this.flyPos.z, -300, 300);
+      const p = clampFlyPosition(
+        this.world,
+        this.activeRenderedScene,
+        this.flyPos.x,
+        this.flyPos.y,
+        this.flyPos.z,
+      );
+      this.flyPos.set(p.x, p.y, p.z);
 
       this.camera.position.copy(this.flyPos);
       this.camera.rotation.set(this.flyPitch, this.flyYaw, 0);

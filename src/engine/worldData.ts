@@ -100,3 +100,20 @@ export function terrainHeightAt(field: TerrainField, X: number, Z: number): numb
 export function groundHeightAt(world: WorldData, sceneId: SceneId, x: number, z: number): number {
   return sceneId === 'exterior' ? world.getHeight(x, z) : 0;
 }
+
+/** Contrainte de vol libre : jamais sous le sol, jamais hors du monde. */
+export function clampFlyPosition(
+  world: WorldData,
+  sceneId: SceneId,
+  x: number,
+  y: number,
+  z: number,
+  minAboveGround = 1.6,
+  maxAltitude = 240,
+): { x: number; y: number; z: number } {
+  const half = ((world.hw - 1) / 2) * world.km;
+  const cx = Math.max(-half, Math.min(half, x));
+  const cz = Math.max(-half, Math.min(half, z));
+  const ground = groundHeightAt(world, sceneId, cx, cz);
+  return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, maxAltitude)), z: cz };
+}

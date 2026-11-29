@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  clampFlyPosition,
   groundHeightAt,
   terrainHeightAt,
   type DoorAnchor,
@@ -61,4 +62,14 @@ test('les intérieurs ne dépendent pas de la hauteur du monde', () => {
   const world = stubWorld();
   assert.equal(groundHeightAt(world, 'apartment', 0.5, 1.5), 0);
   assert.equal(groundHeightAt(world, 'classroom', 0.5, 1.5), 0);
+});
+
+test('le vol libre reste au-dessus du sol et dans les limites du monde', () => {
+  const world = { ...stubWorld(), getHeight: () => 0 };
+  const p = clampFlyPosition(world, 'exterior', 99, -50, -99);
+  assert.equal(p.x, 2);
+  assert.equal(p.z, -2);
+  assert.equal(p.y, 1.6);
+  const high = clampFlyPosition(world, 'exterior', 0, 999, 0);
+  assert.equal(high.y, 240);
 });
