@@ -775,90 +775,142 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
     disposables.push(wallGeo, wallMat, plasterGeo, plasterMat, plasterTex, roofGeo, roofMat, roofTex);
   }
 
-  // 3. Arbres naturels organiques (~60 tris/arbre) + buissons de sous-bois instanciés
-  let treeMeshes: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh } | undefined;
+  // 3. Végétation multi-essences : tremble, chêne et pin (géométries EZ-Tree).
+  let treeMeshes: { trunks: THREE.InstancedMesh[]; crowns: THREE.InstancedMesh[]; slotsBySpot: number[] } | undefined;
   let treeSpots: Array<{ x: number; y: number; z: number; kind: number; s: number }> = [];
-  let crownsInstanced: THREE.InstancedMesh | null = null;
+  let crownsInstanced: THREE.InstancedMesh[] = [];
   let shrubsInstanced: THREE.InstancedMesh | null = null;
   const shrubTreeKinds: number[] = [];
   {
-    const treeAsset = D.trees?.find((t) => t.name === 'oak');
-    const trunkGeo = treeAsset ? decodeTreePart(treeAsset.branches) : new THREE.CylinderGeometry(0.15, 0.28, 4.1, 6);
-    const trunkMat = treeAsset
-      ? new THREE.MeshLambertMaterial({ vertexColors: true })
-      : new THREE.MeshLambertMaterial({ color: 0x563f2a });
-    const crownGeo = treeAsset ? decodeTreePart(treeAsset.leaves) : buildOrganicCanopyGeometry();
-    const crownMat = treeAsset
-      ? new THREE.MeshLambertMaterial({
-          vertexColors: true,
-          map: createLeafTexture(),
-          alphaTest: 0.4,
-          side: THREE.DoubleSide,
-        })
-      : new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    const treeAssets = [
+      D.trees?.find((tree) => tree.name === 'aspen'),
+      D.trees?.find((tree) => tree.name === 'oak'),
+      D.trees?.find((tree) => tree.name === 'pine'),
+    ];
+    const counts = [0, 0, 0];
+    const slotsBySpot = new Array<number>(treeCount);
+    const nextSlot = [0, 0, 0];
+    for (let i = 0; i < treeCount; i++) {
+      const kind = ((treeCoords[i].kind ?? 1) % 3 + 3) % 3;
+      counts[kind]++;
+      slotsBySpot[i] = nextSlot[kind]++;
+    }
 
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
-    const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
+    const leafTexture = treeAssets.some(Boolean) ? createLeafTexture() : null;
+    if (leafTexture) disposables.push(leafTexture);
+    const trunks: THREE.InstancedMesh[] = [];
+    const crowns: THREE.InstancedMesh[] = [];
+    const trunkGeometries: THREE.BufferGeometry[] = [];
+    const crownGeometries: THREE.BufferGeometry[] = [];
+    const trunkMaterials: THREE.Material[] = [];
+    const crownMaterials: THREE.Material[] = [];
+
+    for (let kind = 0; kind < 3; kind++) {
+      const asset = treeAssets[kind];
+      const trunkGeo = asset ? decodeTreePart(asset.branches) : new THREE.CylinderGeometry(0.15, 0.28, 4.1, 6);
+      const crownGeo = asset ? decodeTreePart(asset.leaves) : buildOrganicCanopyGeometry();
+      const trunkMat = asset
+        ? new THREE.MeshLambertMaterial({ vertexColors: true })
+        : new THREE.MeshLambertMaterial({ color: 0x563f2a });
+      const crownMat = asset
+        ? new THREE.MeshLambertMaterial({
+            vertexColors: true,
+            map: leafTexture ?? undefined,
+            alphaTest: 0.4,
+            side: THREE.DoubleSide,
+          })
+        : new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+
+      const capacity = Math.max(1, counts[kind]);
+      const trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, capacity);
+      const crownMesh = new THREE.InstancedMesh(crownGeo, crownMat, capacity);
+      trunkMesh.count = counts[kind];
+      crownMesh.count = counts[kind];
+      trunks.push(trunkMesh);
+      crowns.push(crownMesh);
+      trunkGeometries.push(trunkGeo);
+      crownGeometries.push(crownGeo);
+      trunkMaterials.push(trunkMat);
+      crownMaterials.push(crownMat);
+    }
+
     crownsInstanced = crowns;
-    treeMeshes = { trunks, crowns };
+    treeMeshes = { trunks, crowns, slotsBySpot };
 
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const pal = [0x937236, 0x457338, 0x315936];
     const seed = { v: 7 };
     treeSpots = [];
-
     const shrubPositions: Array<{ x: number; z: number; s: number; c: number; kind: number }> = [];
 
     for (let i = 0; i < treeCount; i++) {
       const tr = treeCoords[i];
+      const kind = ((tr.kind ?? 1) % 3 + 3) % 3;
+      const slot = slotsBySpot[i];
+      const hasAsset = Boolean(treeAssets[kind]);
       const s = 0.78 + seededRand(seed) * 0.56;
       const rot = seededRand(seed) * Math.PI * 2;
       const y = getHeight(tr.x, tr.z);
 
-      dummy.position.set(tr.x, treeAsset ? y : y + 1.95 * s, tr.z);
-      dummy.rotation.set(0, rot, 0);
-      dummy.scale.set(s, s, s);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(i, dummy.matrix);
-
-      if (treeAsset) {
-        crowns.setMatrixAt(i, dummy.matrix);
-      } else {
-        dummy.position.set(tr.x, y + 4.95 * s, tr.z);
-        dummy.rotation.set(0, rot + 0.5, 0);
-        dummy.scale.set(s * 0.98, s * (0.9 + seededRand(seed) * 0.24), s * 0.98);
+      if (hasAsset) {
+        dummy.position.set(tr.x, y, tr.z);
+        dummy.rotation.set(0, rot, 0);
+        dummy.scale.setScalar(s);
         dummy.updateMatrix();
-        crowns.setMatrixAt(i, dummy.matrix);
-        crowns.setColorAt(i, color.setHex(pal[tr.kind] ?? pal[1]));
+        trunks[kind].setMatrixAt(slot, dummy.matrix);
+        crowns[kind].setMatrixAt(slot, dummy.matrix);
+      } else {
+        // Fallback visuel : silhouette distincte même sans assets cuits.
+        dummy.position.set(tr.x, y + 1.95 * s, tr.z);
+        dummy.rotation.set(0, rot, 0);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        trunks[kind].setMatrixAt(slot, dummy.matrix);
+
+        const width = kind === 1 ? 0.98 : kind === 0 ? 0.68 : 0.8;
+        const height = kind === 1 ? 0.9 : 1.2;
+        dummy.position.set(tr.x, y + 4.95 * s, tr.z);
+        dummy.scale.set(s * width, s * height, s * width);
+        dummy.rotation.set(0, rot + 0.5, 0);
+        dummy.updateMatrix();
+        crowns[kind].setMatrixAt(slot, dummy.matrix);
+        crowns[kind].setColorAt(slot, color.setHex([0x937236, 0x457338, 0x315936][kind]));
       }
-      treeSpots.push({ x: tr.x, y, z: tr.z, kind: tr.kind ?? 1, s });
+
+      treeSpots.push({ x: tr.x, y, z: tr.z, kind, s });
 
       if (i % 3 === 0) {
         const ang = seededRand(seed) * Math.PI * 2;
         const dist = 1.6 + seededRand(seed) * 1.6;
-        const bx = tr.x + Math.cos(ang) * dist;
-        const bz = tr.z + Math.sin(ang) * dist;
         shrubPositions.push({
-          x: bx,
-          z: bz,
+          x: tr.x + Math.cos(ang) * dist,
+          z: tr.z + Math.sin(ang) * dist,
           s: 0.65 + seededRand(seed) * 0.55,
-          c: tr.kind === 0 ? 0x6c6d36 : 0x3d6634,
-          kind: tr.kind,
+          c: kind === 0 ? 0x6c6d36 : kind === 2 ? 0x315936 : 0x3d6634,
+          kind,
         });
       }
     }
 
-    trunks.instanceMatrix.needsUpdate = true;
-    crowns.instanceMatrix.needsUpdate = true;
-    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
-    trunks.computeBoundingSphere();
-    crowns.computeBoundingSphere();
-
-    freezeStatic(trunks);
-    freezeStatic(crowns);
-    exteriorGroup.add(trunks, crowns);
-    disposables.push(trunkGeo, trunkMat, crownGeo, crownMat);
+    trunks.forEach((mesh) => {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      freezeStatic(mesh);
+      exteriorGroup.add(mesh);
+    });
+    crowns.forEach((mesh) => {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      freezeStatic(mesh);
+      exteriorGroup.add(mesh);
+    });
+    disposables.push(
+      ...trunkGeometries,
+      ...crownGeometries,
+      ...trunkMaterials,
+      ...crownMaterials,
+    );
 
     if (shrubPositions.length > 0) {
       const shrubGeo = new THREE.DodecahedronGeometry(0.75, 0);
@@ -1160,12 +1212,15 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
     seasonUniforms.uSummerWarm.value = season === 'summer' ? 1 : 0;
 
     const col = new THREE.Color();
-    if (crownsInstanced) {
+    if (crownsInstanced.length > 0 && treeMeshes) {
       const pal = seasonPalettes[season];
       for (let i = 0; i < treeCount; i++) {
-        crownsInstanced.setColorAt(i, col.setHex(pal[treeCoords[i].kind] ?? pal[1]));
+        const kind = treeSpots[i]?.kind ?? 1;
+        crownsInstanced[kind].setColorAt(treeMeshes.slotsBySpot[i], col.setHex(pal[kind] ?? pal[1]));
       }
-      if (crownsInstanced.instanceColor) crownsInstanced.instanceColor.needsUpdate = true;
+      for (const mesh of crownsInstanced) {
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
     }
     if (shrubsInstanced) {
       const sp = shrubPalettes[season];
