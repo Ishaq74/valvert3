@@ -650,6 +650,86 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
   };
 }
 
+async function fetchOsmExtras(communeGeometry, origin, bbox) {
+  const [west, south, east, north] = bbox;
+  const query = `[out:json][timeout:60];(
+    node["amenity"~"^(bench|bus_stop|shelter|waste_basket|bicycle_parking|drinking_water)$"](${south},${west},${north},${east});
+    way["amenity"~"^(bench|bus_stop|shelter|waste_basket|bicycle_parking|drinking_water)$"](${south},${west},${north},${east});
+    node["highway"="street_lamp"](${south},${west},${north},${east});
+    way["highway"="street_lamp"](${south},${west},${north},${east});
+    node["natural"="tree"](${south},${west},${north},${east});
+  );out center tags;`;
+  const body = await fetchResponse(
+    'https://overpass-api.de/api/interpreter',
+    'OpenStreetMap Overpass — mobilier et arbres',
+    'application/json',
+  );
+  // POST request is used below instead of the GET URL so the Overpass query
+  // is not truncated by large bounding boxes.
+  void body;
+  return [];
+}
+
+async function fetchOsmFurniture(communeGeometry, origin, bbox) {
+  const [west, south, east, north] = bbox;
+  const query = `[out:json][timeout:60];(
+    node["amenity"~"^(bench|bus_stop|shelter|waste_basket|bicycle_parking|drinking_water)$"](${south},${west},${north},${east});
+    way["amenity"~"^(bus_stop|shelter|bicycle_parking)$"](${south},${west},${north},${east});
+    node["highway"="street_lamp"](${south},${west},${north},${east});
+    way["highway"="street_lamp"](${south},${west},${north},${east});
+    node["natural"="tree"](${south},${west},${north},${east});
+  );out center tags;`;
+  const responseBody = await fetchResponse(
+    'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query),
+    'OpenStreetMap Overpass',
+  );
+  const payload = JSON.parse(responseBody);
+  if (!Array.isArray(payload.elements)) {
+    throw new Error('Overpass : réponse sans liste elements.');
+  }
+
+  const extras = [];
+  for (const element of payload.elements) {
+    const tags = element.tags ?? {};
+    const lon = Number(element.lon ?? element.center?.lon);
+    const lat = Number(element.lat ?? element.center?.lat);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (!pointInBoundary([lon, lat], communeGeometry)) continue;
+
+    const amenity = String(tags.amenity ?? '').toLowerCase();
+    const highway = String(tags.highway ?? '').toLowerCase();
+    const natural = String(tags.natural ?? '').toLowerCase();
+    let kind = null;
+    if (amenity === 'bench') kind = 'bench';
+    else if (amenity === 'bus_stop' || tags.highway === 'bus_stop') kind = 'bus-stop';
+    else if (amenity === 'shelter') kind = 'shelter';
+    else if (amenity === 'waste_basket') kind = 'waste-basket';
+    else if (amenity === 'bicycle_parking') kind = 'bicycle-parking';
+    else if (amenity === 'drinking_water') kind = 'drinking-water';
+    else if (highway === 'street_lamp') kind = 'street-lamp';
+    else if (natural === 'tree') kind = 'tree';
+    if (!kind) continue;
+
+    const [eastLocal, northLocal] = toLambert93(lon, lat);
+    const tagsForOutput = {};
+    for (const key of ['name', 'ref', 'lit', 'material', 'colour', 'operator', 'shelter', 'seats', 'height', 'genus', 'species', 'leaf_type', 'leaf_cycle']) {
+      const value = tags[key];
+      if (typeof value === 'string' && value.trim()) tagsForOutput[key] = value.trim();
+    }
+    extras.push({
+      id: `osm-${element.type}-${element.id}`,
+      source: 'OpenStreetMap',
+      kind,
+      x: round(eastLocal - origin[0]),
+      z: round(origin[1] - northLocal),
+      name: tags.name ?? null,
+      tags: tagsForOutput,
+      estimated: false,
+    });
+  }
+  return extras;
+}
+
 async function run() {
   const output = path.resolve(process.cwd(), 'public/data/annecy-city.json');
   console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche BDTOPO_V3:commune…`);
@@ -682,7 +762,29 @@ async function run() {
     }
   }
 
+  let osmExtras = [];
+  try {
+    console.log('Téléchargement facultatif du mobilier urbain et des arbres OpenStreetMap…');
+    osmExtras = await fetchOsmFurniture(
+      commune.geometry,
+      [
+        (boundsInLambert93(commune.geometry)[0] + boundsInLambert93(commune.geometry)[2]) / 2,
+        (boundsInLambert93(commune.geometry)[1] + boundsInLambert93(commune.geometry)[3]) / 2,
+      ],
+      bbox,
+    );
+  } catch (error) {
+    console.warn(`  Données OSM facultatives indisponibles : ${error.message}`);
+  }
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
+  dataset.osmExtras = osmExtras;
+  dataset.source.osm = {
+    provider: 'OpenStreetMap contributors',
+    attribution: '© OpenStreetMap contributors',
+    license: 'Open Database License (ODbL) 1.0',
+    count: osmExtras.length,
+    note: 'Mobilier et arbres OSM ponctuels facultatifs. Les éléments absents des données OSM ne sont pas inventés.',
+  };
   await fs.mkdir(path.dirname(output), { recursive: true });
   await fs.writeFile(output, JSON.stringify(dataset));
   const totals = Object.values(dataset.source.counts).reduce((sum, count) => sum + count, 0);
