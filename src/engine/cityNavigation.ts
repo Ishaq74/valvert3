@@ -208,6 +208,9 @@ export function isCityPositionBlocked(
   for (const point of offsets) {
     const px = x + point[0];
     const pz = z + point[1];
+    if (!index.boundaryRings.some((polygon) => containsPolygon([px, pz], polygon))) {
+      return true;
+    }
     const bucket = index.buckets.get(
       keyFor(Math.floor(px / index.cellSize), Math.floor(pz / index.cellSize)),
     );
@@ -243,7 +246,7 @@ export function findCityWalkStart(city: CityCollisionData, index: CityCollisionI
             a[0] + (b[0] - a[0]) * t,
             a[1] + (b[1] - a[1]) * t,
           ];
-          if (isCityPositionBlocked(index, candidate[0], candidate[1], 0)) continue;
+          if (isCityPositionBlocked(index, candidate[0], candidate[1], 0.42)) continue;
           const distance = (candidate[0] - center[0]) ** 2 + (candidate[1] - center[1]) ** 2;
           if (distance < bestDistance) {
             bestDistance = distance;
@@ -263,7 +266,7 @@ export function findCityWalkStart(city: CityCollisionData, index: CityCollisionI
     for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 12) {
       const x = center[0] + Math.cos(angle) * radius;
       const z = center[1] + Math.sin(angle) * radius;
-      if (!isCityPositionBlocked(index, x, z, 0)) return [x, z];
+      if (!isCityPositionBlocked(index, x, z, 0.42)) return [x, z];
     }
   }
   throw new Error('Aucun point de marche libre trouvé dans la commune.');
