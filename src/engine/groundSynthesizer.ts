@@ -59,12 +59,11 @@ function pointInTriXZ(
 }
 
 /**
- * Synthétise la carte fidèle 1024x1024 de Seynod & du Parc du Val Vert
- * à partir des géométries réelles (emprises exactes des bâtiments, cours d'eau du Thiou,
- * sous-bois du Val Vert, voiries étroites et cheminements du relevé).
+ * Synthétise la carte détaillée de Seynod & du Parc du Val Vert à partir du relevé.
+ * 1536 px sur 1,29 km donnent ~0,84 m/px, avant le micro-détail GPU.
  */
 export function synthesizeSeynodGround(input: GroundSynthesisInput): SynthesizedGround {
-  const SIZE = 1024;
+  const SIZE = 1536;
   const WORLD_HALF = input.worldHalf ?? 80 * input.km; // 224 m par défaut
   const WORLD_SPAN = WORLD_HALF * 2; // 448 m
   const RR = input.rr; // 320 (1,4 m / cellule)
@@ -393,7 +392,7 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
 
   const groundTexture = new THREE.CanvasTexture(canvas);
   groundTexture.colorSpace = THREE.SRGBColorSpace;
-  groundTexture.anisotropy = 4;
+  groundTexture.anisotropy = 8;
   groundTexture.needsUpdate = true;
 
   return {
@@ -441,6 +440,16 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
           return fract(p.x * p.y);
+        }
+        float vvNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = vvHash(i);
+          float b = vvHash(i + vec2(1.0, 0.0));
+          float c = vvHash(i + vec2(0.0, 1.0));
+          float d = vvHash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }`,
       )
       .replace(
@@ -448,13 +457,15 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
         `#include <map_fragment>
         vec2 wp = vTerrainWorldPos.xz;
         float camDist = length(vViewPosition);
-        float detailFade = 1.0 - smoothstep(14.0, 54.0, camDist);
-        float g1 = detailFade > 0.01 || uSnowFactor > 0.01 ? vvHash(floor(wp * 6.0)) : 0.5;
+        float detailFade = 1.0 - smoothstep(10.0, 42.0, camDist);
+        float g1 = detailFade > 0.01 || uSnowFactor > 0.01
+          ? vvNoise(wp * 2.4) * 0.52 + vvNoise(wp * 8.0) * 0.33 + vvHash(floor(wp * 22.0)) * 0.15
+          : 0.5;
         float waterMask = clamp((diffuseColor.b - max(diffuseColor.r * 1.25, diffuseColor.g * 1.08)) * 6.0, 0.0, 1.0);
+        float greenMask = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 7.5, 0.0, 1.0) * (1.0 - waterMask);
+        float roadMask = (1.0 - smoothstep(0.32, 0.44, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)))) * (1.0 - waterMask);
 
         if (uSpringLush > 0.01 || uSummerWarm > 0.01 || uSnowFactor > 0.01) {
-          float greenMask = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 7.5, 0.0, 1.0) * (1.0 - waterMask);
-          float roadMask = (1.0 - smoothstep(0.32, 0.44, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)))) * (1.0 - waterMask);
           if (uSpringLush > 0.01) {
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.94, 1.12, 0.90), greenMask * uSpringLush * 0.55);
           }
@@ -470,8 +481,9 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
         }
 
         if (detailFade > 0.01) {
-          float micro = (g1 - 0.5) * 0.12 * detailFade * (1.0 - waterMask * 0.65);
-          diffuseColor.rgb = clamp(diffuseColor.rgb * (1.0 + micro), 0.0, 1.0);
+          float grain = (g1 - 0.5) * 0.18 + (vvNoise(wp * 18.0) - 0.5) * 0.07;
+          float surfaceMask = mix(0.72, 1.0, greenMask) * (1.0 - waterMask * 0.88) * (1.0 - roadMask * 0.3);
+          diffuseColor.rgb = clamp(diffuseColor.rgb * (1.0 + grain * detailFade * surfaceMask), 0.0, 1.0);
         }`,
       );
   };
