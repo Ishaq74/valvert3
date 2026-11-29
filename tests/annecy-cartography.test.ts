@@ -36,9 +36,9 @@ test('city package keeps a local metric frame and a local boundary', () => {
       type: 'Polygon',
       coordinates: [[
         [3, 46.5],
-        [3.012, 46.5],
-        [3.012, 46.512],
-        [3, 46.512],
+        [3.1, 46.5],
+        [3.1, 46.579],
+        [3, 46.579],
         [3, 46.5],
       ]],
     },
