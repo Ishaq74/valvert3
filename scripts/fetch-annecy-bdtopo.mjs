@@ -295,17 +295,19 @@ function localLabelAnchor(geometry) {
 function normalizeFeature(feature, layerKey, origin) {
   const properties = feature.properties ?? {};
   const name = property(properties, [
+    'nom_voie_ban',
+    'nom_collaboratif',
+    'nom_normalise',
+    'nom_collaboratif_gauche',
+    'nom_collaboratif_droite',
+    'nom_voie_ban_gauche',
+    'nom_voie_ban_droite',
     'toponyme',
+    'nom_officiel',
     'nom',
     'graphie',
-    'nom_coll_g',
-    'nom_coll_d',
-    'nom_ban_g',
-    'nom_ban_d',
-    'ld_ban_g',
-    'ld_ban_d',
-    'alias_g',
-    'alias_d',
+    'alias_gauche',
+    'alias_droit',
   ]);
   const localGeometry = projectGeometry(feature.geometry, origin);
   const id = featureId(feature, properties) || layerKey + ':' + JSON.stringify(feature.geometry);
@@ -313,7 +315,7 @@ function normalizeFeature(feature, layerKey, origin) {
     id,
     layer: layerKey,
     name: name === null ? null : String(name),
-    nature: property(properties, ['nature', 'type_route', 'classe']),
+    nature: property(properties, ['nature', 'type_route', 'nature_detaillee', 'classe']),
     importance: property(properties, ['importance']),
     geometry: localGeometry,
     labelAnchor: name === null ? null : localLabelAnchor(localGeometry),
@@ -330,12 +332,22 @@ function normalizeFeature(feature, layerKey, origin) {
       urbanValue === true ||
       urbanValue === 1 ||
       /^(oui|yes|true|1|urbain)$/i.test(String(urbanValue ?? ''));
-    result.sideStreetNameLeft = property(properties, ['nom_ban_g', 'nom_coll_g']);
-    result.sideStreetNameRight = property(properties, ['nom_ban_d', 'nom_coll_d']);
+    result.sideStreetNameLeft = property(properties, [
+      'nom_voie_ban_gauche',
+      'nom_collaboratif_gauche',
+      'nom_ban_g',
+      'nom_coll_g',
+    ]);
+    result.sideStreetNameRight = property(properties, [
+      'nom_voie_ban_droite',
+      'nom_collaboratif_droite',
+      'nom_ban_d',
+      'nom_coll_d',
+    ]);
   } else if (layerKey === 'buildings') {
     result.heightM = property(properties, ['hauteur']);
-    result.floorCount = property(properties, ['nb_etages']);
-    result.usage = property(properties, ['usage1', 'usage2']);
+    result.floorCount = property(properties, ['nombre_d_etages', 'nb_etages']);
+    result.usage = property(properties, ['usage_1', 'usage1', 'usage_2', 'usage2']);
     result.groundElevationM = property(properties, ['z_min_sol']);
     result.roofElevationM = property(properties, ['z_max_toit']);
   }
