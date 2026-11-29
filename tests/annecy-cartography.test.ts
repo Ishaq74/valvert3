@@ -248,7 +248,21 @@ test('urban BD TOPO road classification generates sidewalk ribbon meshes', () =>
   const stats = buildRoadTiles(city, terrain, tiles);
   assert.equal(stats.roadSegments, 1);
   assert.equal(stats.sidewalkSegments, 2);
-  assert.ok(tiles.get('0_0')?.sidewalks.indices.length > 0);
+  const sidewalk = tiles.get('0_0')?.sidewalks;
+  assert.ok(sidewalk && sidewalk.indices.length > 0);
+
+  for (let i = 0; i < sidewalk.indices.length; i += 3) {
+    const [ia, ib, ic] = sidewalk.indices.slice(i, i + 3);
+    const a = sidewalk.positions.slice(ia * 3, ia * 3 + 3);
+    const b = sidewalk.positions.slice(ib * 3, ib * 3 + 3);
+    const d = sidewalk.positions.slice(ic * 3, ic * 3 + 3);
+    const abx = b[0] - a[0];
+    const abz = b[2] - a[2];
+    const acx = d[0] - a[0];
+    const acz = d[2] - a[2];
+    const normalY = abz * acx - abx * acz;
+    assert.ok(normalY > 0, 'both sidewalk sides must have upward-facing triangle winding');
+  }
 });
 
 test('road ribbons split cleanly across adjacent 500 m tiles without overlap', () => {
