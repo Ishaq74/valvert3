@@ -405,20 +405,74 @@ function labelSprite(label: WorldLabel, y: number): THREE.Sprite {
   sprite.renderOrder = 20; return sprite;
 }
 
+function createRoadClearance(city: City, clearanceM = 5): (x: number, z: number) => boolean {
+  const cellSize = 32;
+  const buckets = new Map<string, Array<{ a: CityPoint; b: CityPoint }>>();
+  const key = (x: number, z: number) => `${x}:${z}`;
+  for (const road of city.features.roads) {
+    for (const path of linePaths(road.geometry)) {
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i];
+        const minX = Math.floor((Math.min(a[0], b[0]) - clearanceM) / cellSize);
+        const maxX = Math.floor((Math.max(a[0], b[0]) + clearanceM) / cellSize);
+        const minZ = Math.floor((Math.min(a[1], b[1]) - clearanceM) / cellSize);
+        const maxZ = Math.floor((Math.max(a[1], b[1]) + clearanceM) / cellSize);
+        const segment = { a, b };
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          for (let cx = minX; cx <= maxX; cx++) {
+            const bucketKey = key(cx, cz);
+            const bucket = buckets.get(bucketKey);
+            if (bucket) bucket.push(segment);
+            else buckets.set(bucketKey, [segment]);
+          }
+        }
+      }
+    }
+  }
+
+  return (x: number, z: number) => {
+    const cx = Math.floor(x / cellSize), cz = Math.floor(z / cellSize);
+    const candidates = new Set<Array<{ a: CityPoint; b: CityPoint }>[number]>();
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = buckets.get(key(cx + dx, cz + dz));
+        if (bucket) for (const segment of bucket) candidates.add(segment);
+      }
+    }
+    const limitSq = clearanceM * clearanceM;
+    for (const segment of candidates) {
+      const { a, b } = segment;
+      const dx = b[0] - a[0], dz = b[1] - a[1];
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq > 1e-8
+        ? THREE.MathUtils.clamp(((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq, 0, 1)
+        : 0;
+      const nearestX = a[0] + dx * t, nearestZ = a[1] + dz * t;
+      if ((x - nearestX) ** 2 + (z - nearestZ) ** 2 < limitSq) return true;
+    }
+    return false;
+  };
+}
+
 function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof createCityCollisionIndex>): {
   spots: TreeSpot[]; meshes: TreeMeshes; dispose: () => void;
 } {
   let seed = 0x2f6e2b1;
   const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
   const spots: TreeSpot[] = [], occupied = new Set<string>();
-  const add = (x: number, z: number, kind?: number) => {
-    if (spots.length >= 7000 || isCityPositionBlocked(collision, x, z, 0.25)) return;
+  const nearRoad = createRoadClearance(city, 5);
+  const add = (x: number, z: number, kind?: number, mappedPoint = false) => {
+    if (
+      spots.length >= 7000 ||
+      isCityPositionBlocked(collision, x, z, 0.25) ||
+      (!mappedPoint && nearRoad(x, z))
+    ) return;
     const key = `${Math.round(x / 3)}:${Math.round(z / 3)}`;
     if (occupied.has(key)) return;
     occupied.add(key);
     spots.push({ x, z, y: sampleHeight(terrain, x, z), kind: kind ?? (random() < .18 ? 0 : random() < .25 ? 2 : 1), s: .78 + random() * .52 });
   };
-  for (const item of city.osmExtras ?? []) if (item.kind === 'tree') add(item.x, item.z);
+  for (const item of city.osmExtras ?? []) if (item.kind === 'tree') add(item.x, item.z, undefined, true);
   for (const feature of city.features.vegetation) {
     if (spots.length >= 7000) break;
     if (!/forêt|bois|alignement|haie|verger|bosquet|parc arboré/i.test(feature.nature ?? '')) continue;
