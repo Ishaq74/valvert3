@@ -14,9 +14,9 @@ export const CITY_CODE = '74010';
 export const WFS_URL = 'https://data.geopf.fr/wfs/ows';
 export const PAGE_SIZE = 1000;
 export const INITIAL_BBOX = [5.9, 45.75, 6.45, 46.05]; // lon/lat, CRS:84
-const REQUEST_TIMEOUT_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_FEATURES_PER_LAYER = 250_000;
-const MAX_RETRIES = 4;
+const MAX_RETRIES = 3;
 const INTERSECTION_SAMPLE_METRES = 8;
 const WFS_CRS = 'urn:ogc:def:crs:EPSG::4326';
 
@@ -27,7 +27,6 @@ export const LAYERS = [
   { key: 'vegetation', typeName: 'BDTOPO_V3:zone_de_vegetation' },
   { key: 'waterAreas', typeName: 'BDTOPO_V3:surface_hydrographique' },
   { key: 'waterways', typeName: 'BDTOPO_V3:troncon_hydrographique' },
-  { key: 'localities', typeName: 'BDTOPO_V3:lieu_dit_non_habite' },
   { key: 'landmarks', typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet' },
   { key: 'delegatedCommunes', typeName: 'BDTOPO_V3:commune_associee_ou_deleguee' },
   { key: 'toponyms', typeName: 'BDTOPO_V3:toponymie_lieux_nommes' },
@@ -228,7 +227,7 @@ function property(properties, keys) {
 }
 
 function featureId(feature, properties) {
-  return String(properties.id ?? properties.objectid ?? feature.id ?? '');
+  return String(properties.cleabs ?? properties.id ?? properties.objectid ?? feature.id ?? '');
 }
 
 function localLabelAnchor(geometry) {
@@ -321,12 +320,16 @@ function normalizeFeature(feature, layerKey, origin) {
   };
 
   if (layerKey === 'roads') {
-    result.widthM = property(properties, ['largeur']);
-    result.lanes = property(properties, ['nb_voies']);
-    result.roadNumber = property(properties, ['numero']);
-    result.surfacePosition = property(properties, ['pos_sol']);
-    result.pedestrianAccess = property(properties, ['acces_ped']);
-    result.urban = property(properties, ['urbain']);
+    result.widthM = property(properties, ['largeur_de_chaussee', 'largeur']);
+    result.lanes = property(properties, ['nombre_de_voies', 'nb_voies']);
+    result.roadNumber = property(properties, ['cpx_numero', 'numero']);
+    result.surfacePosition = property(properties, ['position_par_rapport_au_sol', 'pos_sol']);
+    result.pedestrianAccess = property(properties, ['acces_pieton', 'acces_ped']);
+    const urbanValue = property(properties, ['urbain']);
+    result.urban =
+      urbanValue === true ||
+      urbanValue === 1 ||
+      /^(oui|yes|true|1|urbain)$/i.test(String(urbanValue ?? ''));
     result.sideStreetNameLeft = property(properties, ['nom_ban_g', 'nom_coll_g']);
     result.sideStreetNameRight = property(properties, ['nom_ban_d', 'nom_coll_d']);
   } else if (layerKey === 'buildings') {
@@ -365,11 +368,14 @@ async function fetchResponse(url, label, accept = 'application/json, application
       });
       const body = await response.text();
       if (!response.ok) {
-        throw new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
+        const error = new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
+        error.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+        throw error;
       }
       return body;
     } catch (error) {
       lastError = error;
+      if (error?.retryable === false) throw error;
       if (attempt + 1 < MAX_RETRIES) await new Promise((resolve) => setTimeout(resolve, 600 * 2 ** attempt));
     } finally {
       clearTimeout(timeout);
@@ -480,7 +486,6 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
     .filter((feature) => feature.name && feature.labelAnchor)
     .map((feature) => ({ id: feature.id, text: feature.name, kind: 'street', ...feature.labelAnchor }));
   const sectorLabels = [
-    ...features.localities,
     ...features.landmarks,
     ...features.delegatedCommunes,
     ...features.toponyms,
@@ -516,7 +521,7 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
       datasetVersion: 'BD TOPO® V3.5, édition disponible via WFS',
       retrievedAt,
       attribution: 'Source : IGN — BD TOPO®.',
-      license: 'Licence Ouverte / Open License (compatible ODC-BY, CC-BY 2.0)',
+      license: 'Licence Ouverte Etalab 2.0 (LO-2.0)',
       counts,
       candidatesFetched: Object.fromEntries(
         LAYERS.map((layer) => [layer.key, (layerFeatures[layer.key] ?? []).length]),
