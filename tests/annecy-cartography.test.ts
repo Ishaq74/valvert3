@@ -274,7 +274,7 @@ test('road ribbons split cleanly across adjacent 500 m tiles without overlap', (
   assert.equal(stats.roadSegments, 2);
   assert.ok(tiles.has('0_0') && tiles.has('1_0'));
 
-  const triangleArea = (mesh) => {
+  const triangleArea = (mesh: { indices: number[]; positions: number[] }) => {
     let area = 0;
     for (let i = 0; i < mesh.indices.length; i += 3) {
       const ids = mesh.indices.slice(i, i + 3);
