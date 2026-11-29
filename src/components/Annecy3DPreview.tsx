@@ -244,13 +244,17 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
   const [walkHint, setWalkHint] = useState('Exploration libre désactivée');
   const walkModeRef = useRef(walkMode);
   walkModeRef.current = walkMode;
+  const showStreetNamesRef = useRef(showStreetNames);
+  const showSectorNamesRef = useRef(showSectorNames);
+  showStreetNamesRef.current = showStreetNames;
+  showSectorNamesRef.current = showSectorNames;
+  const refreshLabelsRef = useRef<(() => void) | null>(null);
   const walkStateRef = useRef({ x: 0, z: 0, yaw: 0, pitch: -0.05 });
   const heldKeysRef = useRef<Record<string, boolean>>({});
   const collisionIndexRef = useRef<CityCollisionIndex | null>(null);
   const terrainRef = useRef<TerrainData | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
-  const rendererCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -275,7 +279,6 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     const controls = new OrbitControls(camera, renderer.domElement);
     controlsRef.current = controls;
     cameraRef.current = camera;
-    rendererCanvasRef.current = renderer.domElement;
     controls.enableDamping = true;
     controls.dampingFactor = 0.075;
     controls.enablePan = true;
@@ -409,8 +412,8 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
           .slice(0, maximum);
         for (const entry of close) next.set(entry.label.id, entry.label);
       };
-      choose(city.labels.streets ?? [], showStreetNames, MAX_STREET_LABELS);
-      choose(city.labels.sectors ?? [], showSectorNames, MAX_SECTOR_LABELS);
+      choose(city.labels.streets ?? [], showStreetNamesRef.current, MAX_STREET_LABELS);
+      choose(city.labels.sectors ?? [], showSectorNamesRef.current, MAX_SECTOR_LABELS);
 
       for (const [id, sprite] of activeLabels) {
         if (next.has(id)) continue;
@@ -429,6 +432,8 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     };
 
     let lastWalkFrame = performance.now();
+    refreshLabelsRef.current = updateLabels;
+
     const animate = () => {
       if (cancelled) return;
       raf = requestAnimationFrame(animate);
@@ -565,13 +570,14 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       resizeObserver.disconnect();
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('mousemove', onMouseMove);
       renderer.domElement.removeEventListener('click', onCanvasClick);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
       controlsRef.current = null;
       cameraRef.current = null;
-      rendererCanvasRef.current = null;
+      refreshLabelsRef.current = null;
       collisionIndexRef.current = null;
       terrainRef.current = null;
       heldKeysRef.current = {};
@@ -586,7 +592,11 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       renderer.forceContextLoss();
       renderer.domElement.remove();
     };
-  }, [city, showStreetNames, showSectorNames]);
+  }, [city]);
+
+  useEffect(() => {
+    refreshLabelsRef.current?.();
+  }, [showStreetNames, showSectorNames]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -617,9 +627,8 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     } else {
       document.exitPointerLock?.();
       const state = walkStateRef.current;
-      controls.target.set(state.x, sampleTerrain(terrainRef.current ?? {
-        width: 0, height: 0, stepM: 1, originX: 0, originZ: 0, mask: new Uint8Array(), heights: new Float32Array(),
-      }, state.x, state.z) + 1.65, state.z);
+      const ground = terrainRef.current ? sampleTerrain(terrainRef.current, state.x, state.z) : 0;
+      controls.target.set(state.x, ground + 1.65, state.z - 20);
       controls.update();
       setWalkHint('Exploration libre désactivée');
     }
