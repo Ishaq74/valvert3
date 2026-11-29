@@ -331,7 +331,7 @@ export const CartographyDebugPanel: React.FC<CartographyDebugPanelProps> = ({ on
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     return () => observer.disconnect();
-  }, [city, showStreetNames, showSectorNames]);
+  }, [city, showStreetNames, showSectorNames, viewMode]);
 
   return (
     <section className="pointer-events-auto fixed inset-y-14 right-4 z-40 flex w-[min(900px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-[#e9eadf]/20 bg-[#10161f]/[0.97] p-3 text-xs text-[#e9eadf] shadow-2xl">
