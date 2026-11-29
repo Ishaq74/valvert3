@@ -1,0 +1,31 @@
+# Parcours de benchmark
+
+Ce parcours mesure le **budget d'image** sur la machine cible (Xeon E3 / Intel HD Graphics P3000, 32 Mo de VRAM dédiée). Il est reproductible : même point de départ, même trajet, mêmes durées. Le critère est **p95 ≤ 16,7 ms**, lu dans le HUD `F4`.
+
+Le temps affiché est l'intervalle entre deux images affichées, attente de synchronisation comprise : c'est la mesure de la fluidité perçue, pas le seul temps de calcul du rendu.
+
+## Préparation
+
+1. Sur la machine cible, construire et servir la version de production : `pnpm build` puis `pnpm preview --port=3000 --host=0.0.0.0`.
+2. Ouvrir le jeu avec `?lod=lod1` pour fixer le niveau de détail. Ne pas changer de monde pendant la mesure.
+3. Lancer une partie et appuyer sur **F4** : le HUD « Budget d'image » s'affiche en haut à droite, indépendamment du panneau `F3`. La touche fonctionne aussi au menu.
+4. Laisser 15 s de préchauffage avant de relever une valeur : les premières images chargent les tuiles et ne sont pas représentatives.
+
+## Phase 1 — Extérieur dense en mouvement
+
+1. Ouvrir le panneau `F3`, téléporter vers **Parc du Val Vert**, fermer le panneau avec `F3`, puis ne plus bouger la souris de toute la phase.
+2. Maintenir `Z` pendant **60 s** à vitesse de marche normale (sans course), puis `S` pendant **60 s**. C'est l'aller-retour de référence.
+3. Noter le plus grand nombre de « tuiles en attente » observé pendant la phase ; il peut rester à zéro si le chargement a déjà été fait lors du préchauffage.
+4. Relever le p95 affiché.
+
+## Phase 2 — Intérieur statique
+
+1. Ouvrir `F3`, téléporter vers **Appartement**, fermer `F3`.
+2. Rester immobile, caméra fixe, pendant **60 s**.
+3. Relever le p95 affiché.
+
+## Relevé
+
+Refaire les deux phases **trois fois** et consigner le **pire p95** des trois passages pour chaque phase. Le budget est tenu seulement si les deux pires valeurs sont ≤ 16,7 ms. Noter aussi les appels de rendu, les triangles et le nombre maximal de tuiles en attente afin de pouvoir expliquer un écart.
+
+Le panneau `F3` sert uniquement à préparer le point de départ ; la mesure elle-même se lit dans le HUD `F4`.

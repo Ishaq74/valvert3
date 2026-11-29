@@ -32,7 +32,7 @@ French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js; t
 
 ## Manual QA shortcuts
 
-`F3` dev panel (`F` free-fly), `Tab` phone, `P` protagonist switcher, `V` third-person, `E` interact, `1`–`3` dialogue/call choices, `Escape` autosaves and returns to menu.
+`F3` dev panel (`F` free-fly), `F4` frame-budget HUD (mean + p95, draw calls, triangles, pending tiles), `Tab` phone, `P` protagonist switcher, `V` third-person, `E` interact, `1`–`3` dialogue/call choices, `Escape` autosaves and returns to menu.
 
 ## Agent skills
 

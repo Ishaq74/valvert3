@@ -5,9 +5,11 @@ import { DialogueBox } from './components/DialogueBox';
 import { HudOverlay } from './components/HudOverlay';
 import { IncomingCallModal } from './components/IncomingCallModal';
 import { MainMenu } from './components/MainMenu';
+import { PerfOverlay } from './components/PerfOverlay';
 import { ProtagonistSwitcherModal } from './components/ProtagonistSwitcherModal';
 import { SmartphoneOverlay } from './components/SmartphoneOverlay';
 import { soundEngine } from './engine/audio';
+import type { FrameStats } from './engine/frameTelemetry';
 import type { BuiltInterior } from './engine/interiors';
 import type { SeynodWorldData } from './engine/surveyLoader';
 import type { WorldRenderer } from './engine/WorldRenderer';
@@ -71,6 +73,8 @@ export default function App() {
     listSaveSlots(),
   );
   const [devFps, setDevFps] = useState<number>(60);
+  const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
+  const [perfVisible, setPerfVisible] = useState(false);
   const [engineInstance, setEngineInstance] = useState<NarrativeWorldEngine | null>(null);
 
   const modeRef = useRef<UiMode>(mode);
@@ -205,6 +209,7 @@ export default function App() {
                 rendererRef.current?.setDevState(next);
               },
               onFpsUpdate: (fps) => setDevFps(fps),
+              onPerfUpdate: (stats) => setPerfStats(stats),
             },
           );
           rendererRef.current = wr;
@@ -343,6 +348,12 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (loadingState !== 'ready' || e.repeat) return;
+
+      if (e.code === 'F4') {
+        e.preventDefault();
+        setPerfVisible((visible) => !visible);
+        return;
+      }
 
       if (showSettings) {
         if (e.code === 'Escape') setShowSettings(false);
@@ -670,6 +681,9 @@ export default function App() {
           )}
         </>
       )}
+
+      {/* Budget d'image : indépendant du panneau de développement et du mode */}
+      {loadingState === 'ready' && perfVisible && <PerfOverlay stats={perfStats} />}
 
       {/* Appel entrant */}
       {loadingState === 'ready' && incomingCall && engine && mode !== 'menu' && (

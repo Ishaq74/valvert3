@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SeasonId } from '../types/game';
+import type { BakedStreamer } from './bakedSector';
 import {
   attachRoofSeasonShader,
   attachTerrainMicroDetail,
@@ -72,7 +73,7 @@ export interface SeynodWorldData {
   linkPoint?: { x: number; z: number; yaw: number };
   treeSpots?: Array<{ x: number; y: number; z: number; kind: number; s: number }>;
   treeMeshes?: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh };
-  bakedStreamer?: { update: (pos: THREE.Vector3) => void; dispose: () => void };
+  bakedStreamer?: BakedStreamer;
 }
 
 /** Le relevé est binaire encodé : une troncature silencieure donne du NaN partout. */
@@ -339,7 +340,7 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
   // jamais lu ici : seulement un manifeste et un .bin quantifié.
   let baked: { group: THREE.Group; dispose: () => void } | null = null;
   let bakedBuildings: { group: THREE.Group; dispose: () => void } | null = null;
-  let bakedStreamer: { update: (pos: THREE.Vector3) => void; dispose: () => void } | null = null;
+  let bakedStreamer: BakedStreamer | null = null;
   const facadeTex = createBuildingFacadeTexture();
   disposables.push(facadeTex);
   if (sectorId !== 'seynod') {

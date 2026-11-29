@@ -204,6 +204,10 @@ export class BakedStreamer {
     private readonly radius = 280,
   ) {}
 
+  get pendingCount(): number {
+    return this.pending.size;
+  }
+
   async init(): Promise<boolean> {
     this.manifest = await readManifest();
     const sector = this.manifest?.sectors[this.id];

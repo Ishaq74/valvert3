@@ -4,6 +4,7 @@ import type { NarrativeWorldEngine } from '../simulation/worldEngine';
 import type { ComfortSettings, DevControlsState, ProtagonistId, SceneId, SeasonId, UiMode } from '../types/game';
 import { soundEngine } from './audio';
 import { createCharacterRig, type ArticulatedCharacter } from './characterRig';
+import { FrameTelemetry, type FrameStats } from './frameTelemetry';
 import type { BuiltInterior } from './interiors';
 import { createTwilightSky, type SkySystem } from './skyDome';
 import type { SeynodWorldData } from './surveyLoader';
@@ -14,6 +15,7 @@ export interface RendererCallbacks {
   onWebglError: (msg: string) => void;
   onDevFlySpeedChange?: (speed: number) => void;
   onFpsUpdate?: (fps: number) => void;
+  onPerfUpdate?: (stats: FrameStats) => void;
 }
 
 const SKY_INTERIOR = new THREE.Color(0x10141c);
@@ -65,7 +67,8 @@ export class WorldRenderer {
   private rafId = 0;
   private lastFrameMs = performance.now();
   private fpsAccumFrames = 0;
-  private fpsAccumMs = performance.now();
+  private perfAccumMs = performance.now();
+  private frameTelemetry = new FrameTelemetry();
   private lastMinimapMs = 0;
   private lastMiniX = 1e9;
   private lastMiniZ = 1e9;
@@ -657,16 +660,10 @@ export class WorldRenderer {
 
   private loop = (now: number): void => {
     this.rafId = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+    const frameMs = Math.max(0, now - this.lastFrameMs);
+    const dt = Math.min(0.05, Math.max(0.001, frameMs / 1000));
     this.lastFrameMs = now;
-
     this.fpsAccumFrames += 1;
-    if (now - this.fpsAccumMs >= 600) {
-      const fps = Math.round((this.fpsAccumFrames * 1000) / (now - this.fpsAccumMs));
-      this.fpsAccumFrames = 0;
-      this.fpsAccumMs = now;
-      this.cb.onFpsUpdate?.(fps);
-    }
 
     const paused = this.mode === 'menu';
     this.engine.stepSimulation(dt, paused, this.devState.timeScale, this.devState.timePaused);
@@ -882,6 +879,21 @@ export class WorldRenderer {
     }
 
     this.renderer.render(this.scene, this.camera);
+
+    this.frameTelemetry.push(frameMs);
+    if (now - this.perfAccumMs >= 600) {
+      const elapsedMs = now - this.perfAccumMs;
+      this.perfAccumMs = now;
+      this.cb.onFpsUpdate?.(Math.round((this.fpsAccumFrames * 1000) / elapsedMs));
+      this.fpsAccumFrames = 0;
+      this.cb.onPerfUpdate?.(
+        this.frameTelemetry.snapshot({
+          drawCalls: this.renderer.info.render.calls,
+          triangles: this.renderer.info.render.triangles,
+          pendingTiles: this.world.bakedStreamer?.pendingCount ?? 0,
+        }),
+      );
+    }
   };
 
   private updateAtmosphere(sceneId: SceneId, season: SeasonId, px: number, pz: number, dt: number): void {
