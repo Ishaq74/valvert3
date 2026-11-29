@@ -50,6 +50,76 @@ function addQuad(mesh, points) {
   mesh.indices.push(ids[0], ids[2], ids[1], ids[1], ids[2], ids[3]);
 }
 
+function interpolateVertex(a, b, t) {
+  return a.map((value, index) => value + (b[index] - value) * t);
+}
+
+function clipPolygonEdge(points, axis, boundary, keepGreater) {
+  if (!points.length) return [];
+  const output = [];
+  const inside = (point) =>
+    keepGreater ? point[axis] >= boundary - 1e-8 : point[axis] <= boundary + 1e-8;
+
+  let previous = points[points.length - 1];
+  let previousInside = inside(previous);
+  for (const current of points) {
+    const currentInside = inside(current);
+    if (currentInside !== previousInside) {
+      const delta = current[axis] - previous[axis];
+      if (Math.abs(delta) > 1e-10) {
+        const t = (boundary - previous[axis]) / delta;
+        output.push(interpolateVertex(previous, current, t));
+      }
+    }
+    if (currentInside) output.push(current);
+    previous = current;
+    previousInside = currentInside;
+  }
+  return output;
+}
+
+function clipPolygonToBounds(points, bounds) {
+  let clipped = points;
+  clipped = clipPolygonEdge(clipped, 0, bounds.minX, true);
+  clipped = clipPolygonEdge(clipped, 0, bounds.maxX, false);
+  clipped = clipPolygonEdge(clipped, 2, bounds.minZ, true);
+  clipped = clipPolygonEdge(clipped, 2, bounds.maxZ, false);
+  return clipped;
+}
+
+/**
+ * Clip the two asphalt/pavement triangles to one exact tile rectangle.
+ * Clipping the surface (not the centreline) prevents duplicate quads and
+ * z-fighting where adjacent 500 m tiles meet.
+ */
+function addQuadClippedToTile(mesh, points, bounds) {
+  const sourceTriangles = [
+    [points[0], points[2], points[1]],
+    [points[1], points[2], points[3]],
+  ];
+  let emitted = false;
+
+  for (const triangle of sourceTriangles) {
+    const polygon = clipPolygonToBounds(triangle, bounds);
+    if (polygon.length < 3) continue;
+
+    let twiceArea = 0;
+    for (let i = 0; i < polygon.length; i++) {
+      const a = polygon[i];
+      const b = polygon[(i + 1) % polygon.length];
+      twiceArea += a[0] * b[2] - b[0] * a[2];
+    }
+    if (Math.abs(twiceArea) < 1e-4) continue;
+
+    const ids = polygon.map((point) => addVertex(mesh, ...point));
+    for (let i = 1; i < ids.length - 1; i++) {
+      mesh.indices.push(ids[0], ids[i], ids[i + 1]);
+    }
+    emitted = true;
+  }
+  return emitted;
+}
+
 export function clipSegment(a, b, bounds) {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
@@ -283,43 +353,45 @@ export function buildRoadTiles(city, terrain, tiles) {
         const minTileZ = Math.floor((Math.min(a[1], b[1]) - pad) / TILE_SIZE_M);
         const maxTileZ = Math.floor((Math.max(a[1], b[1]) + pad) / TILE_SIZE_M);
 
+        const y0 = sampleHeight(terrain, a[0], a[1]);
+        const y1 = sampleHeight(terrain, b[0], b[1]);
+        if (y0 === null || y1 === null) continue;
+        const lift = 0.06;
+        const asphalt = [
+          [a[0] + nx * half, y0 + lift, a[1] + nz * half, 0, 1, 0],
+          [a[0] - nx * half, y0 + lift, a[1] - nz * half, 0, 1, 0],
+          [b[0] + nx * half, y1 + lift, b[1] + nz * half, 0, 1, 0],
+          [b[0] - nx * half, y1 + lift, b[1] - nz * half, 0, 1, 0],
+        ];
+
         for (let tz = minTileZ; tz <= maxTileZ; tz++) {
           for (let tx = minTileX; tx <= maxTileX; tx++) {
             const tile = createTile(tiles, tx, tz);
-            const clipped = clipSegment(a, b, {
-              minX: tx * TILE_SIZE_M - pad,
-              maxX: (tx + 1) * TILE_SIZE_M + pad,
-              minZ: tz * TILE_SIZE_M - pad,
-              maxZ: (tz + 1) * TILE_SIZE_M + pad,
-            });
-            if (!clipped) continue;
-            const [p0, p1] = clipped;
-            const y0 = sampleHeight(terrain, p0[0], p0[1]);
-            const y1 = sampleHeight(terrain, p1[0], p1[1]);
-            if (y0 === null || y1 === null) continue;
-            const lift = 0.06;
-            const asphalt = [
-              [p0[0] + nx * half, y0 + lift, p0[1] + nz * half, 0, 1, 0],
-              [p0[0] - nx * half, y0 + lift, p0[1] - nz * half, 0, 1, 0],
-              [p1[0] + nx * half, y1 + lift, p1[1] + nz * half, 0, 1, 0],
-              [p1[0] - nx * half, y1 + lift, p1[1] - nz * half, 0, 1, 0],
-            ];
-            addQuad(tile.roads, asphalt);
-            tile.roadFeatures.add(road.id);
-            roadSegments++;
+            const tileBounds = {
+              minX: tx * TILE_SIZE_M,
+              maxX: (tx + 1) * TILE_SIZE_M,
+              minZ: tz * TILE_SIZE_M,
+              maxZ: (tz + 1) * TILE_SIZE_M,
+            };
+
+            if (addQuadClippedToTile(tile.roads, asphalt, tileBounds)) {
+              tile.roadFeatures.add(road.id);
+              roadSegments++;
+            }
 
             if (isUrban) {
               for (const side of [-1, 1]) {
                 const inner = half;
                 const outer = half + sidewalkWidth;
                 const pavement = [
-                  [p0[0] + nx * inner * side, y0 + lift + 0.025, p0[1] + nz * inner * side, 0, 1, 0],
-                  [p0[0] + nx * outer * side, y0 + lift + 0.025, p0[1] + nz * outer * side, 0, 1, 0],
-                  [p1[0] + nx * inner * side, y1 + lift + 0.025, p1[1] + nz * inner * side, 0, 1, 0],
-                  [p1[0] + nx * outer * side, y1 + lift + 0.025, p1[1] + nz * outer * side, 0, 1, 0],
+                  [a[0] + nx * inner * side, y0 + lift + 0.025, a[1] + nz * inner * side, 0, 1, 0],
+                  [a[0] + nx * outer * side, y0 + lift + 0.025, a[1] + nz * outer * side, 0, 1, 0],
+                  [b[0] + nx * inner * side, y1 + lift + 0.025, b[1] + nz * inner * side, 0, 1, 0],
+                  [b[0] + nx * outer * side, y1 + lift + 0.025, b[1] + nz * outer * side, 0, 1, 0],
                 ];
-                addQuad(tile.sidewalks, pavement);
-                sidewalkSegments++;
+                if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds)) {
+                  sidewalkSegments++;
+                }
               }
             }
           }
@@ -329,8 +401,6 @@ export function buildRoadTiles(city, terrain, tiles) {
   }
   return { roadSegments, sidewalkSegments, estimatedWidths };
 }
-
-
 
 function addLineSegment(mesh, a, b) {
   const ia = addVertex(mesh, a[0], a[1], a[2], 0, 1, 0);
