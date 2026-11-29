@@ -650,6 +650,147 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
   };
 }
 
+function normalizeAddressText(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+async function geocodeStoryAddress(place) {
+  const url = new URL('https://data.geopf.fr/geocodage/search');
+  url.searchParams.set('q', place.query);
+  url.searchParams.set('index', 'address');
+  url.searchParams.set('limit', '10');
+  url.searchParams.set('citycode', CITY_CODE);
+
+  const raw = await fetchResponse(url.toString(), 'Géocodeur Géoplateforme / BAN', 'application/json');
+  const payload = JSON.parse(raw);
+  const candidates = Array.isArray(payload.features)
+    ? payload.features
+    : Array.isArray(payload.results)
+      ? payload.results
+      : [];
+  const wantedStreet = normalizeAddressText(place.street);
+  const matching = candidates
+    .map((feature) => {
+      const properties = feature.properties ?? feature;
+      const label = String(properties.label ?? properties.name ?? '');
+      const number = String(
+        properties.housenumber ??
+        properties.house_number ??
+        properties.number ??
+        '',
+      ).trim();
+      const street = normalizeAddressText(
+        properties.street ?? properties.road ?? properties.placename ?? label,
+      );
+      const citycode = String(properties.citycode ?? properties.city_code ?? properties.insee ?? '');
+      const labelText = normalizeAddressText(label);
+      const coordinates = feature.geometry?.coordinates ??
+        (Number.isFinite(Number(properties.lon)) && Number.isFinite(Number(properties.lat))
+          ? [Number(properties.lon), Number(properties.lat)]
+          : Number.isFinite(Number(properties.x)) && Number.isFinite(Number(properties.y))
+            ? [Number(properties.x), Number(properties.y)]
+            : null);
+      const numberMatches = number === place.number || new RegExp(
+        `(^| )${place.number.replace(/[.*+?^${}()|[\]\\]/g, '\\async function fetchOsmFurniture(communeGeometry, origin, bbox) {')}( |$)`,
+      ).test(labelText);
+      const streetMatches = street.includes(wantedStreet) || labelText.includes(wantedStreet);
+      const cityMatches = citycode === CITY_CODE ||
+        normalizeAddressText(properties.city ?? properties.municipality).includes('annecy');
+      return {
+        label,
+        number,
+        street,
+        citycode,
+        score: Number(properties.score ?? 0),
+        coordinates,
+        properties,
+        exact: numberMatches && streetMatches && cityMatches,
+      };
+    })
+    .filter((candidate) => candidate.exact && Array.isArray(candidate.coordinates) && candidate.coordinates.length >= 2)
+    .sort((a, b) => b.score - a.score);
+
+  if (!matching.length) {
+    const preview = candidates.slice(0, 5).map((feature) => {
+      const p = feature.properties ?? feature;
+      return {
+        label: p.label ?? p.name ?? null,
+        housenumber: p.housenumber ?? p.number ?? null,
+        street: p.street ?? null,
+        citycode: p.citycode ?? null,
+        score: p.score ?? null,
+      };
+    });
+    throw new Error(
+      `Adresse non géocodée de façon exacte : ${place.query}. Candidats retournés : ${JSON.stringify(preview)}`,
+    );
+  }
+
+  return matching[0];
+}
+
+async function fetchStoryPlaces(originLambert93) {
+  const requests = [
+    {
+      id: 'karimHome',
+      query: '9 rue du Val Vert 74600 Seynod',
+      number: '9',
+      street: 'rue du Val Vert',
+      label: '9 rue du Val Vert, Seynod, Annecy',
+      resident: 'Karim',
+    },
+    {
+      id: 'claireHome',
+      query: '5 rue du Val Vert 74600 Seynod',
+      number: '5',
+      street: 'rue du Val Vert',
+      label: '5 rue du Val Vert, Seynod, Annecy',
+      resident: 'Claire',
+    },
+    {
+      id: 'school',
+      query: '2 avenue du Rhône 74000 Annecy',
+      number: '2',
+      street: 'avenue du Rhône',
+      label: 'Lycée Gabriel Fauré · 2 avenue du Rhône, Annecy',
+      name: 'Lycée Gabriel Fauré',
+    },
+  ];
+
+  const places = {};
+  for (const request of requests) {
+    console.log(`Géocodage exact : ${request.label}…`);
+    const match = await geocodeStoryAddress(request);
+    const [lon, lat] = match.coordinates.map(Number);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 90) {
+      throw new Error(`Coordonnées WGS84 invalides pour ${request.label}.`);
+    }
+    const [east, north] = toLambert93(lon, lat);
+    places[request.id] = {
+      id: request.id,
+      label: request.label,
+      resident: request.resident ?? null,
+      name: request.name ?? null,
+      number: request.number,
+      street: request.street,
+      citycode: CITY_CODE,
+      source: 'Géoplateforme Géocodage / Base Adresse Nationale',
+      score: match.score,
+      longitude: round(lon),
+      latitude: round(lat),
+      x: round(east - originLambert93[0]),
+      z: round(originLambert93[1] - north),
+      geocoderLabel: match.label,
+    };
+  }
+  return places;
+}
+
 async function fetchOsmFurniture(communeGeometry, origin, bbox) {
   const [west, south, east, north] = bbox;
   const query = `[out:json][timeout:60];(
@@ -759,6 +900,7 @@ async function run() {
     console.warn(`  Données OSM facultatives indisponibles : ${error.message}`);
   }
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
+  dataset.storyPlaces = await fetchStoryPlaces(dataset.frame.originLambert93);
   dataset.osmExtras = osmExtras;
   dataset.source.osm = {
     provider: 'OpenStreetMap contributors',
