@@ -355,21 +355,22 @@ export function buildPedestrianNetwork(
 ): PedestrianNetwork {
   const sampleSpacing = Math.max(8, Math.min(40, options.sampleSpacingM ?? 20));
   const snapDistance = Math.max(2, Math.min(20, options.snapDistanceM ?? 8));
-  const cellSize = snapDistance;
+  const nodeCellSize = snapDistance;
+  const intersectionCellSize = 100;
   const points: CityPoint[] = [];
   const adjacency: Array<Map<number, number>> = [];
-  const buckets = new Map<string, number[]>();
-  const bucketKey = (x: number, z: number) =>
-    `${Math.floor(x / cellSize)}:${Math.floor(z / cellSize)}`;
+  const nodeBuckets = new Map<string, number[]>();
+  const nodeKey = (x: number, z: number) =>
+    `${Math.floor(x / nodeCellSize)}:${Math.floor(z / nodeCellSize)}`;
 
   const nodeFor = (x: number, z: number): number => {
-    const cx = Math.floor(x / cellSize);
-    const cz = Math.floor(z / cellSize);
+    const cx = Math.floor(x / nodeCellSize);
+    const cz = Math.floor(z / nodeCellSize);
     let best = -1;
     let bestDistance = snapDistance * snapDistance;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const candidates = buckets.get(`${cx + dx}:${cz + dz}`);
+        const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}`);
         if (!candidates) continue;
         for (const candidate of candidates) {
           const point = points[candidate];
@@ -385,19 +386,18 @@ export function buildPedestrianNetwork(
     const id = points.length;
     points.push([x, z]);
     adjacency.push(new Map());
-    const key = bucketKey(x, z);
-    const bucket = buckets.get(key);
+    const key = nodeKey(x, z);
+    const bucket = nodeBuckets.get(key);
     if (bucket) bucket.push(id);
-    else buckets.set(key, [id]);
+    else nodeBuckets.set(key, [id]);
     return id;
   };
 
   const link = (a: number, b: number): void => {
     if (a === b) return;
-    const pa = points[a];
-    const pb = points[b];
+    const pa = points[a], pb = points[b];
     const distance = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
-    if (distance < 0.1 || distance > sampleSpacing * 2.5) return;
+    if (distance < 0.1 || distance > sampleSpacing * 1.65) return;
     const current = adjacency[a].get(b);
     if (current === undefined || distance < current) {
       adjacency[a].set(b, distance);
@@ -405,27 +405,127 @@ export function buildPedestrianNetwork(
     }
   };
 
+  interface Segment {
+    a: CityPoint;
+    b: CityPoint;
+    cuts: number[];
+    pathId: number;
+    segmentId: number;
+    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  }
+  const segments: Segment[] = [];
+  let pathId = 0;
   for (const road of roads) {
     if (!pedestrianRoadAllowed(road)) continue;
     for (const line of linePathsForNetwork(road.geometry)) {
       if (line.length < 2) continue;
-      let previous = -1;
       for (let i = 1; i < line.length; i++) {
-        const a = line[i - 1];
-        const b = line[i];
+        const a = line[i - 1], b = line[i];
         if (!isPoint(a) || !isPoint(b)) continue;
-        const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-        if (length < 0.1) continue;
-        const segments = Math.max(1, Math.ceil(length / sampleSpacing));
-        for (let segment = 0; segment <= segments; segment++) {
-          const t = segment / segments;
-          const node = nodeFor(
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-          );
-          if (previous >= 0) link(previous, node);
-          previous = node;
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1) continue;
+        segments.push({
+          a, b, cuts: [0, 1], pathId, segmentId: i - 1,
+          bounds: {
+            minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]),
+            minZ: Math.min(a[1], b[1]), maxZ: Math.max(a[1], b[1]),
+          },
+        });
+      }
+      pathId++;
+    }
+  }
+
+  // Node every 2D crossing before sampling. Without this step two crossing
+  // streets can remain disconnected simply because their 20 m samples miss
+  // the exact intersection by a few metres.
+  const intersectionBuckets = new Map<string, number[]>();
+  const cross = (ax: number, az: number, bx: number, bz: number) => ax * bz - az * bx;
+  const addCut = (segment: Segment, t: number) => {
+    if (t <= 1e-6 || t >= 1 - 1e-6) return;
+    if (!segment.cuts.some((value) => Math.abs(value - t) < 1e-5)) segment.cuts.push(t);
+  };
+
+  for (let currentIndex = 0; currentIndex < segments.length; currentIndex++) {
+    const current = segments[currentIndex];
+    const minCellX = Math.floor(current.bounds.minX / intersectionCellSize);
+    const maxCellX = Math.floor(current.bounds.maxX / intersectionCellSize);
+    const minCellZ = Math.floor(current.bounds.minZ / intersectionCellSize);
+    const maxCellZ = Math.floor(current.bounds.maxZ / intersectionCellSize);
+    const candidates = new Set<number>();
+    for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+      for (let cx = minCellX; cx <= maxCellX; cx++) {
+        const bucket = intersectionBuckets.get(`${cx}:${cz}`);
+        if (bucket) for (const index of bucket) candidates.add(index);
+      }
+    }
+
+    for (const otherIndex of candidates) {
+      const other = segments[otherIndex];
+      if (other.pathId === current.pathId && Math.abs(other.segmentId - current.segmentId) <= 1) continue;
+      if (
+        current.bounds.maxX < other.bounds.minX - 1e-7 ||
+        current.bounds.minX > other.bounds.maxX + 1e-7 ||
+        current.bounds.maxZ < other.bounds.minZ - 1e-7 ||
+        current.bounds.minZ > other.bounds.maxZ + 1e-7
+      ) continue;
+
+      const rx = current.b[0] - current.a[0], rz = current.b[1] - current.a[1];
+      const sx = other.b[0] - other.a[0], sz = other.b[1] - other.a[1];
+      const qx = other.a[0] - current.a[0], qz = other.a[1] - current.a[1];
+      const denominator = cross(rx, rz, sx, sz);
+      if (Math.abs(denominator) < 1e-8) continue;
+      const t = cross(qx, qz, sx, sz) / denominator;
+      const u = cross(qx, qz, rx, rz) / denominator;
+      if (t < -1e-6 || t > 1 + 1e-6 || u < -1e-6 || u > 1 + 1e-6) continue;
+      addCut(current, Math.max(0, Math.min(1, t)));
+      addCut(other, Math.max(0, Math.min(1, u)));
+    }
+
+    const maxCells = 256;
+    const cellCount = (maxCellX - minCellX + 1) * (maxCellZ - minCellZ + 1);
+    if (cellCount <= maxCells) {
+      for (let cz = minCellZ; cz <= maxCellZ; cz++) {
+        for (let cx = minCellX; cx <= maxCellX; cx++) {
+          const key = `${cx}:${cz}`;
+          const bucket = intersectionBuckets.get(key);
+          if (bucket) bucket.push(currentIndex);
+          else intersectionBuckets.set(key, [currentIndex]);
         }
+      }
+    } else {
+      // Very long segments are rare; include them in cells along their
+      // dominant axis rather than allowing a city-wide bbox explosion.
+      const dx = Math.abs(current.b[0] - current.a[0]);
+      const dz = Math.abs(current.b[1] - current.a[1]);
+      const count = Math.ceil(Math.max(dx, dz) / intersectionCellSize);
+      for (let step = 0; step <= count; step++) {
+        const t = count ? step / count : 0;
+        const x = current.a[0] + (current.b[0] - current.a[0]) * t;
+        const z = current.a[1] + (current.b[1] - current.a[1]) * t;
+        const key = `${Math.floor(x / intersectionCellSize)}:${Math.floor(z / intersectionCellSize)}`;
+        const bucket = intersectionBuckets.get(key);
+        if (bucket) bucket.push(currentIndex);
+        else intersectionBuckets.set(key, [currentIndex]);
+      }
+    }
+  }
+
+  for (const segment of segments) {
+    segment.cuts.sort((a, b) => a - b);
+    let previous = -1;
+    for (let cutIndex = 1; cutIndex < segment.cuts.length; cutIndex++) {
+      const t0 = segment.cuts[cutIndex - 1], t1 = segment.cuts[cutIndex];
+      const ax = segment.a[0] + (segment.b[0] - segment.a[0]) * t0;
+      const az = segment.a[1] + (segment.b[1] - segment.a[1]) * t0;
+      const bx = segment.a[0] + (segment.b[0] - segment.a[0]) * t1;
+      const bz = segment.a[1] + (segment.b[1] - segment.a[1]) * t1;
+      const length = Math.hypot(bx - ax, bz - az);
+      const divisions = Math.max(1, Math.ceil(length / sampleSpacing));
+      for (let division = 0; division <= divisions; division++) {
+        const t = division / divisions;
+        const node = nodeFor(ax + (bx - ax) * t, az + (bz - az) * t);
+        if (previous >= 0) link(previous, node);
+        previous = node;
       }
     }
   }
@@ -433,59 +533,42 @@ export function buildPedestrianNetwork(
   if (points.length < 2) throw new Error('Le réseau piéton IGN ne contient pas assez de points.');
 
   const nearestNode = (x: number, z: number): number => {
-    const cx = Math.floor(x / cellSize);
-    const cz = Math.floor(z / cellSize);
-    let best = -1;
-    let bestDistance = Infinity;
-    // Search progressively farther rings so anchors can snap to the nearest
-    // accessible street even in a park or courtyard.
-    for (let ring = 0; ring <= 12 && best < 0; ring++) {
+    const cx = Math.floor(x / nodeCellSize), cz = Math.floor(z / nodeCellSize);
+    let best = -1, bestDistance = Infinity;
+    for (let ring = 0; ring <= 12; ring++) {
       for (let dz = -ring; dz <= ring; dz++) {
         for (let dx = -ring; dx <= ring; dx++) {
           if (ring > 0 && Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          const candidates = buckets.get(`${cx + dx}:${cz + dz}`);
+          const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}`);
           if (!candidates) continue;
           for (const candidate of candidates) {
             const point = points[candidate];
             const distance = (point[0] - x) ** 2 + (point[1] - z) ** 2;
-            if (distance < bestDistance) {
-              bestDistance = distance;
-              best = candidate;
-            }
+            if (distance < bestDistance) { bestDistance = distance; best = candidate; }
           }
         }
       }
-      if (best >= 0 && bestDistance <= (ring + 1) ** 2 * cellSize * cellSize) break;
+      if (best >= 0 && bestDistance <= (ring + 1) ** 2 * nodeCellSize * nodeCellSize) break;
     }
     if (best < 0) {
       for (let i = 0; i < points.length; i++) {
         const distance = (points[i][0] - x) ** 2 + (points[i][1] - z) ** 2;
-        if (distance < bestDistance) {
-          bestDistance = distance;
-          best = i;
-        }
+        if (distance < bestDistance) { bestDistance = distance; best = i; }
       }
     }
     return best;
   };
 
   const findPath = (from: CityPoint, to: CityPoint): number[] => {
-    const start = nearestNode(from[0], from[1]);
-    const goal = nearestNode(to[0], to[1]);
+    const start = nearestNode(from[0], from[1]), goal = nearestNode(to[0], to[1]);
     if (start < 0 || goal < 0) return [];
     if (start === goal) return [start];
-
-    const costs = new Float64Array(points.length);
-    costs.fill(Infinity);
-    costs[start] = 0;
-    const parents = new Int32Array(points.length);
-    parents.fill(-1);
+    const costs = new Float64Array(points.length); costs.fill(Infinity); costs[start] = 0;
+    const parents = new Int32Array(points.length); parents.fill(-1);
     const closed = new Uint8Array(points.length);
     const heap = new MinHeap();
-    const heuristic = (node: number) =>
-      Math.hypot(points[node][0] - points[goal][0], points[node][1] - points[goal][1]);
+    const heuristic = (node: number) => Math.hypot(points[node][0] - points[goal][0], points[node][1] - points[goal][1]);
     heap.push(start, heuristic(start));
-
     while (heap.size) {
       const current = heap.pop()!;
       if (closed[current.node]) continue;
@@ -495,12 +578,10 @@ export function buildPedestrianNetwork(
         if (closed[next]) continue;
         const cost = costs[current.node] + distance;
         if (cost >= costs[next]) continue;
-        costs[next] = cost;
-        parents[next] = current.node;
+        costs[next] = cost; parents[next] = current.node;
         heap.push(next, cost + heuristic(next));
       }
     }
-
     if (!Number.isFinite(costs[goal])) return [];
     const path: number[] = [];
     let cursor = goal;
@@ -514,10 +595,5 @@ export function buildPedestrianNetwork(
     return path;
   };
 
-  return {
-    points,
-    adjacency: adjacency.map((row) => [...row.keys()]),
-    nearestNode,
-    findPath,
-  };
+  return { points, adjacency: adjacency.map((row) => [...row.keys()]), nearestNode, findPath };
 }
