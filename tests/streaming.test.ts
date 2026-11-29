@@ -78,6 +78,25 @@ test('update limite les chargements simultanés à quatre tuiles', async () => {
   }
 });
 
+test('les bâtiments restent chargés loin de la caméra', async () => {
+  const restore = useFetch(async (url) => {
+    if (url.endsWith('manifest.json')) return { ok: true, json: async () => manifest } as Response;
+    return fileResponse(url.split('/').pop()!);
+  });
+  try {
+    const streamer = new BakedStreamer('lod1', null);
+    assert.equal(await streamer.init(), true);
+    for (let i = 0; i < 20; i++) {
+      streamer.update(new Vector3(10000, 10, 10000));
+      await flush();
+    }
+    assert.ok(streamer.group.children.length > 0, 'les tuiles de bâtiments doivent rester visibles au loin');
+    streamer.dispose();
+  } finally {
+    restore();
+  }
+});
+
 test('une tuile qui quitte la zone pendant le fetch n est pas ajoutée', async () => {
   const gate: { release: (() => void) | null } = { release: null };
   let defer = false;

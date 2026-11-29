@@ -6,6 +6,7 @@ import { soundEngine } from './audio';
 import { createCharacterRig, type ArticulatedCharacter } from './characterRig';
 import { FrameTelemetry, type FrameStats } from './frameTelemetry';
 import type { BuiltInterior } from './interiors';
+import { minimapCrop } from './minimap';
 import {
   initialQualityState,
   nextQualityState,
@@ -1010,18 +1011,20 @@ export class WorldRenderer {
 
     if (pose.scene === 'exterior') {
       const src = this.world.minimapCanvas;
-      const srcSize = src.width;
-      const worldSpan = 160 * this.world.km;
-      const worldHalf = worldSpan * 0.5;
-      const px = ((focusX + worldHalf) / worldSpan) * srcSize;
-      const py = ((focusZ + worldHalf) / worldSpan) * srcSize;
-      const cropR = srcSize * (70 / worldSpan);
+      const { px, py, cropR, scale } = minimapCrop(
+        focusX,
+        focusZ,
+        this.world.hw,
+        this.world.km,
+        src.width,
+        70,
+        w,
+      );
 
       ctx.drawImage(src, px - cropR, py - cropR, cropR * 2, cropR * 2, 0, 0, w, h);
       ctx.fillStyle = 'rgba(14, 19, 27, 0.16)';
       ctx.fillRect(0, 0, w, h);
 
-      const scale = w / ((cropR * 2) / srcSize * worldSpan);
       const toMini = (wx: number, wz: number) => [
         w / 2 + (wx - focusX) * scale,
         h / 2 + (wz - focusZ) * scale,

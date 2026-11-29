@@ -196,6 +196,7 @@ export class BakedStreamer {
     private readonly lod: string,
     private readonly facadeTexture: THREE.Texture | null,
     private radius = 280,
+    private readonly buildingRadius = 1e6,
   ) {}
 
   get pendingCount(): number {
@@ -245,7 +246,7 @@ export class BakedStreamer {
       const b = tile.bounds;
       const dx = Math.max(b.minX - position.x, 0, position.x - b.maxX);
       const dz = Math.max(b.minZ - position.z, 0, position.z - b.maxZ);
-      const near = Math.hypot(dx, dz) <= this.radius;
+      const near = Math.hypot(dx, dz) <= (building ? this.buildingRadius : this.radius);
       if (near) {
         if (!this.active.has(tile.file) && !this.pending.has(tile.file) && this.pending.size < 4) {
           this.pending.add(tile.file);
