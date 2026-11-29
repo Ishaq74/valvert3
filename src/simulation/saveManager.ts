@@ -200,6 +200,10 @@ const isValidFacts = (v: unknown): boolean =>
   );
 
 const PROTAGONISTS_IDS = ['karim', 'prof', 'pere'];
+// The playable world is now the full 16.6 km municipal envelope, not the
+// former 430 m Seynod block. Keep a little headroom for future edge anchors.
+const WORLD_COORDINATE_LIMIT_M = 20_000;
+const MAX_WAYPOINT_INDEX = 2_000_000;
 const REPLY_KINDS = [
   'karim_maman_missed', 'karim_papa_check', 'karim_yanis_hangout',
   'claire_marc_keys', 'rachid_nadia_dinner',
@@ -209,7 +213,8 @@ function isValidCharacter(v: unknown): boolean {
   if (!isRecord(v)) return false;
   return (
     isScene(v.scene) &&
-    isNum(v.x, -5000, 5000) && isNum(v.z, -5000, 5000) &&
+    isNum(v.x, -WORLD_COORDINATE_LIMIT_M, WORLD_COORDINATE_LIMIT_M) &&
+    isNum(v.z, -WORLD_COORDINATE_LIMIT_M, WORLD_COORDINATE_LIMIT_M) &&
     isNum(v.yaw, -1000, 1000) && isNum(v.pitch, -100, 100) &&
     (v.seatedId === null || typeof v.seatedId === 'string') &&
     typeof v.crouched === 'boolean'
@@ -262,8 +267,10 @@ function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   for (const npc of Object.values(st.npcs)) {
     if (!isRecord(npc) || typeof npc.id !== 'string' || typeof npc.name !== 'string' ||
         typeof npc.role !== 'string' || !isScene(npc.scene) ||
-        !isNum(npc.x, -5000, 5000) || !isNum(npc.z, -5000, 5000) || !isNum(npc.yaw, -1000, 1000) ||
-        !isNum(npc.wpIdx, 0, 10000) || !isNum(npc.wait, 0, 1e6) || typeof npc.talking !== 'boolean' ||
+        !isNum(npc.x, -WORLD_COORDINATE_LIMIT_M, WORLD_COORDINATE_LIMIT_M) ||
+        !isNum(npc.z, -WORLD_COORDINATE_LIMIT_M, WORLD_COORDINATE_LIMIT_M) || !isNum(npc.yaw, -1000, 1000) ||
+        !Number.isSafeInteger(npc.wpIdx) || !isNum(npc.wpIdx, 0, MAX_WAYPOINT_INDEX) ||
+        !isNum(npc.wait, 0, 1e6) || typeof npc.talking !== 'boolean' ||
         !isNum(npc.outfitColor, 0, 0xffffff) || !isNum(npc.hairColor, 0, 0xffffff)) return false;
   }
   if (!isValidFacts(st.facts) || !isBoolRecord(st.doneEvents)) return false;
