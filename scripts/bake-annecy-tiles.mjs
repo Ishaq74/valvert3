@@ -49,7 +49,7 @@ function addQuad(mesh, points) {
   mesh.indices.push(ids[0], ids[2], ids[1], ids[1], ids[2], ids[3]);
 }
 
-function clipSegment(a, b, bounds) {
+export function clipSegment(a, b, bounds) {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
   let t0 = 0;
@@ -77,7 +77,7 @@ function clipSegment(a, b, bounds) {
   ];
 }
 
-function sampleHeight(terrain, x, z) {
+export function sampleHeight(terrain, x, z) {
   const { width, height, stepM, originX, originZ } = terrain.header.grid;
   const fx = (x - originX) / stepM;
   const fz = (z - originZ) / stepM;
@@ -128,7 +128,7 @@ function emptyMesh() {
   return { positions: [], normals: [], indices: [] };
 }
 
-function roadWidth(road) {
+export function roadWidth(road) {
   const supplied = Number(road.widthM);
   if (Number.isFinite(supplied) && supplied > 0) return Math.max(1.2, Math.min(36, supplied));
   const nature = String(road.nature ?? '').toLowerCase();
@@ -209,12 +209,20 @@ function buildTerrainTiles(terrain, tiles) {
           if (terrain.mask[index] !== 1 || terrain.heights[index] <= NO_DATA) continue;
           const x = originX + col * stepM;
           const z = originZ + row * stepM;
-          const left = terrain.heights[row * width + Math.max(0, col - 1)];
-          const right = terrain.heights[row * width + Math.min(width - 1, col + 1)];
-          const up = terrain.heights[Math.max(0, row - 1) * width + col];
-          const down = terrain.heights[Math.min(height - 1, row + 1) * width + col];
-          const nxRaw = Number.isFinite(left) && Number.isFinite(right) ? -(right - left) / (2 * stepM) : 0;
-          const nzRaw = Number.isFinite(up) && Number.isFinite(down) ? -(down - up) / (2 * stepM) : 0;
+          const leftIndex = row * width + Math.max(0, col - 1);
+          const rightIndex = row * width + Math.min(width - 1, col + 1);
+          const upIndex = Math.max(0, row - 1) * width + col;
+          const downIndex = Math.min(height - 1, row + 1) * width + col;
+          const left = terrain.heights[leftIndex];
+          const right = terrain.heights[rightIndex];
+          const up = terrain.heights[upIndex];
+          const down = terrain.heights[downIndex];
+          const leftValid = terrain.mask[leftIndex] === 1 && left > NO_DATA;
+          const rightValid = terrain.mask[rightIndex] === 1 && right > NO_DATA;
+          const upValid = terrain.mask[upIndex] === 1 && up > NO_DATA;
+          const downValid = terrain.mask[downIndex] === 1 && down > NO_DATA;
+          const nxRaw = leftValid && rightValid ? -(right - left) / (2 * stepM) : 0;
+          const nzRaw = upValid && downValid ? -(down - up) / (2 * stepM) : 0;
           const length = Math.hypot(nxRaw, 1, nzRaw);
           const vertex = addVertex(
             tile.terrain,
@@ -253,7 +261,7 @@ function buildRoadTiles(city, terrain, tiles) {
     const suppliedWidth = Number(road.widthM);
     if (!Number.isFinite(suppliedWidth) || suppliedWidth <= 0) estimatedWidths++;
     const half = width / 2;
-    const isUrban = Number(road.urban) === 1;
+    const isUrban = road.urban === true;
     const sidewalkWidth = isUrban ? 1.5 : 0;
 
     for (const line of linePaths(road.geometry)) {
@@ -308,7 +316,6 @@ function buildRoadTiles(city, terrain, tiles) {
                   [p1[0] + nx * inner * side, y1 + lift + 0.025, p1[1] + nz * inner * side, 0, 1, 0],
                   [p1[0] + nx * outer * side, y1 + lift + 0.025, p1[1] + nz * outer * side, 0, 1, 0],
                 ];
-                if (side === -1) pavement.reverse();
                 addQuad(tile.sidewalks, pavement);
                 sidewalkSegments++;
               }
