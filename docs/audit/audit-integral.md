@@ -16,14 +16,14 @@ Date : 2026-11-29. Périmètre : `src/`, `scripts/`, `public/data/`, `data_sourc
 
 Aucun outil de capture navigateur n'est disponible côté agent ; le dernier score fiable vient de la capture du 2026-11-29 (avant les derniers correctifs). Axes `craft-game-floors` :
 
-| Axe | Score | Preuve |
-|---|---|---|
-| Discipline palette | 2/5 | sol vert plat, ciel dégradé orange/violet, couleurs non centralisées |
-| Uniformité style | 2/5 | bâtiments texturés à côté d'emprises plates et de toits inventés |
-| Profondeur d'éclairage | 2/5 | pas d'ombres, ambient développée mais key faible |
-| Silhouette | N/A | aucune capture de personnage rapprochée exploitable |
-| Intentionalité UI | 3/5 | HUD lisible, réglages nombreux |
-| Visibilité feedback | 3/5 | sous-titres et dev panel présents |
+| Axe                    | Score | Preuve                                                               |
+| ---------------------- | ----- | -------------------------------------------------------------------- |
+| Discipline palette     | 2/5   | sol vert plat, ciel dégradé orange/violet, couleurs non centralisées |
+| Uniformité style       | 2/5   | bâtiments texturés à côté d'emprises plates et de toits inventés     |
+| Profondeur d'éclairage | 2/5   | pas d'ombres, ambient développée mais key faible                     |
+| Silhouette             | N/A   | aucune capture de personnage rapprochée exploitable                  |
+| Intentionalité UI      | 3/5   | HUD lisible, réglages nombreux                                       |
+| Visibilité feedback    | 3/5   | sous-titres et dev panel présents                                    |
 
 Gate non franchi (floor = 3/5 sur les six axes). À rejouer après capture des corrected frames.
 
@@ -62,51 +62,51 @@ Gate non franchi (floor = 3/5 sur les six axes). À rejouer après capture des c
 
 ### P0 — Bloquant (avant toute nouvelle feature)
 
-| # | Action | Critère de fin |
-|---|---|---|
-| P0.1 | Rouvrir une issue de validation et exécuter `docs/benchmark.md` sur le PC cible | p95 extérieur/intérieur relevé, trois passages, pire p95 ≤ 16,7 ms ou réserve explicite maintenue |
-| P0.2 | Clamp `worldTimeSec` après `class-copies` et rendre `callElapsed()` indépendant du temps plafonné | aucun autosave > 86399 ; sonnerie résolue à 23:59 ; tests de non-régression |
-| P0.3 | Valider `H` contre `hw²` et rejeter toute troncature | test avec `hw=321` et `H` raccourci |
-| P0.4 | Ancrer l'anneau d'horizon sur la caméra ou étendre le plan de coupe | crêtes visibles aux bords du monde, test de position |
-| P0.5 | Compléter `THIRD_PARTY_NOTICES.md` et documenter l'absence d'attribution oldtown | plus de chemin mort ; provenance explicite |
+| #    | Action                                                                                            | Critère de fin                                                                                    |
+| ---- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| P0.1 | Rouvrir une issue de validation et exécuter `docs/benchmark.md` sur le PC cible                   | p95 extérieur/intérieur relevé, trois passages, pire p95 ≤ 16,7 ms ou réserve explicite maintenue |
+| P0.2 | Clamp `worldTimeSec` après `class-copies` et rendre `callElapsed()` indépendant du temps plafonné | aucun autosave > 86399 ; sonnerie résolue à 23:59 ; tests de non-régression                       |
+| P0.3 | Valider `H` contre `hw²` et rejeter toute troncature                                              | test avec `hw=321` et `H` raccourci                                                               |
+| P0.4 | Ancrer l'anneau d'horizon sur la caméra ou étendre le plan de coupe                               | crêtes visibles aux bords du monde, test de position                                              |
+| P0.5 | Compléter `THIRD_PARTY_NOTICES.md` et documenter l'absence d'attribution oldtown                  | plus de chemin mort ; provenance explicite                                                        |
 
 ### P1 — Fiabilité des données
 
-| # | Action | Critère de fin |
-|---|---|---|
-| P1.1 | Corriger ou documenter les 96 % de toits estimés | chaque bâtiment cuit utilise un vrai toit B OU la documentation dit « hauteur estimée » sans ambiguïté |
-| P1.2 | Ne pas appliquer le shift de datum aux sommets B, ou recentrer la hauteur du monde | aucune géométrie sous `H ≥ 0` |
-| P1.3 | Empreinte des sources + version dans le manifeste | régénération refusée si les OBJ changent sans `prepare:world` |
-| P1.4 | Nettoyer `seynod-survey.json` et les références de scripts supprimés | Docs et assets cohérents |
-| P1.5 | Corriger `DATA.md`, `AGENTS.md`, `oldtown-georeferencing.md` | zéro chemin mort, zéro contradiction CI, LOD dynamiques documentés |
+| #    | Action                                                                             | Critère de fin                                                                                         |
+| ---- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| P1.1 | Corriger ou documenter les 96 % de toits estimés                                   | chaque bâtiment cuit utilise un vrai toit B OU la documentation dit « hauteur estimée » sans ambiguïté |
+| P1.2 | Ne pas appliquer le shift de datum aux sommets B, ou recentrer la hauteur du monde | aucune géométrie sous `H ≥ 0`                                                                          |
+| P1.3 | Empreinte des sources + version dans le manifeste                                  | régénération refusée si les OBJ changent sans `prepare:world`                                          |
+| P1.4 | Nettoyer `seynod-survey.json` et les références de scripts supprimés               | Docs et assets cohérents                                                                               |
+| P1.5 | Corriger `DATA.md`, `AGENTS.md`, `oldtown-georeferencing.md`                       | zéro chemin mort, zéro contradiction CI, LOD dynamiques documentés                                     |
 
 ### P2 — Rendu et performance
 
-| # | Action | Critère de fin |
-|---|---|---|
-| P2.1 | Rétablir les ancres de façade en mode cuit | portes alignées avec les façades, test dédié |
-| P2.2 | Culling/LOD des tuiles de bâtiments et retrait du paramètre mort | draw calls mesurés, baisse mesurable au palier 4 |
-| P2.3 | Détection GPU robuste (fallback WebGL renderer string + cap conservatif) | 0,7 DPR effectif sur la cible sans extension |
-| P2.4 | Profilage navigateur : chargement, frame time, pics | rapport chiffré, calibration de l'hystérésis du contrôleur |
-| P2.5 | Scorecard visuelle sur captures réelles | six axes ≥ 3/5 |
+| #    | Action                                                                   | Critère de fin                                             |
+| ---- | ------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| P2.1 | Rétablir les ancres de façade en mode cuit                               | portes alignées avec les façades, test dédié               |
+| P2.2 | Culling/LOD des tuiles de bâtiments et retrait du paramètre mort         | draw calls mesurés, baisse mesurable au palier 4           |
+| P2.3 | Détection GPU robuste (fallback WebGL renderer string + cap conservatif) | 0,7 DPR effectif sur la cible sans extension               |
+| P2.4 | Profilage navigateur : chargement, frame time, pics                      | rapport chiffré, calibration de l'hystérésis du contrôleur |
+| P2.5 | Scorecard visuelle sur captures réelles                                  | six axes ≥ 3/5                                             |
 
 ### P3 — Gameplay et robustesse
 
-| # | Action | Critère de fin |
-|---|---|---|
-| P3.1 | Collision PNJ avec `isBlocked` | test de non-traversée |
+| #    | Action                                                  | Critère de fin                                      |
+| ---- | ------------------------------------------------------- | --------------------------------------------------- |
+| P3.1 | Collision PNJ avec `isBlocked`                          | test de non-traversée                               |
 | P3.2 | Persister `messageSeq` et signaler les erreurs de quota | IDs uniques après retour, message utilisateur clair |
-| P3.3 | Focus trap unique (appel vs dialogue) | un seul piège actif |
-| P3.4 | Éviter les closures allouées par frame | coût par frame mesuré en baisse |
+| P3.3 | Focus trap unique (appel vs dialogue)                   | un seul piège actif                                 |
+| P3.4 | Éviter les closures allouées par frame                  | coût par frame mesuré en baisse                     |
 
 ### P4 — Processus
 
-| # | Action | Critère de fin |
-|---|---|---|
-| P4.1 | Supprimer `genai`/`dotenv`/`express` ou les documenter comme secrets injectés | `pnpm install` minimal |
-| P4.2 | Commit atomique des binaires générés et messages explicites | plus de va-et-vient de taille entre commits |
-| P4.3 | Personnaliser `docs/agents/*.md` | plus de texte de modèle |
-| P4.4 | Archiver les relevés de benchmark dans `docs/benchmark.md` | réserve p95 tracée dans le dépôt, pas seulement dans GitHub |
+| #    | Action                                                                        | Critère de fin                                              |
+| ---- | ----------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| P4.1 | Supprimer `genai`/`dotenv`/`express` ou les documenter comme secrets injectés | `pnpm install` minimal                                      |
+| P4.2 | Commit atomique des binaires générés et messages explicites                   | plus de va-et-vient de taille entre commits                 |
+| P4.3 | Personnaliser `docs/agents/*.md`                                              | plus de texte de modèle                                     |
+| P4.4 | Archiver les relevés de benchmark dans `docs/benchmark.md`                    | réserve p95 tracée dans le dépôt, pas seulement dans GitHub |
 
 ## Done gate
 
