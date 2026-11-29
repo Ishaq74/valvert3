@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+
+interface BakedInfo {
+  file: string;
+  vertices: number;
+  triangles: number;
+}
+interface BakedTile extends BakedInfo {
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+}
+interface BakedManifest {
+  version: number;
+  sectors: Record<string, {
+    offsetX: number;
+    lods: Record<string, BakedInfo & { tiles?: BakedTile[] }>;
+    buildings?: Record<string, BakedInfo & { tiles?: BakedTile[] }>;
+  }>;
+}
+
+export interface BakedSector {
+  group: THREE.Group;
+  triangles: number;
+  dispose: () => void;
+}
+
+const MAGIC = 0x56564231; // 'VVB1'
+
+/**
+ * Charge un chunk binaire cuit hors ligne. Aucun OBJ n'est lu ici :
+ * uniquement un manifeste + un fichier .bin quantifié (positions Int16,
+ * couleurs Uint8, indices Uint32).
+ */
+async function decodeChunk(info: BakedInfo): Promise<{
+  geometry: THREE.BufferGeometry;
+  triangles: number;
+} | null> {
+  const response = await fetch(`/data/baked/${info.file}`);
+  if (!response.ok) return null;
+  const buffer = await response.arrayBuffer();
+  const view = new DataView(buffer);
+  if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== 1) return null;
+
+  const vertexCount = view.getUint32(8, true);
+  const indexCount = view.getUint32(12, true);
+  const min = [view.getFloat32(16, true), view.getFloat32(20, true), view.getFloat32(24, true)];
+  const scale = view.getFloat32(28, true);
+  if (!(scale > 0) || vertexCount !== info.vertices || indexCount / 3 !== info.triangles) return null;
+
+  const quantized = new Int16Array(buffer, 32, vertexCount * 3);
+  const colors = new Uint8Array(buffer, 32 + vertexCount * 6, vertexCount * 3);
+  const indexOffset = 32 + vertexCount * 9;
+  const positions = new Float32Array(vertexCount * 3);
+  for (let i = 0; i < positions.length; i++) {
+    positions[i] = min[i % 3] + (quantized[i] + 32768) / scale;
+  }
+  const indices = new Uint32Array(indexCount);
+  for (let i = 0; i < indexCount; i++) indices[i] = view.getUint32(indexOffset + i * 4, true);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.computeVertexNormals();
+  return { geometry, triangles: indexCount / 3 };
+}
+
+async function readManifest(): Promise<BakedManifest | null> {
+  const response = await fetch('/data/baked/manifest.json');
+  if (!response.ok) return null;
+  return (await response.json()) as BakedManifest;
+}
+
+const normalMaps = new WeakMap<THREE.Texture, THREE.CanvasTexture>();
+
+function facadeNormalMap(source: THREE.Texture): THREE.CanvasTexture {
+  const cached = normalMaps.get(source);
+  if (cached) return cached;
+  const image = source.image as HTMLCanvasElement;
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(image, 0, 0);
+  const src = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const out = ctx.createImageData(canvas.width, canvas.height);
+  const lum = (x: number, y: number) => {
+    const i = ((y + canvas.height) % canvas.height) * canvas.width + ((x + canvas.width) % canvas.width);
+    return (src.data[i * 4] * 0.3 + src.data[i * 4 + 1] * 0.59 + src.data[i * 4 + 2] * 0.11) / 255;
+  };
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      const dx = lum(x + 1, y) - lum(x - 1, y);
+      const dy = lum(x, y + 1) - lum(x, y - 1);
+      const nx = -dx * 3, ny = -dy * 3;
+      const len = Math.hypot(nx, ny, 1);
+      const i = (y * canvas.width + x) * 4;
+      out.data[i] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
+      out.data[i + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
+      out.data[i + 2] = Math.round(((1 / len) * 0.5 + 0.5) * 255);
+      out.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  normalMaps.set(source, texture);
+  return texture;
+}
+
+function buildingMaterial(facadeTexture: THREE.Texture): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    map: facadeTexture,
+    normalMap: facadeNormalMap(facadeTexture),
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0,
+  });
+}
+
+function addFacadeUvs(geometry: THREE.BufferGeometry): void {
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const horizontal = Math.abs(nor.getX(i)) > Math.abs(nor.getZ(i)) ? pos.getZ(i) : pos.getX(i);
+    uv[i * 2] = horizontal / 8.8;
+    uv[i * 2 + 1] = pos.getY(i) / 3.1;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+
+function wrap(geometry: THREE.BufferGeometry, material: THREE.Material, triangles: number): BakedSector {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(mesh);
+  return {
+    group,
+    triangles,
+    dispose: () => {
+      geometry.dispose();
+      material.dispose();
+    },
+  };
+}
+
+/** Overlays de sol : routes, parcs, eau, urbain. */
+export async function loadBakedSector(id: string, lod = 'lod1'): Promise<BakedSector | null> {
+  const manifest = await readManifest();
+  const info = manifest?.sectors[id]?.lods[lod];
+  if (!info || info.vertices === 0) return null;
+  const decoded = await decodeChunk(info);
+  if (!decoded) return null;
+  return wrap(
+    decoded.geometry,
+    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
+    decoded.triangles,
+  );
+}
+
+/** Bâtiments cuits : UV monde cohérents avec la texture de façade. */
+export async function loadBakedBuildings(
+  id: string,
+  lod: string,
+  facadeTexture: THREE.Texture,
+): Promise<BakedSector | null> {
+  const manifest = await readManifest();
+  const info = manifest?.sectors[id]?.buildings?.[lod];
+  if (!info || info.vertices === 0) return null;
+  const decoded = await decodeChunk(info);
+  if (!decoded) return null;
+  addFacadeUvs(decoded.geometry);
+  return wrap(decoded.geometry, buildingMaterial(facadeTexture), decoded.triangles);
+}
+
+/** Streaming : charge seulement les tuiles proches de la caméra. */
+export class BakedStreamer {
+  readonly group = new THREE.Group();
+  private manifest: BakedManifest | null = null;
+  private active = new Map<string, { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material }>();
+  private pending = new Set<string>();
+
+  constructor(
+    private readonly id: string,
+    private readonly lod: string,
+    private readonly facadeTexture: THREE.Texture | null,
+    private readonly radius = 280,
+  ) {}
+
+  async init(): Promise<boolean> {
+    this.manifest = await readManifest();
+    return !!this.manifest?.sectors[this.id];
+  }
+
+  update(position: THREE.Vector3): void {
+    const sector = this.manifest?.sectors[this.id];
+    if (!sector) return;
+    const entries = [
+      ...(sector.lods[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: false })),
+      ...(sector.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true })),
+    ];
+    for (const { tile, building } of entries) {
+      const b = tile.bounds;
+      const dx = Math.max(b.minX - position.x, 0, position.x - b.maxX);
+      const dz = Math.max(b.minZ - position.z, 0, position.z - b.maxZ);
+      const near = Math.hypot(dx, dz) <= this.radius;
+      if (near) {
+        if (!this.active.has(tile.file) && !this.pending.has(tile.file) && this.pending.size < 4) {
+          this.pending.add(tile.file);
+          void this.loadTile(tile, building);
+        }
+      } else if (this.active.has(tile.file)) {
+        const item = this.active.get(tile.file)!;
+        this.group.remove(item.mesh);
+        item.geometry.dispose();
+        item.material.dispose();
+        this.active.delete(tile.file);
+      }
+    }
+  }
+
+  private async loadTile(tile: BakedTile, building: boolean): Promise<void> {
+    this.pending.delete(tile.file);
+    if (this.active.has(tile.file)) return;
+    const decoded = await decodeChunk(tile);
+    if (!decoded) return;
+    if (building) addFacadeUvs(decoded.geometry);
+    const material =
+      building && this.facadeTexture
+        ? buildingMaterial(this.facadeTexture)
+        : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(decoded.geometry, material);
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    this.active.set(tile.file, { mesh, geometry: decoded.geometry, material });
+  }
+
+  dispose(): void {
+    for (const item of this.active.values()) {
+      item.geometry.dispose();
+      item.material.dispose();
+    }
+    this.active.clear();
+    this.group.clear();
+  }
+}

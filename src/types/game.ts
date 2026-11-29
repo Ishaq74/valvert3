@@ -1,3 +1,5 @@
+export const SAVE_VERSION = 2;
+
 export type ProtagonistId = 'karim' | 'prof' | 'pere';
 
 export type SceneId = 'exterior' | 'apartment' | 'classroom';
@@ -125,6 +127,8 @@ export interface WorldFacts {
   claireTalkedMarc: boolean;
   claireSpokeKarim: boolean;
   claireEnteredPark: boolean;
+  claireLeavingSchool: boolean;
+  rachidLookingForKarim: boolean;
 }
 
 export interface GameState {
@@ -137,6 +141,7 @@ export interface GameState {
   facts: WorldFacts;
   phones: Record<ProtagonistId, ProtagonistPhoneState>;
   doneEvents: Record<string, boolean>;
+  incomingCall: IncomingCallState | null;
 }
 
 export interface DialogueChoice {
@@ -157,8 +162,9 @@ export interface IncomingCallState {
   targetProtagonist: ProtagonistId;
   callerName: string;
   callerLabel: string;
-  startedAt: number;
-  expiresAt: number;
+  /** Horloge du monde (pas performance.now) : reste valide après une sauvegarde. */
+  startedAtWorldSec: number;
+  durationSec: number;
 }
 
 export interface InteractionTarget {

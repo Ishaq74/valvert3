@@ -14,12 +14,11 @@ import type {
 import { formatPhoneClock, PHONE_REPLY_OPTIONS, PROTAGONISTS } from './storyData';
 
 export interface EngineCallbacks {
-  onStateChange: () => void;
   onSubtitle: (text: string, durationMs?: number) => void;
   onDialogue: (dlg: ActiveDialogue | null) => void;
-  onIncomingCall: (call: IncomingCallState | null) => void;
   onModeChange: (mode: UiMode) => void;
   onSceneTransition: (targetScene: SceneId, applyFn: () => void) => void;
+  onSectorLink?: (sectorId: string) => void;
 }
 
 export class NarrativeWorldEngine {
@@ -27,10 +26,12 @@ export class NarrativeWorldEngine {
   private world: SeynodWorldData;
   private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
   private cb: EngineCallbacks;
-  private incomingCall: IncomingCallState | null = null;
   private nextRingBeepAt = 0;
   private lastNotifiedMinute = -1;
   private lastUiNotifyMs = 0;
+  private uiMode: UiMode = 'menu';
+  private listeners = new Set<() => void>();
+  private revision = 0;
 
   constructor(
     initialState: GameState,
@@ -46,15 +47,45 @@ export class NarrativeWorldEngine {
     this.lastNotifiedMinute = Math.floor(initialState.worldTimeSec / 60);
   }
 
+  /** Abonnement minimal : React re-rend quand la révision change, sans tick forcé. */
+  public subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  public getRevision(): number {
+    return this.revision;
+  }
+
+  private notify(): void {
+    this.revision += 1;
+    this.listeners.forEach((listener) => listener());
+  }
+
+  /** Le mode reste possédé par App ; le moteur en reçoit seulement une copie. */
+  public setUiMode(mode: UiMode): void {
+    this.uiMode = mode;
+  }
+
   public replaceState(nextState: GameState): void {
-    this.state = nextState;
+    this.state = { ...nextState, incomingCall: nextState.incomingCall ?? null };
     if (!this.state.season) this.state.season = 'autumn';
-    this.incomingCall = null;
+    Object.values(this.state.npcs).forEach((npc) => {
+      npc.talking = false;
+    });
     this.lastNotifiedMinute = Math.floor(nextState.worldTimeSec / 60);
-    this.cb.onIncomingCall(null);
     this.cb.onDialogue(null);
     soundEngine.setScene(this.getActivePose().scene);
-    this.cb.onStateChange();
+    if (this.state.incomingCall) {
+      if (this.callElapsed() >= this.state.incomingCall.durationSec) {
+        this.resolveIncomingCall('missed');
+        return;
+      }
+      this.nextRingBeepAt = performance.now();
+    }
+    this.notify();
   }
 
   public getActivePose() {
@@ -67,7 +98,7 @@ export class NarrativeWorldEngine {
 
   public setSeason(season: SeasonId): void {
     this.state.season = season;
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public setWorldTimeMinutes(minutes: number): void {
@@ -75,7 +106,7 @@ export class NarrativeWorldEngine {
     this.state.worldTimeSec = wrapped * 60;
     this.lastNotifiedMinute = wrapped;
     this.evaluateWorldEvents();
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public teleportActive(scene: SceneId, x: number, z: number, yaw?: number): void {
@@ -90,36 +121,57 @@ export class NarrativeWorldEngine {
     if (sceneChanged) {
       soundEngine.setScene(scene);
     }
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public getIncomingCall(): IncomingCallState | null {
-    return this.incomingCall;
+    return this.state.incomingCall ?? null;
+  }
+
+  /** Temps écoulé depuis le début de la sonnerie, résistant au passage à minuit. */
+  private callElapsed(): number {
+    const call = this.state.incomingCall;
+    if (!call) return 0;
+    return (this.state.worldTimeSec - call.startedAtWorldSec + 86400) % 86400;
+  }
+
+  private updateGarnierHeardCall(call: IncomingCallState): void {
+    if (call.targetProtagonist !== 'karim' || this.state.facts.garnierHeardCall) return;
+    const karim = this.state.characters.karim;
+    const garnier = this.state.npcs.garnier;
+    if (karim.scene !== 'exterior' || !garnier || garnier.scene !== 'exterior') return;
+    if (Math.hypot(garnier.x - karim.x, garnier.z - karim.z) < 14) {
+      this.state.facts.garnierHeardCall = true;
+    }
   }
 
   public stepSimulation(dt: number, paused: boolean, timeScale = 12, timePaused = false): void {
     if (paused) return;
     if (!timePaused) {
-      this.state.worldTimeSec = (this.state.worldTimeSec + dt * timeScale) % 86400;
+      // Le récit se déroule sur une soirée : on s'arrête à 23 h 59 plutôt que de
+      // reboucler minuit en laissant les événements journaliers désactivés.
+      this.state.worldTimeSec = Math.min(86399, this.state.worldTimeSec + dt * timeScale);
       const currentMinute = Math.floor(this.state.worldTimeSec / 60);
       if (currentMinute !== this.lastNotifiedMinute) {
         const nowMs = performance.now();
         if (nowMs - this.lastUiNotifyMs >= 160) {
           this.lastNotifiedMinute = currentMinute;
           this.lastUiNotifyMs = nowMs;
-          this.cb.onStateChange();
+          this.notify();
         }
       }
     }
     this.stepNpcs(dt);
     this.evaluateWorldEvents();
 
-    if (this.incomingCall) {
+    const call = this.state.incomingCall;
+    if (call) {
+      this.updateGarnierHeardCall(call);
       const now = performance.now();
-      if (now > this.incomingCall.expiresAt) {
+      if (this.callElapsed() >= call.durationSec) {
         this.resolveIncomingCall('missed');
       } else if (now > this.nextRingBeepAt) {
-        const phone = this.state.phones[this.incomingCall.targetProtagonist];
+        const phone = this.state.phones[call.targetProtagonist];
         if (!phone.silentMode) {
           soundEngine.playRingBeep();
           setTimeout(() => soundEngine.playRingBeep(), 220);
@@ -180,15 +232,8 @@ export class NarrativeWorldEngine {
 
     // 19:00 (68400s) : Appel de Nadia (Maman) à Karim
     if (!done.karimCall1900 && t >= 68400) {
-      done.karimCall1900 = true;
-      const karim = this.state.characters.karim;
-      const garnier = this.state.npcs.garnier;
-      if (karim.scene === 'exterior' && garnier && garnier.scene === 'exterior') {
-        this.state.facts.garnierHeardCall = Math.hypot(garnier.x - karim.x, garnier.z - karim.z) < 14;
-      }
-
       if (active === 'karim') {
-        this.startIncomingCall('karim', 'maman', 'Maman', 'Appel entrant · Maison');
+        this.startIncomingCall('karim', 'Maman', 'Appel entrant · Maison');
       } else {
         // Si le joueur incarne Claire ou Rachid à 19h00, Karim gère l'appel de manière crédible en arrière-plan
         this.state.facts.karimCallStatus = 'answered';
@@ -203,7 +248,8 @@ export class NarrativeWorldEngine {
           note: 'A promis de rentrer d’ici un quart d’heure.',
         });
       }
-      this.cb.onStateChange();
+      done.karimCall1900 = true;
+      this.notify();
     }
 
     // 19:10 (69000s) : SMS de relance de Maman si Karim a manqué ou refusé l'appel
@@ -212,7 +258,6 @@ export class NarrativeWorldEngine {
       t >= 69000 &&
       (this.state.facts.karimCallStatus === 'missed' || this.state.facts.karimCallStatus === 'refused')
     ) {
-      done.karimSms1910 = true;
       this.pushSms(
         'karim',
         'maman',
@@ -220,11 +265,11 @@ export class NarrativeWorldEngine {
         'Tu as vu mon appel ? Rappelle-moi ou dis-moi à quelle heure tu rentres.',
         'karim_maman_missed',
       );
+      done.karimSms1910 = true;
     }
 
     // 19:30 (70200s) : SMS de Papa à Karim selon sa promesse
     if (!done.karimSms1930 && t >= 70200 && this.state.facts.karimCallStatus) {
-      done.karimSms1930 = true;
       const text =
         this.state.facts.karimPromise === 'soon'
           ? 'On t’attend pour passer à table.'
@@ -238,19 +283,19 @@ export class NarrativeWorldEngine {
         text,
         this.state.facts.karimPromise ? undefined : 'karim_papa_check',
       );
+      done.karimSms1930 = true;
     }
 
-    // 19:15 (69300s) : SMS à Claire si elle est encore en classe tard
-    if (!done.profSms1915 && t >= 69300) {
+    // 19:15 (69300s) : SMS à Claire si elle est encore en classe tard.
+    // Le flag n'est posé que si la condition est remplie : on réessaie plus tard.
+    if (!done.profSms1915 && t >= 69300 && this.state.characters.prof.scene === 'classroom') {
+      this.pushSms(
+        'prof',
+        'marc',
+        'Marc (Collègue)',
+        'Les lumières du Bâtiment B restent allumées, ne t’éternise pas trop ce soir.',
+      );
       done.profSms1915 = true;
-      if (this.state.characters.prof.scene === 'classroom') {
-        this.pushSms(
-          'prof',
-          'marc',
-          'Marc (Collègue)',
-          'Les lumières du Bâtiment B restent allumées, ne t’éternise pas trop ce soir.',
-        );
-      }
     }
   }
 
@@ -272,39 +317,38 @@ export class NarrativeWorldEngine {
       replyKind,
       repliedText: null,
     });
-    phone.unreadCount += 1;
-    if (this.state.activeProtagonist === protagonist) {
+    const visible = this.state.activeProtagonist === protagonist;
+    // Un message reçu alors que le téléphone est ouvert ne doit pas créer de badge fantôme.
+    if (!visible || this.uiMode !== 'phone') {
+      phone.unreadCount += 1;
+    }
+    if (visible && this.uiMode !== 'phone') {
       if (!phone.silentMode) soundEngine.playSmsChime();
       this.cb.onSubtitle(`Nouveau message de ${from}.`);
     }
-    this.cb.onStateChange();
+    this.notify();
   }
 
-  private startIncomingCall(
-    targetProtagonist: ProtagonistId,
-    _contactId: string,
-    callerName: string,
-    callerLabel: string,
-  ): void {
+  private startIncomingCall(targetProtagonist: ProtagonistId, callerName: string, callerLabel: string): void {
     const now = performance.now();
-    this.incomingCall = {
+    this.state.incomingCall = {
       id: `ring-${now}`,
       targetProtagonist,
       callerName,
       callerLabel,
-      startedAt: now,
-      expiresAt: now + 15000,
+      startedAtWorldSec: this.state.worldTimeSec,
+      durationSec: 180, // 15 s réelles à la vitesse par défaut (×12)
     };
     this.nextRingBeepAt = now;
-    this.cb.onIncomingCall(this.incomingCall);
+    this.notify();
   }
 
   public resolveIncomingCall(outcome: 'answered' | 'missed' | 'refused'): void {
-    if (!this.incomingCall) return;
-    const target = this.incomingCall.targetProtagonist;
-    const callerName = this.incomingCall.callerName;
-    this.incomingCall = null;
-    this.cb.onIncomingCall(null);
+    const call = this.state.incomingCall;
+    if (!call) return;
+    const target = call.targetProtagonist;
+    const callerName = call.callerName;
+    this.state.incomingCall = null;
 
     if (target === 'karim') {
       this.state.facts.karimCallStatus = outcome;
@@ -355,7 +399,14 @@ export class NarrativeWorldEngine {
         );
       }
     }
-    this.cb.onStateChange();
+    this.notify();
+  }
+
+  /** Raccourci clavier : répond au dernier SMS en attente du protagoniste actif. */
+  public replyToPendingSms(optionIndex: number): void {
+    const phone = this.state.phones[this.state.activeProtagonist];
+    const pending = [...phone.messages].reverse().find((m) => m.replyKind && !m.repliedText);
+    if (pending) this.replyToSms(pending.id, optionIndex);
   }
 
   public replyToSms(messageId: string, optionIndex: number): void {
@@ -377,24 +428,46 @@ export class NarrativeWorldEngine {
       incoming: false,
     });
 
-    if (picked.effectKey === 'karim_soon') this.state.facts.karimPromise = 'soon';
-    if (picked.effectKey === 'karim_later') this.state.facts.karimPromise = 'later';
-    this.cb.onStateChange();
+    const facts = this.state.facts;
+    switch (picked.effectKey) {
+      case 'karim_soon':
+      case 'yanis_home':
+        facts.karimPromise = 'soon';
+        break;
+      case 'karim_later':
+      case 'yanis_stay':
+        facts.karimPromise = 'later';
+        break;
+      case 'claire_soon':
+      case 'claire_late':
+        facts.claireLeavingSchool = true;
+        break;
+      case 'rachid_home':
+        facts.rachidPreparedDinner = true;
+        break;
+      case 'rachid_look':
+        facts.rachidLookingForKarim = true;
+        break;
+    }
+    this.notify();
   }
 
   public toggleSilentMode(): void {
     const active = this.state.activeProtagonist;
     this.state.phones[active].silentMode = !this.state.phones[active].silentMode;
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public markPhoneRead(): void {
     this.state.phones[this.state.activeProtagonist].unreadCount = 0;
-    this.cb.onStateChange();
+    this.notify();
   }
 
-  public switchProtagonist(nextId: ProtagonistId): void {
-    if (nextId === this.state.activeProtagonist) return;
+  public switchProtagonist(nextId: ProtagonistId, onApplied?: () => void): void {
+    if (nextId === this.state.activeProtagonist) {
+      onApplied?.();
+      return;
+    }
     this.closeDialogue();
     const targetScene = this.state.characters[nextId].scene;
     this.cb.onSceneTransition(targetScene, () => {
@@ -402,7 +475,8 @@ export class NarrativeWorldEngine {
       soundEngine.setScene(targetScene);
       const meta = PROTAGONISTS[nextId];
       this.cb.onSubtitle(`${meta.firstName} · ${meta.role}.`, 4500);
-      this.cb.onStateChange();
+      this.notify();
+      onApplied?.();
     });
   }
 
@@ -415,7 +489,7 @@ export class NarrativeWorldEngine {
     pose.pitch = 0;
     pose.crouched = false;
     this.cb.onSubtitle('Assis. Prenez le temps d’observer ou appuyez sur [E] pour vous relever.', 3800);
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public standUp(): void {
@@ -452,14 +526,14 @@ export class NarrativeWorldEngine {
       }
     }
     pose.seatedId = null;
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public waitFifteenMinutes(): void {
-    this.state.worldTimeSec += 15 * 60;
+    this.state.worldTimeSec = Math.min(86399, this.state.worldTimeSec + 15 * 60);
     this.evaluateWorldEvents();
     this.cb.onSubtitle(`Il est maintenant ${formatPhoneClock(this.state.worldTimeSec)}.`, 3200);
-    this.cb.onStateChange();
+    this.notify();
   }
 
   public getInteractionTargets(): InteractionTarget[] {
@@ -501,6 +575,20 @@ export class NarrativeWorldEngine {
         maxDist: 3.4,
         execute: () => this.enterInterior('classroom'),
       });
+
+      // Rue de Loverchy : passage entre la Vieille ville et le Val Vert.
+      if (this.world.linkTarget && this.world.linkPoint) {
+        const targetId = this.world.linkTarget;
+        list.push({
+          id: 'rue-de-loverchy',
+          label: targetId === 'valvert' ? 'Rue de Loverchy · Val Vert' : 'Rue de Loverchy · Vieille ville',
+          x: this.world.linkPoint.x,
+          z: this.world.linkPoint.z,
+          scene: 'exterior',
+          maxDist: 4.2,
+          execute: () => this.cb.onSectorLink?.(targetId),
+        });
+      }
 
       // PNJ présents en extérieur
       Object.values(this.state.npcs).forEach((npc) => {
@@ -608,7 +696,7 @@ export class NarrativeWorldEngine {
           : 'Salle de classe — le silence de la fin de journée après les cours.',
         4500,
       );
-      this.cb.onStateChange();
+      this.notify();
     });
   }
 
@@ -633,7 +721,7 @@ export class NarrativeWorldEngine {
       }
       soundEngine.setScene('exterior');
       this.cb.onSubtitle('Dehors, l’air frais de Seynod au crépuscule.', 3600);
-      this.cb.onStateChange();
+      this.notify();
     });
   }
 
@@ -823,10 +911,10 @@ export class NarrativeWorldEngine {
       if (active === 'pere') {
         const f = this.state.facts;
         f.garnierSpokeRachid = true;
-        const heardLine =
-          f.garnierHeardCall || f.garnierKnowsCall
-            ? 'J’ai croisé votre fils vers les allées du parc tout à l’heure, son téléphone sonnait.'
-            : 'Bonne soirée Rachid. Le quartier est calme ce soir, je fais mon tour avant la nuit.';
+        const heard = f.garnierHeardCall || f.garnierKnowsCall || f.rachidLookingForKarim;
+        const heardLine = heard
+          ? 'J’ai croisé votre fils vers les allées du parc tout à l’heure, son téléphone sonnait.'
+          : 'Bonne soirée Rachid. Le quartier est calme ce soir, je fais mon tour avant la nuit.';
         this.openDialogue({
           speaker: 'M. Garnier',
           speakerRole: 'Voisin du quartier',
@@ -834,12 +922,11 @@ export class NarrativeWorldEngine {
           text: heardLine,
           choices: [
             {
-              label:
-                f.garnierHeardCall || f.garnierKnowsCall
-                  ? 'Merci du mot, on va manger ensemble.'
-                  : 'Merci monsieur Garnier, vous n’auriez pas vu Karim ?',
+              label: heard
+                ? 'Merci du mot, on va manger ensemble.'
+                : 'Merci monsieur Garnier, vous n’auriez pas vu Karim ?',
               action: () => {
-                if (!f.garnierHeardCall && !f.garnierKnowsCall) {
+                if (!heard) {
                   this.openDialogue({
                     speaker: 'M. Garnier',
                     speakerRole: 'Voisin du quartier',
@@ -931,9 +1018,11 @@ export class NarrativeWorldEngine {
           speaker: 'Marc',
           speakerRole: 'Collègue d’histoire-géo',
           npcId,
-          text: this.state.facts.claireGradedCopies
-            ? 'Tu as réussi à finir ton paquet de copies ? Tu devrais rentrer te reposer maintenant, Claire.'
-            : 'Tu as encore du travail en salle 14 ? Ne rentre pas trop tard non plus, on a une grosse semaine.',
+          text: this.state.facts.claireLeavingSchool
+            ? 'Tu descendais déjà ? Bon retour vers le centre, Claire — préviens si tu rentres tard.'
+            : this.state.facts.claireGradedCopies
+              ? 'Tu as réussi à finir ton paquet de copies ? Tu devrais rentrer te reposer maintenant, Claire.'
+              : 'Tu as encore du travail en salle 14 ? Ne rentre pas trop tard non plus, on a une grosse semaine.',
           choices: [
             {
               label: 'Oui, je vais prendre le chemin du retour.',

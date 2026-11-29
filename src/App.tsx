@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ComfortSettingsModal } from './components/ComfortSettingsModal';
 import { DevOverlay } from './components/DevOverlay';
 import { DialogueBox } from './components/DialogueBox';
@@ -8,9 +8,9 @@ import { MainMenu } from './components/MainMenu';
 import { ProtagonistSwitcherModal } from './components/ProtagonistSwitcherModal';
 import { SmartphoneOverlay } from './components/SmartphoneOverlay';
 import { soundEngine } from './engine/audio';
-import { buildApartmentInterior, buildClassroomInterior, type BuiltInterior } from './engine/interiors';
-import { loadSeynodWorld, type SeynodWorldData } from './engine/surveyLoader';
-import { WorldRenderer } from './engine/WorldRenderer';
+import type { BuiltInterior } from './engine/interiors';
+import type { SeynodWorldData } from './engine/surveyLoader';
+import type { WorldRenderer } from './engine/WorldRenderer';
 import {
   AUTOSAVE_SLOT_ID,
   deleteSlot,
@@ -28,7 +28,6 @@ import type {
   ActiveDialogue,
   ComfortSettings,
   DevControlsState,
-  IncomingCallState,
   ProtagonistId,
   SaveSlotSummary,
   SeasonId,
@@ -42,6 +41,8 @@ export default function App() {
   const worldRef = useRef<SeynodWorldData | null>(null);
   const interiorsRef = useRef<Record<'apartment' | 'classroom', BuiltInterior> | null>(null);
   const subTimerRef = useRef<number | null>(null);
+  const transitionTimersRef = useRef<number[]>([]);
+  const lastAutosaveRef = useRef(0);
 
   const [loadingState, setLoadingState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState<string>('');
@@ -64,21 +65,41 @@ export default function App() {
   const devStateRef = useRef<DevControlsState>(devState);
   devStateRef.current = devState;
   const [dialogue, setDialogue] = useState<ActiveDialogue | null>(null);
-  const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
   const [promptLabel, setPromptLabel] = useState<string | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const [slots, setSlots] = useState<Array<{ slotId: string; summary: SaveSlotSummary | null }>>(() =>
     listSaveSlots(),
   );
   const [devFps, setDevFps] = useState<number>(60);
-  const [, setTick] = useState<number>(0);
+  const [engineInstance, setEngineInstance] = useState<NarrativeWorldEngine | null>(null);
 
   const modeRef = useRef<UiMode>(mode);
   modeRef.current = mode;
 
+  // L'appel entrant vit dans GameState : plus de copie locale à resynchroniser.
+  const engine = engineInstance;
+  const incomingCall = engine?.state.incomingCall ?? null;
+
+  const subscribeEngine = useCallback(
+    (listener: () => void) => engineInstance?.subscribe(listener) ?? (() => {}),
+    [engineInstance],
+  );
+  const getEngineRevision = useCallback(() => engineInstance?.getRevision() ?? 0, [engineInstance]);
+  useSyncExternalStore(subscribeEngine, getEngineRevision);
+
   const refreshSlots = useCallback(() => {
     setSlots(listSaveSlots());
   }, []);
+
+  const autosave = useCallback(() => {
+    const current = engineRef.current;
+    if (!current) return;
+    const now = performance.now();
+    if (now - lastAutosaveRef.current < 250) return;
+    lastAutosaveRef.current = now;
+    saveToSlot(AUTOSAVE_SLOT_ID, current.state, 'Sauvegarde automatique');
+    refreshSlots();
+  }, [refreshSlots]);
 
   const showSubtitle = useCallback((text: string, durationMs = 4400) => {
     setSubtitle(text);
@@ -92,6 +113,7 @@ export default function App() {
   const syncMode = useCallback((nextMode: UiMode) => {
     setMode(nextMode);
     rendererRef.current?.setMode(nextMode);
+    engineRef.current?.setUiMode(nextMode);
   }, []);
 
   // Initialisation du monde de Seynod, des intérieurs et du moteur 3D
@@ -100,7 +122,20 @@ export default function App() {
 
     async function init() {
       try {
-        const world = await loadSeynodWorld();
+        // Le moteur 3D (three.js) est chargé à part : l'écran de chargement
+        // s'affiche avant le téléchargement des gros chunks.
+        const [{ WorldRenderer }, { loadSeynodWorld }, { buildApartmentInterior, buildClassroomInterior }] =
+          await Promise.all([
+            import('./engine/WorldRenderer'),
+            import('./engine/surveyLoader'),
+            import('./engine/interiors'),
+          ]);
+        if (cancelled) return;
+        // Monde fusionné par défaut : Vieille ville + Val Vert reliés par la Rue de Loverchy.
+        // ?sector=oldtown / ?sector=valvert permettent de voir chaque secteur isolément.
+        const requested = new URLSearchParams(window.location.search).get('sector') ?? 'merged';
+        const sectorUrl = /^[a-z0-9-]+$/i.test(requested) ? `/data/sectors/${requested}.json` : undefined;
+        const world = await loadSeynodWorld(sectorUrl);
         if (cancelled) {
           world.dispose();
           return;
@@ -121,22 +156,33 @@ export default function App() {
           world,
           { apartment, classroom },
           {
-            onStateChange: () => setTick((n) => n + 1),
             onSubtitle: showSubtitle,
             onDialogue: (d) => setDialogue(d),
-            onIncomingCall: (c) => setIncomingCall(c),
             onModeChange: (m) => syncMode(m),
+            onSectorLink: (id) => {
+              window.location.search = `?sector=${encodeURIComponent(id)}`;
+            },
             onSceneTransition: (_targetScene, applyFn) => {
+              // Une nouvelle transition annule le fondu précédent : un seul applyFn gagne.
+              transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
+              transitionTimersRef.current = [];
               setTransitionDark(true);
-              window.setTimeout(() => {
+              const applyTimer = window.setTimeout(() => {
+                transitionTimersRef.current = transitionTimersRef.current.filter((id) => id !== applyTimer);
                 applyFn();
                 rendererRef.current?.syncActiveSceneVisibility(engine.getActivePose().scene);
-                window.setTimeout(() => setTransitionDark(false), 180);
+                const fadeTimer = window.setTimeout(() => {
+                  transitionTimersRef.current = transitionTimersRef.current.filter((id) => id !== fadeTimer);
+                  setTransitionDark(false);
+                }, 180);
+                transitionTimersRef.current.push(fadeTimer);
               }, 210);
+              transitionTimersRef.current.push(applyTimer);
             },
           },
         );
         engineRef.current = engine;
+        setEngineInstance(engine);
 
         if (viewportRef.current) {
           const wr = new WorldRenderer(
@@ -148,15 +194,15 @@ export default function App() {
             {
               onPromptChange: (label) => setPromptLabel(label),
               onPauseRequest: () => {
-                if (engineRef.current) {
-                  saveToSlot(AUTOSAVE_SLOT_ID, engineRef.current.state, 'Sauvegarde automatique');
-                  refreshSlots();
-                }
+                autosave();
                 syncMode('menu');
               },
               onWebglError: (msg) => setWebglWarning(msg),
               onDevFlySpeedChange: (speed) => {
-                setDevState((prev) => ({ ...prev, flySpeed: speed }));
+                const next = { ...devStateRef.current, flySpeed: speed };
+                devStateRef.current = next;
+                setDevState(next);
+                rendererRef.current?.setDevState(next);
               },
               onFpsUpdate: (fps) => setDevFps(fps),
             },
@@ -177,11 +223,18 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
+      transitionTimersRef.current = [];
+      if (subTimerRef.current) window.clearTimeout(subTimerRef.current);
+      subTimerRef.current = null;
       rendererRef.current?.dispose();
+      rendererRef.current = null;
       worldRef.current?.dispose();
+      worldRef.current = null;
       interiorsRef.current?.apartment.dispose();
       interiorsRef.current?.classroom.dispose();
-      soundEngine.dispose();
+      interiorsRef.current = null;
+      engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -199,6 +252,7 @@ export default function App() {
   }, []);
 
   const handleChangeDev = useCallback((next: DevControlsState) => {
+    devStateRef.current = next;
     setDevState(next);
     rendererRef.current?.setDevState(next);
     if (next.panelOpen) {
@@ -214,12 +268,10 @@ export default function App() {
   // Sauvegarde automatique périodique pendant le jeu
   useEffect(() => {
     const id = window.setInterval(() => {
-      if (modeRef.current !== 'menu' && engineRef.current && hasSession) {
-        saveToSlot(AUTOSAVE_SLOT_ID, engineRef.current.state, 'Sauvegarde automatique');
-      }
+      if (modeRef.current !== 'menu' && hasSession) autosave();
     }, 15000);
     return () => window.clearInterval(id);
-  }, [hasSession]);
+  }, [autosave, hasSession]);
 
   const startOrResume = useCallback(
     (targetMode: UiMode = 'play') => {
@@ -252,14 +304,13 @@ export default function App() {
   const handleSwitchProtagonist = useCallback(
     (pid: ProtagonistId) => {
       if (!engineRef.current) return;
-      if (pid !== engineRef.current.state.activeProtagonist) {
-        engineRef.current.switchProtagonist(pid);
-      }
-      saveToSlot(AUTOSAVE_SLOT_ID, engineRef.current.state, 'Sauvegarde automatique');
-      refreshSlots();
-      startOrResume('play');
+      // On sauvegarde après l'application différée, sinon on enregistre l'ancien protagoniste.
+      engineRef.current.switchProtagonist(pid, () => {
+        autosave();
+        startOrResume('play');
+      });
     },
-    [refreshSlots, startOrResume],
+    [autosave, startOrResume],
   );
 
   const handleTogglePhone = useCallback(() => {
@@ -285,7 +336,7 @@ export default function App() {
     window.addEventListener('vv-toggle-view', onToggleViewEv);
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (loadingState !== 'ready') return;
+      if (loadingState !== 'ready' || e.repeat) return;
 
       if (showSettings) {
         if (e.code === 'Escape') setShowSettings(false);
@@ -299,10 +350,9 @@ export default function App() {
         return;
       }
 
-      if (modeRef.current === 'menu') {
-        if (e.code === 'Escape' && hasSession) startOrResume('play');
-        return;
-      }
+      // Le menu a un bouton « Reprendre » explicite : Échap ne doit pas
+      // redémarrer la partie quand le verrouillage souris vient d'être perdu.
+      if (modeRef.current === 'menu') return;
 
       if (e.code === 'F3') {
         e.preventDefault();
@@ -316,7 +366,9 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'Tab') {
+      // Tab ne vole le focus que pendant le jeu ; dans une modale/SMS,
+      // la navigation clavier reste disponible.
+      if (e.code === 'Tab' && modeRef.current === 'play') {
         e.preventDefault();
         handleTogglePhone();
         return;
@@ -340,10 +392,7 @@ export default function App() {
         } else if (modeRef.current === 'dialogue') {
           engineRef.current?.closeDialogue();
         } else {
-          if (engineRef.current) {
-            saveToSlot(AUTOSAVE_SLOT_ID, engineRef.current.state, 'Sauvegarde automatique');
-            refreshSlots();
-          }
+          autosave();
           syncMode('menu');
         }
         return;
@@ -370,6 +419,11 @@ export default function App() {
           if (picked) picked.action();
           return;
         }
+        // Un seul propriétaire pour les touches 1/2 : ici, pas dans SmartphoneOverlay.
+        if (modeRef.current === 'phone') {
+          engineRef.current?.replyToPendingSms(numIdx);
+          return;
+        }
       }
 
       if (modeRef.current === 'play' && engineRef.current) {
@@ -392,18 +446,16 @@ export default function App() {
       window.removeEventListener('vv-toggle-view', onToggleViewEv);
     };
   }, [
+    autosave,
     dialogue,
     handleChangeDev,
     handleToggleDevPanel,
     handleTogglePhone,
     handleToggleView,
-    hasSession,
     incomingCall,
     loadingState,
-    refreshSlots,
     showSettings,
     showSwitcher,
-    startOrResume,
     syncMode,
   ]);
 
@@ -522,7 +574,6 @@ export default function App() {
     handleChangeDev({ ...devStateRef.current, freeFly: false });
   }, [handleChangeDev]);
 
-  const engine = engineRef.current;
   const activeId = engine?.state.activeProtagonist ?? 'karim';
   const activePose = engine?.getActivePose();
   const activePhone = engine?.state.phones[activeId];
@@ -588,8 +639,7 @@ export default function App() {
             onWait15={() => engine.waitFifteenMinutes()}
             onStandUp={() => engine.standUp()}
             onOpenMenu={() => {
-              saveToSlot(AUTOSAVE_SLOT_ID, engine.state, 'Sauvegarde automatique');
-              refreshSlots();
+              autosave();
               syncMode('menu');
             }}
             onOpenProtagonistMenu={() => {

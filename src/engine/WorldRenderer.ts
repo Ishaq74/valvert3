@@ -58,7 +58,7 @@ export class WorldRenderer {
   private appliedSeason: SeasonId | null = null;
 
   private hadPointerLock = false;
-  private pointerLockUnsupported = false;
+  private pointerLockBlockedUntil = 0;
   private isDragging = false;
   private lastDragX = 0;
   private lastDragY = 0;
@@ -72,6 +72,14 @@ export class WorldRenderer {
   private lastMiniYaw = 1e9;
   private lastMiniScene: SceneId | null = null;
   private lastPrompt: string | null = null;
+  private lowEndGpu = false;
+  private treeImpostors: THREE.InstancedMesh[] = [];
+  private treeBaseMatrices: { trunks: Float32Array; crowns: Float32Array; zeroTrunks: Float32Array; zeroCrowns: Float32Array } | null = null;
+  private impostorGeo: THREE.PlaneGeometry | null = null;
+  private impostorMaterials: THREE.MeshLambertMaterial[] = [];
+  private impostorTextures: THREE.CanvasTexture[] = [];
+  private lastLodPos = new THREE.Vector3(1e9, 0, 0);
+  private lastLodMs = 0;
   private activeRenderedScene: SceneId = 'exterior';
   private snapCameraNextFrame = true;
 
@@ -109,6 +117,12 @@ export class WorldRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.shadowMap.enabled = false;
+    // Détection matérielle : sur un GPU logiciel / intégré très limité, on
+    // descend la résolution interne plutôt que de casser le framerate.
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    this.lowEndGpu = /Intel|SwiftShader|llvmpipe|Basic Render|Mali|Adreno|PowerVR/i.test(name);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -207,6 +221,7 @@ export class WorldRenderer {
 
     this.applySettings(initialSettings);
     this.syncActiveSceneVisibility(this.engine.getActivePose().scene);
+    this.initTreeImpostors();
     this.bindEvents();
     this.handleResize();
     this.lastFrameMs = performance.now();
@@ -234,12 +249,16 @@ export class WorldRenderer {
     this.mode = mode;
     if (mode !== 'play') {
       this.releasePointerLockSilently();
+      this.clearHeldInputs();
     }
-    if (mode === 'menu') {
-      this.keys = {};
-      this.vx = 0;
-      this.vz = 0;
-    }
+  }
+
+  private clearHeldInputs(): void {
+    this.keys = {};
+    this.vx = 0;
+    this.vz = 0;
+    this.isDragging = false;
+    this.prevGamepadButtons = [];
   }
 
   public setDevState(next: DevControlsState): void {
@@ -266,26 +285,39 @@ export class WorldRenderer {
   }
 
   public requestPointerLock(): void {
-    if (this.pointerLockUnsupported || typeof this.renderer.domElement.requestPointerLock !== 'function') {
+    // Chrome refuse un re-verrouillage juste après Échap : c'est temporaire,
+    // pas une incompatibilité définitive avec le navigateur.
+    if (
+      performance.now() < this.pointerLockBlockedUntil ||
+      typeof this.renderer.domElement.requestPointerLock !== 'function'
+    ) {
       return;
     }
     try {
       const maybePromise = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
       if (maybePromise && typeof maybePromise.catch === 'function') {
-        maybePromise.catch(() => {
-          this.pointerLockUnsupported = true;
-        });
+        maybePromise.catch(() => this.blockPointerLockTemporarily());
       }
     } catch {
-      this.pointerLockUnsupported = true;
+      this.blockPointerLockTemporarily();
     }
+  }
+
+  private blockPointerLockTemporarily(): void {
+    this.pointerLockBlockedUntil = performance.now() + 1500;
   }
 
   public applySettings(next: ComfortSettings): void {
     const viewChanged = next.thirdPerson !== this.settings.thirdPerson;
     this.settings = next;
     const dpr = window.devicePixelRatio || 1;
-    const dprCap = next.quality === 'low' ? 0.7 : next.quality === 'medium' ? Math.min(dpr, 0.92) : Math.min(dpr, 1.25);
+    const dprCap = this.lowEndGpu
+      ? Math.min(dpr, 0.7)
+      : next.quality === 'low'
+        ? 0.7
+        : next.quality === 'medium'
+          ? Math.min(dpr, 0.92)
+          : Math.min(dpr, 1.25);
     this.renderer.setPixelRatio(dprCap);
     this.camera.fov = next.fov;
     this.camera.updateProjectionMatrix();
@@ -310,12 +342,133 @@ export class WorldRenderer {
     }
   }
 
+  /**
+   * Imposteurs légers inspirés de SmartImposter : au-delà d'une distance,
+   * chaque arbre devient un quad texturé face caméra au lieu de rester en géométrie.
+   * Pas de ray tracing : l'atlas est peint une fois sur un canvas au démarrage.
+   */
+  private initTreeImpostors(): void {
+    const spots = this.world.treeSpots ?? [];
+    const meshes = this.world.treeMeshes;
+    if (!spots.length || !meshes) return;
+    const base = meshes.trunks.instanceMatrix.array;
+    const crownBase = meshes.crowns.instanceMatrix.array;
+    const zeroScaled = (src: ArrayLike<number>): Float32Array => {
+      const out = Float32Array.from(src);
+      for (let i = 0; i < out.length; i += 16) {
+        for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) out[i + k] = 0;
+      }
+      return out;
+    };
+    this.treeBaseMatrices = {
+      trunks: Float32Array.from(base),
+      crowns: Float32Array.from(crownBase),
+      zeroTrunks: zeroScaled(base),
+      zeroCrowns: zeroScaled(crownBase),
+    };
+
+    this.impostorGeo = new THREE.PlaneGeometry(2.8, 5.6);
+    this.impostorGeo.translate(0, 2.8, 0);
+    const counts = [0, 0, 0];
+    for (const s of spots) counts[s.kind % 3]++;
+    for (let kind = 0; kind < 3; kind++) {
+      if (counts[kind] === 0) continue;
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      const palette =
+        kind === 0
+          ? ['#b99a52', '#8d7a3a', '#c6ad6a']
+          : kind === 1
+            ? ['#4f8b49', '#3c7040', '#63a25c']
+            : ['#315b3b', '#264c34', '#3d6c48'];
+      ctx.fillStyle = '#4b3b2c';
+      ctx.fillRect(58, 168, 12, 72);
+      const blobs: Array<[number, number, number]> = [
+        [64, 92, 44],
+        [42, 122, 35],
+        [88, 118, 34],
+        [64, 142, 40],
+      ];
+      blobs.forEach(([x, y, r], i) => {
+        ctx.beginPath();
+        ctx.ellipse(x, y, r * 0.9, r * 0.75, 0, 0, Math.PI * 2);
+        ctx.fillStyle = palette[i % palette.length];
+        ctx.fill();
+      });
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const material = new THREE.MeshLambertMaterial({
+        map: texture,
+        transparent: true,
+        alphaTest: 0.35,
+        side: THREE.DoubleSide,
+        depthWrite: true,
+      });
+      const mesh = new THREE.InstancedMesh(this.impostorGeo, material, counts[kind]);
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.treeImpostors[kind] = mesh;
+      this.impostorMaterials.push(material);
+      this.impostorTextures.push(texture);
+    }
+  }
+
+  private updateTreeLod(now: number): void {
+    const spots = this.world.treeSpots;
+    const meshes = this.world.treeMeshes;
+    const base = this.treeBaseMatrices;
+    if (!spots || !meshes || !base) return;
+    if (now - this.lastLodMs < 300 && this.camera.position.distanceToSquared(this.lastLodPos) < 4) return;
+    this.lastLodMs = now;
+    this.lastLodPos.copy(this.camera.position);
+
+    const limit = this.lowEndGpu ? 32 : 55;
+    const trunkArr = meshes.trunks.instanceMatrix.array as Float32Array;
+    const crownArr = meshes.crowns.instanceMatrix.array as Float32Array;
+    const counters = [0, 0, 0];
+    const dummy = new THREE.Object3D();
+    const exterior = this.activeRenderedScene === 'exterior';
+
+    for (let i = 0; i < spots.length; i++) {
+      const spot = spots[i];
+      const far =
+        exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
+      const off = i * 16;
+      const srcTrunk = far ? base.zeroTrunks : base.trunks;
+      const srcCrown = far ? base.zeroCrowns : base.crowns;
+      for (let k = 0; k < 16; k++) {
+        trunkArr[off + k] = srcTrunk[off + k];
+        crownArr[off + k] = srcCrown[off + k];
+      }
+      const kind = spot.kind % 3;
+      const mesh = this.treeImpostors[kind];
+      if (!mesh) continue;
+      const idx = counters[kind]++;
+      dummy.position.set(spot.x, spot.y, spot.z);
+      dummy.rotation.set(0, this.camera.rotation.y, 0);
+      dummy.scale.setScalar(far ? spot.s : 0);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+    }
+    meshes.trunks.instanceMatrix.needsUpdate = true;
+    meshes.crowns.instanceMatrix.needsUpdate = true;
+    for (const mesh of this.treeImpostors) {
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = exterior;
+    }
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('mouseup', this.handleMouseUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
     this.renderer.domElement.addEventListener('mousedown', this.handleMouseDown);
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -325,7 +478,15 @@ export class WorldRenderer {
   }
 
   private handlePointerLockError = (): void => {
-    this.pointerLockUnsupported = true;
+    this.blockPointerLockTemporarily();
+  };
+
+  private handleWindowBlur = (): void => {
+    this.clearHeldInputs();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) this.clearHeldInputs();
   };
 
   private handleContextLost = (e: Event): void => {
@@ -347,6 +508,7 @@ export class WorldRenderer {
 
   private handleKeyDown = (e: KeyboardEvent): void => {
     this.keys[e.code] = true;
+    if (e.repeat) return;
     if (this.mode === 'play' && !this.devState.freeFly && e.code === 'KeyC') {
       const pose = this.engine.getActivePose();
       if (!pose.seatedId) pose.crouched = !pose.crouched;
@@ -362,7 +524,7 @@ export class WorldRenderer {
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
     const nextSpeed = Math.round(THREE.MathUtils.clamp(this.devState.flySpeed * factor, 4, 80));
     if (nextSpeed !== this.devState.flySpeed) {
-      this.devState.flySpeed = nextSpeed;
+      // App est propriétaire de devState : elle seule met à jour les deux copies.
       this.cb.onDevFlySpeedChange?.(nextSpeed);
     }
   };
@@ -692,6 +854,9 @@ export class WorldRenderer {
       }
     }
 
+    this.world.bakedStreamer?.update(this.camera.position);
+    this.updateTreeLod(now);
+
     if (this.mode === 'play' && !this.devState.freeFly) {
       const nextLabel = pose.seatedId ? 'Se lever' : (this.engine.findBestInteraction()?.label ?? null);
       if (nextLabel !== this.lastPrompt) {
@@ -875,11 +1040,14 @@ export class WorldRenderer {
 
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
+    this.releasePointerLockSilently();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.renderer.domElement.removeEventListener('mousedown', this.handleMouseDown);
     this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
@@ -889,10 +1057,14 @@ export class WorldRenderer {
 
     this.snowGeo.dispose();
     this.snowMat.dispose();
+    this.impostorGeo?.dispose();
+    this.impostorMaterials.forEach((m) => m.dispose());
+    this.impostorTextures.forEach((t) => t.dispose());
     this.sky.dispose();
     Object.values(this.protagonistRigs).forEach((r) => r.dispose());
     Object.values(this.npcRigs).forEach((r) => r.dispose());
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 }

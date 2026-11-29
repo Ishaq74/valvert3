@@ -1,0 +1,73 @@
+# Created with Mini Skyline — https://miniskyline.com. Contains map data from OpenStreetMap contributors (https://www.openstreetmap.org/), available under the Open Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/. OpenStreetMap attribution details: https://www.openstreetmap.org/copyright. Elevation data: Mapterhorn terrain tiles. Mapterhorn uses open-data terrain sources listed at https://mapterhorn.com/attribution/. Provider attribution: (c) Mapterhorn; Mapterhorn source catalog: 151 open-data sources listed at https://download.mapterhorn.com/attribution.json; Institut national de l'information géographique et forestière IGN; Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. Mapterhorn source catalog records 151 source entries: https://download.mapterhorn.com/attribution.json. Preview-only hover addresses from Overture Maps Addresses release 2026-09-23.1 use permissive, source-specific open terms. Contributing datasets: fr/74/statewide. No address labels are included in telemetry or printable 3MF metadata. Pinned attribution details: https://miniskyline.com/licenses/overture-attribution-2026-09-23.1.md; current upstream details: https://docs.overturemaps.org/attribution/. Contains building data from Overture Maps Buildings release 2026-09-23.1, © OpenStreetMap contributors, Overture Maps Foundation, and Overture theme source contributors. Theme-source credits: Esri Community Maps contributors; Microsoft Global ML Building Footprints; Google Open Buildings; U.S. Geological Survey 3D Elevation Program; Qian Shi et al., East Asian building data; Work derived from BTN 2024 ign.es. Available under the Open Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/. Pinned attribution details: https://miniskyline.com/licenses/overture-attribution-2026-09-23.1.md; current upstream details: https://docs.overturemaps.org/attribution/. Contains transportation data from Overture Maps Transportation release 2026-09-23.1, © OpenStreetMap contributors, Overture Maps Foundation, and Overture theme source contributors. Theme-source credits: Data from TomTom. Available under the Open Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/. Pinned attribution details: https://miniskyline.com/licenses/overture-attribution-2026-09-23.1.md; current upstream details: https://docs.overturemaps.org/attribution/. Contains base map data from Overture Maps Base release 2026-09-23.1, © OpenStreetMap contributors, Overture Maps Foundation, and Overture theme source contributors. Theme-source credits: Data from the Daylight Map Distribution; © ESA WorldCover project 2020 / Contains modified Copernicus Sentinel data (2020) processed by ESA WorldCover consortium; Data products from NOAA ETOPO1; GLOBathy global lakes bathymetry dataset. Available under the Open Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/. Pinned attribution details: https://miniskyline.com/licenses/overture-attribution-2026-09-23.1.md; current upstream details: https://docs.overturemaps.org/attribution/. Source : IGN – BD TOPO®, édition 2026-09-15 (Licence Ouverte 2.0). Building heights and storey counts matched to Overture Maps building footprints and converted by Mini Skyline. Building heights via Mini Skyline building-facts v1 (ODbL 1.0), https://data.miniskyline.com/building-facts/v1/manifest.json Road widths use the Mini Skyline road width atlas (https://data.miniskyline.com/road-width-atlas/v1/), made from OpenStreetMap data, © OpenStreetMap contributors, and offered under the Open Database License (https://opendatacommons.org/licenses/odbl/1-0/). Its region numbers were checked against IGN BD TOPO (Licence Ouverte 2.0), Stadt Wien FMZK (Datenquelle: Stadt Wien – data.wien.gv.at, CC BY 4.0) and Kadaster BGT (CC0 1.0); no record of theirs is in the atlas.
+#
+# Keep miniskylines_attribution.txt and miniskylines_sources.json with this file.
+
+newmtl color_FFFFFF
+Ka 0.0000 0.0000 0.0000
+Kd 1.0000 1.0000 1.0000
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_0064FF
+Ka 0.0000 0.0000 0.0000
+Kd 0.0000 0.3922 1.0000
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_4EA45B
+Ka 0.0000 0.0000 0.0000
+Kd 0.3059 0.6431 0.3569
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_408B4E
+Ka 0.0000 0.0000 0.0000
+Kd 0.2510 0.5451 0.3059
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_6CBA70
+Ka 0.0000 0.0000 0.0000
+Kd 0.4235 0.7294 0.4392
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_CDBF68
+Ka 0.0000 0.0000 0.0000
+Kd 0.8039 0.7490 0.4078
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_C4C4BE
+Ka 0.0000 0.0000 0.0000
+Kd 0.7686 0.7686 0.7451
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_8A8A8A
+Ka 0.0000 0.0000 0.0000
+Kd 0.5412 0.5412 0.5412
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_1E1E1E
+Ka 0.0000 0.0000 0.0000
+Kd 0.1176 0.1176 0.1176
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1
+
+newmtl color_E2725B
+Ka 0.0000 0.0000 0.0000
+Kd 0.8863 0.4471 0.3569
+Ks 0.0000 0.0000 0.0000
+d 1.0000
+illum 1

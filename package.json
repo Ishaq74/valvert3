@@ -8,7 +8,12 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "import:sectors": "node scripts/import-sector.mjs data_sources/valvert_loverchy/model.obj valvert && node scripts/import-sector.mjs data_sources/oldtown_annecy/model.obj oldtown",
+    "merge:sectors": "node scripts/merge-sectors.mjs",
+    "bake:lod": "node scripts/bake-lod.mjs",
+    "prepare:world": "npm run import:sectors && npm run merge:sectors && npm run bake:lod"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

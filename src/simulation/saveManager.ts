@@ -1,4 +1,4 @@
-import type { ComfortSettings, GameState, SaveEnvelope, SaveSlotSummary } from '../types/game';
+import { SAVE_VERSION, type ComfortSettings, type GameState, type IncomingCallState, type SaveEnvelope, type SaveSlotSummary } from '../types/game';
 
 const SETTINGS_KEY = 'valvert2-comfort-v1';
 const SLOT_PREFIX = 'valvert2-slot-';
@@ -41,7 +41,7 @@ export function saveComfortSettings(settings: ComfortSettings): void {
 export function saveToSlot(slotId: string, state: GameState, label: string): SaveEnvelope {
   const envelope: SaveEnvelope = {
     app: 'val-vert-ii',
-    version: 2,
+    version: SAVE_VERSION,
     savedAt: new Date().toISOString(),
     label,
     state: JSON.parse(JSON.stringify(state)) as GameState,
@@ -60,7 +60,7 @@ export function loadFromSlot(slotId: string): SaveEnvelope | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SaveEnvelope;
     if (!isValidSaveEnvelope(parsed)) return null;
-    return parsed;
+    return normalizeEnvelope(parsed);
   } catch {
     return null;
   }
@@ -99,7 +99,7 @@ export function listSaveSlots(): Array<{ slotId: string; summary: SaveSlotSummar
 export function exportStateAsJson(state: GameState, label: string): string {
   const envelope: SaveEnvelope = {
     app: 'val-vert-ii',
-    version: 2,
+    version: SAVE_VERSION,
     savedAt: new Date().toISOString(),
     label,
     state,
@@ -116,7 +116,7 @@ export function parseImportedSaveJson(rawText: string): { ok: true; envelope: Sa
         error: 'Fichier incompatible : ce document ne contient pas une sauvegarde valide de Val Vert II.',
       };
     }
-    return { ok: true, envelope: parsed };
+    return { ok: true, envelope: normalizeEnvelope(parsed) };
   } catch {
     return {
       ok: false,
@@ -125,14 +125,41 @@ export function parseImportedSaveJson(rawText: string): { ok: true; envelope: Sa
   }
 }
 
+/** Les sauvegardes du format 2 sans appel entrant restent lisibles. */
+function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
+  return {
+    ...envelope,
+    state: { ...envelope.state, incomingCall: envelope.state.incomingCall ?? null },
+  };
+}
+
 function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   if (!value || typeof value !== 'object') return false;
   const obj = value as Partial<SaveEnvelope>;
-  if (obj.app !== 'val-vert-ii' || typeof obj.version !== 'number') return false;
+  if (obj.app !== 'val-vert-ii' || obj.version !== SAVE_VERSION) return false;
   const st = obj.state as Partial<GameState> | undefined;
-  if (!st || typeof st.worldTimeSec !== 'number') return false;
+  if (!st || typeof st.worldTimeSec !== 'number' || !Number.isFinite(st.worldTimeSec)) return false;
   if (!st.activeProtagonist || !['karim', 'prof', 'pere'].includes(st.activeProtagonist)) return false;
   if (!st.characters || !st.characters.karim || !st.characters.prof || !st.characters.pere) return false;
-  if (!st.facts || !st.phones) return false;
+  if (!st.doneEvents || typeof st.doneEvents !== 'object') return false;
+  if (!st.npcs || typeof st.npcs !== 'object') return false;
+  if (!st.facts || typeof st.facts !== 'object') return false;
+  if (!st.phones || !st.phones.karim || !st.phones.prof || !st.phones.pere) return false;
+  if (st.incomingCall != null && !isValidIncomingCall(st.incomingCall)) return false;
   return true;
+}
+
+function isValidIncomingCall(value: unknown): value is IncomingCallState {
+  if (!value || typeof value !== 'object') return false;
+  const call = value as Partial<IncomingCallState>;
+  return (
+    typeof call.id === 'string' &&
+    !!call.targetProtagonist &&
+    ['karim', 'prof', 'pere'].includes(call.targetProtagonist) &&
+    typeof call.startedAtWorldSec === 'number' &&
+    Number.isFinite(call.startedAtWorldSec) &&
+    typeof call.durationSec === 'number' &&
+    Number.isFinite(call.durationSec) &&
+    call.durationSec > 0
+  );
 }

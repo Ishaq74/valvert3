@@ -13,6 +13,7 @@ export interface GroundSynthesisInput {
   aptDoor: { x: number; z: number; exitX: number; exitZ: number };
   schoolDoor: { x: number; z: number; exitX: number; exitZ: number };
   getHeight: (x: number, z: number) => number;
+  worldHalf?: number;
 }
 
 export interface SynthesizedGround {
@@ -64,7 +65,7 @@ function pointInTriXZ(
  */
 export function synthesizeSeynodGround(input: GroundSynthesisInput): SynthesizedGround {
   const SIZE = 1024;
-  const WORLD_HALF = 80 * input.km; // 224 m
+  const WORLD_HALF = input.worldHalf ?? 80 * input.km; // 224 m par défaut
   const WORLD_SPAN = WORLD_HALF * 2; // 448 m
   const RR = input.rr; // 320 (1,4 m / cellule)
   const mask = input.blockedMask;

@@ -1,5 +1,5 @@
 import type { SeynodWorldData } from '../engine/surveyLoader';
-import type { GameState, PhoneReplyOption, ProtagonistId, SceneId } from '../types/game';
+import { SAVE_VERSION, type GameState, type PhoneReplyOption, type ProtagonistId, type SceneId } from '../types/game';
 
 export interface ProtagonistMeta {
   id: ProtagonistId;
@@ -104,7 +104,7 @@ export function createFreshGameState(world: SeynodWorldData): GameState {
   const rachidYaw = Math.atan2(-(world.aptDoor.x - rachidX), -(world.aptDoor.z - rachidZ));
 
   return {
-    version: 2,
+    version: SAVE_VERSION,
     worldTimeSec: 18 * 3600 + 50 * 60, // 18 h 50
     season: 'autumn',
     activeProtagonist: 'karim',
@@ -200,6 +200,8 @@ export function createFreshGameState(world: SeynodWorldData): GameState {
       claireTalkedMarc: false,
       claireSpokeKarim: false,
       claireEnteredPark: false,
+      claireLeavingSchool: false,
+      rachidLookingForKarim: false,
     },
     phones: {
       karim: {
@@ -318,5 +320,6 @@ export function createFreshGameState(world: SeynodWorldData): GameState {
       },
     },
     doneEvents: {},
+    incomingCall: null,
   };
 }

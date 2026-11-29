@@ -24,8 +24,13 @@ export interface RawSurveyData {
   start: [number, number];
   benches: Array<[number, number, number]>;
   door: [number, number];
+  schoolDoor?: [number, number];
   wp: Array<[number, number]>;
   adj: number[][];
+  km?: number;
+  kv?: number;
+  hw?: number;
+  connector?: Array<[number, number]>;
 }
 
 export interface BenchSpot {
@@ -62,6 +67,44 @@ export interface SeynodWorldData {
   applySeason: (season: SeasonId) => void;
   setLampGlow: (nightFactor: number) => void;
   dispose: () => void;
+  sectorId?: string;
+  linkTarget?: string;
+  linkPoint?: { x: number; z: number; yaw: number };
+  treeSpots?: Array<{ x: number; y: number; z: number; kind: number; s: number }>;
+  treeMeshes?: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh };
+  bakedStreamer?: { update: (pos: THREE.Vector3) => void; dispose: () => void };
+}
+
+/** Le relevé est binaire encodé : une troncature silencieure donne du NaN partout. */
+function validateSurveyData(D: RawSurveyData): void {
+  const fail = (detail: string): never => {
+    throw new Error(`Relevé de Seynod invalide : ${detail}`);
+  };
+  if (!D || typeof D !== 'object') fail('données manquantes');
+  if (!Number.isInteger(D.R) || D.R <= 0) fail('résolution R invalide');
+  if (D.km != null && (!Number.isFinite(D.km) || D.km <= 0)) fail('km invalide');
+  if (D.kv != null && (!Number.isFinite(D.kv) || D.kv <= 0)) fail('kv invalide');
+  if (D.hw != null && (!Number.isInteger(D.hw) || D.hw < 161)) fail('hw invalide');
+  const decodedLength = (key: string): number => {
+    const value = (D as unknown as Record<string, unknown>)[key];
+    if (typeof value !== 'string') fail(`${key} manquant`);
+    try {
+      return atob(value as string).length;
+    } catch {
+      return fail(`${key} n’est pas du base64`);
+    }
+  };
+  if (decodedLength('H') < 161 * 161) fail('carte de hauteur H trop courte (161×161 attendu)');
+  if (decodedLength('M') < Math.ceil((D.R * D.R) / 8)) fail('masque M trop court');
+  if (decodedLength('B') % 6 !== 0) fail('géométrie B tronquée');
+  if (decodedLength('TR') % 6 !== 0) fail('arbres TR tronqués');
+  if (!Array.isArray(D.benches) || !Array.isArray(D.wp) || !Array.isArray(D.adj)) fail('listes manquantes');
+  if (!Array.isArray(D.start) || D.start.length < 2 || !Array.isArray(D.door) || D.door.length < 2) {
+    fail('positions de départ / porte manquantes');
+  }
+  if (D.benches.some((b) => !Array.isArray(b) || b.length < 3)) fail('banc mal formé');
+  if (D.wp.some((p) => !Array.isArray(p) || p.length < 2)) fail('waypoint mal formé');
+  if (D.adj.some((row) => !Array.isArray(row))) fail('adjacence mal formée');
 }
 
 function decodeBase64Bytes(b64: string): Uint8Array {
@@ -121,35 +164,50 @@ function freezeStatic(obj: THREE.Object3D): void {
   obj.matrixAutoUpdate = false;
 }
 
-export async function loadSeynodWorld(): Promise<SeynodWorldData> {
-  const response = await fetch('/data/seynod-survey.json');
+export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise<SeynodWorldData> {
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`Impossible de charger le relevé de Seynod (${response.status})`);
   }
+  const sectorId = url.match(/\/data\/sectors\/([a-z0-9-]+)\.json/i)?.[1] ?? 'seynod';
+  const linkTarget = sectorId === 'valvert' ? 'oldtown' : sectorId === 'oldtown' ? 'valvert' : undefined;
   const D = (await response.json()) as RawSurveyData;
 
-  const KM = 2.8;
-  const KV = 1.6;
-  const HW = 161;
+  validateSurveyData(D);
+
+  const KM = D.km ?? 2.8;
+  const KV = D.kv ?? 1.6;
+  const HW = D.hw ?? 161;
+  const CENTER = (HW - 1) / 2;
+  const STEP = 2;
+  const GW = Math.floor((HW - 1) / STEP) + 1; // 81x81, 12 800 triangles
   const H8 = decodeBase64Bytes(D.H);
   const hz = (i: number, j: number): number => (H8[j * HW + i] / 15) * KV;
   const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
+  /**
+   * Hauteur "physique" = interpolation exacte du mesh rendu (triangles A-B-C et
+   * B-D-C), et non une interpolation bilinéaire plus fine. Avant cet alignement,
+   * les pieds/pnj pouvaient être à plus de 2 m de la surface affichée.
+   */
   const getHeight = (X: number, Z: number): number => {
-    const x = clamp(X / KM + 80, 0, 159.999);
-    const y = clamp(-Z / KM + 80, 0, 159.999);
-    const i = x | 0;
-    const j = y | 0;
-    const fx = x - i;
-    const fy = y - j;
-    return (
-      (hz(i, j) * (1 - fx) + hz(i + 1, j) * fx) * (1 - fy) +
-      (hz(i, j + 1) * (1 - fx) + hz(i + 1, j + 1) * fx) * fy
-    );
+    const x = clamp(X / KM + CENTER, 0, HW - 1 - 1e-6);
+    const y = clamp(-Z / KM + CENTER, 0, HW - 1 - 1e-6);
+    const gi = Math.min(GW - 2, Math.floor(x / STEP));
+    const gj = Math.min(GW - 2, Math.floor(y / STEP));
+    const fx = clamp((x - gi * STEP) / STEP, 0, 1);
+    const fy = clamp((y - gj * STEP) / STEP, 0, 1);
+    const i = gi * STEP;
+    const j = gj * STEP;
+    const a = hz(i, j);
+    const b = hz(i + STEP, j);
+    const c = hz(i, j + STEP);
+    const d = hz(i + STEP, j + STEP);
+    return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
   };
 
   const RR = D.R;
-  const CEL = 160 / RR;
+  const CEL = (HW - 1) / RR;
   const mk = decodeBase64Bytes(D.M);
   const BL = new Uint8Array(RR * RR);
   for (let i = 0; i < RR * RR; i++) {
@@ -157,8 +215,8 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
   }
 
   const cellOf = (X: number, Z: number): number => {
-    const i = Math.floor((X / KM + 80) / CEL);
-    const j = Math.floor((80 + Z / KM) / CEL);
+    const i = Math.floor((X / KM + CENTER) / CEL);
+    const j = Math.floor((CENTER + Z / KM) / CEL);
     return i < 0 || j < 0 || i >= RR || j >= RR ? -1 : j * RR + i;
   };
 
@@ -189,8 +247,8 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
   const aptExitX = aptX + Math.sin(aptFaceYaw) * 3.2;
   const aptExitZ = aptZ + Math.cos(aptFaceYaw) * 3.2;
 
-  const schoolX = 60.8;
-  const schoolZ = -81.9;
+  const schoolX = D.schoolDoor ? D.schoolDoor[0] * KM : 60.8;
+  const schoolZ = D.schoolDoor ? -D.schoolDoor[1] * KM : -81.9;
   const schoolFaceYaw = -Math.PI / 2;
   const schoolExitX = 57.8;
   const schoolExitZ = -81.9;
@@ -237,10 +295,9 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     aptDoor: { x: aptX, z: aptZ, exitX: aptExitX, exitZ: aptExitZ },
     schoolDoor: { x: schoolX, z: schoolZ, exitX: schoolExitX, exitZ: schoolExitZ },
     getHeight,
+    worldHalf: CENTER * KM,
   });
 
-  const STEP = 2;
-  const GW = Math.floor((HW - 1) / STEP) + 1; // 81x81 = 12 800 tris au lieu de 51 200 (physique getHeight reste à 161x161)
   const terrainPos = new Float32Array(GW * GW * 3);
   const terrainUv = new Float32Array(GW * GW * 2);
   const terrainIdx: number[] = [];
@@ -249,11 +306,11 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     for (let gi = 0; gi < GW; gi++) {
       const i = gi * STEP;
       const n = gj * GW + gi;
-      terrainPos[n * 3] = (i - 80) * KM;
+      terrainPos[n * 3] = (i - CENTER) * KM;
       terrainPos[n * 3 + 1] = hz(i, j);
-      terrainPos[n * 3 + 2] = -(j - 80) * KM;
-      terrainUv[n * 2] = i / 160;
-      terrainUv[n * 2 + 1] = j / 160;
+      terrainPos[n * 3 + 2] = -(j - CENTER) * KM;
+      terrainUv[n * 2] = i / (HW - 1);
+      terrainUv[n * 2 + 1] = j / (HW - 1);
       if (gi < GW - 1 && gj < GW - 1) {
         terrainIdx.push(n, n + 1, n + GW, n + 1, n + GW + 1, n + GW);
       }
@@ -278,9 +335,78 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
   exteriorGroup.add(terrainMesh);
   disposables.push(terrainGeo, terrainMat, groundTexture);
 
+  // Chunks binaires cuits hors ligne (routes, parcs, eau, sols). L'OBJ n'est
+  // jamais lu ici : seulement un manifeste et un .bin quantifié.
+  let baked: { group: THREE.Group; dispose: () => void } | null = null;
+  let bakedBuildings: { group: THREE.Group; dispose: () => void } | null = null;
+  let bakedStreamer: { update: (pos: THREE.Vector3) => void; dispose: () => void } | null = null;
+  const facadeTex = createBuildingFacadeTexture();
+  disposables.push(facadeTex);
+  if (sectorId !== 'seynod') {
+    const requestedLod = new URLSearchParams(window.location.search).get('lod');
+    const lod = requestedLod === 'lod0' || requestedLod === 'lod2' ? requestedLod : 'lod1';
+    try {
+      const { BakedStreamer, loadBakedSector, loadBakedBuildings } = await import('./bakedSector');
+      const streamer = new BakedStreamer(sectorId, lod, facadeTex);
+      if (await streamer.init()) {
+        bakedStreamer = streamer;
+        exteriorGroup.add(streamer.group);
+      } else {
+        baked = await loadBakedSector(sectorId, lod);
+        if (baked) exteriorGroup.add(baked.group);
+        bakedBuildings = await loadBakedBuildings(sectorId, lod, facadeTex);
+        if (bakedBuildings) exteriorGroup.add(bakedBuildings.group);
+      }
+    } catch {
+      // Le rendu procédural reste le fallback si les chunks sont absents.
+    }
+  }
+
+  // Rue de Loverchy : ruban de chaussée reliant les deux secteurs (monde fusionné).
+  if (D.connector && D.connector.length >= 2) {
+    const roadPos: number[] = [];
+    const roadIdx: number[] = [];
+    const halfWidth = 3.2;
+    const pts = D.connector.map(([gx, gy]) => ({
+      x: gx * KM,
+      z: -gy * KM,
+    }));
+    for (let i = 0; i < pts.length; i++) {
+      const prev = pts[Math.max(0, i - 1)];
+      const next = pts[Math.min(pts.length - 1, i + 1)];
+      const dx = next.x - prev.x;
+      const dz = next.z - prev.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = -dz / len;
+      const nz = dx / len;
+      const p = pts[i];
+      for (const side of [-1, 1]) {
+        const x = p.x + nx * halfWidth * side;
+        const z = p.z + nz * halfWidth * side;
+        roadPos.push(x, getHeight(x, z) + 0.05, z);
+      }
+      if (i > 0) {
+        const a = (i - 1) * 2;
+        const b = i * 2;
+        roadIdx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const roadGeo = new THREE.BufferGeometry();
+    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
+    roadGeo.setIndex(roadIdx);
+    roadGeo.computeVertexNormals();
+    const roadMat = new THREE.MeshLambertMaterial({ color: 0x30363d, side: THREE.DoubleSide });
+    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+    freezeStatic(roadMesh);
+    exteriorGroup.add(roadMesh);
+    disposables.push(roadGeo, roadMat);
+  }
+
   // 2. Bâtiments réels de Seynod : regroupement par bâtiment connexe (Union-Find),
   // séparation façades multi-étages / annexes enduites / toitures, zéro damier arbitraire
-  {
+  // Conserve les faces murales (après pose au sol) pour aligner les portes d'entrée.
+  const facadeTriangles: Array<{ v: Array<[number, number, number]>; nx: number; nz: number; root: number }> = [];
+  if (!bakedBuildings && !bakedStreamer) {
     const triCount = (bVertCount / 3) | 0;
 
     // Union-Find sur sommets 2D quantifiés pour regrouper les triangles d'un même bâtiment
@@ -352,6 +478,44 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
       }
     }
 
+    // Pose au sol : chaque bâtiment est translate verticalement du décalage médian
+    // entre ses pieds de façade et la surface réellement rendue. Le relevé est dans
+    // un repère décalé (mesuré : ~0,9 m en moyenne, jusqu'à 4 m sur certains).
+    const triRoot = new Int32Array(triCount);
+    for (let t = 0; t < triCount; t++) triRoot[t] = find(t);
+    const groundDeltas = new Map<number, number[]>();
+    for (let t = 0; t < triCount; t++) {
+      const st = clusterStats.get(triRoot[t])!;
+      for (let k = 0; k < 3; k++) {
+        const idx = (t * 3 + k) * 3;
+        const px = bPositions[idx];
+        const py = bPositions[idx + 1];
+        const pz = bPositions[idx + 2];
+        if (py > st.minY + 1.2) continue;
+        const delta = getHeight(px, pz) - py;
+        if (!Number.isFinite(delta) || Math.abs(delta) > 12) continue;
+        const arr = groundDeltas.get(triRoot[t]) ?? [];
+        arr.push(delta);
+        groundDeltas.set(triRoot[t], arr);
+      }
+    }
+    const baseOffsets = new Map<number, number>();
+    for (const [root, deltas] of groundDeltas) {
+      if (deltas.length === 0) continue;
+      deltas.sort((a, b) => a - b);
+      baseOffsets.set(root, clamp(deltas[Math.floor(deltas.length / 2)], -8, 8));
+    }
+    for (let t = 0; t < triCount; t++) {
+      const shift = baseOffsets.get(triRoot[t]) ?? 0;
+      if (shift === 0) continue;
+      for (let k = 0; k < 3; k++) bPositions[(t * 3 + k) * 3 + 1] += shift;
+    }
+    for (const [root, shift] of baseOffsets) {
+      const st = clusterStats.get(root)!;
+      st.minY += shift;
+      st.maxY += shift;
+    }
+
     const wallPos: number[] = [];
     const wallCol: number[] = [];
     const wallUv: number[] = [];
@@ -375,6 +539,84 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
       [0.44, 0.45, 0.49], // Ardoise / zinc savoyard
       [0.57, 0.54, 0.49], // Toit-terrasse gravillonné
     ];
+
+    // Une façade = un plan vertical stable. Les UV étaient calculés par triangle
+    // (tangente et origine différentes) : les fenêtres se coupaient à chaque diagonale.
+    const BAY = 2.2;
+    const TILE_W = BAY * 4;
+    const STOREY = 3.1;
+    interface FacadeSegment {
+      tx: number;
+      tz: number;
+      nx: number;
+      nz: number;
+      d: number;
+      uOrigin: number;
+      vOrigin: number;
+      minU: number;
+      maxU: number;
+      maxY: number;
+    }
+    const segments = new Map<string, FacadeSegment>();
+    for (let t = 0; t < triCount; t++) {
+      const i0 = t * 9;
+      const ax = bPositions[i0];
+      const ay = bPositions[i0 + 1];
+      const az = bPositions[i0 + 2];
+      const ux = bPositions[i0 + 3] - ax;
+      const uy = bPositions[i0 + 4] - ay;
+      const uz = bPositions[i0 + 5] - az;
+      const vx = bPositions[i0 + 6] - ax;
+      const vy = bPositions[i0 + 7] - ay;
+      const vz = bPositions[i0 + 8] - az;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len;
+      ny /= len;
+      nz /= len;
+      if (Math.abs(ny) > 0.48) continue;
+      // Orientation canonique : deux faces opposées ne doivent pas se mirer.
+      if (nx < -1e-6 || (Math.abs(nx) < 1e-6 && nz < 0)) {
+        nx = -nx;
+        nz = -nz;
+      }
+      const hLen = Math.hypot(nx, nz) || 1;
+      nx /= hLen;
+      nz /= hLen;
+      const tx = -nz;
+      const tz = nx;
+      const d = nx * ax + nz * az;
+      const azBin = Math.round(Math.atan2(nz, nx) / (Math.PI / 12));
+      const key = `${triRoot[t]}|${azBin}|${Math.round(d * 2)}`;
+      let seg = segments.get(key);
+      if (!seg) {
+        seg = {
+          tx,
+          tz,
+          nx,
+          nz,
+          d,
+          uOrigin: 0,
+          vOrigin: clusterStats.get(triRoot[t])!.minY,
+          minU: Infinity,
+          maxU: -Infinity,
+          maxY: -Infinity,
+        };
+        segments.set(key, seg);
+      }
+      for (let k = 0; k < 3; k++) {
+        const idx = (t * 3 + k) * 3;
+        const u = bPositions[idx] * tx + bPositions[idx + 2] * tz;
+        if (u < seg.minU) seg.minU = u;
+        if (u > seg.maxU) seg.maxU = u;
+        if (bPositions[idx + 1] > seg.maxY) seg.maxY = bPositions[idx + 1];
+      }
+    }
+    for (const seg of segments.values()) {
+      seg.uOrigin = Math.floor(seg.minU / TILE_W) * TILE_W;
+    }
 
     for (let t = 0; t < triCount; t++) {
       const i0 = t * 9;
@@ -416,16 +658,21 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
           roofUv.push(px * 0.14, pz * 0.14);
         }
       } else {
+        facadeTriangles.push({ v: [[x0, y0, z0], [x1, y1, z1], [x2, y2, z2]], nx, nz, root: triRoot[t] });
         const fc = facadePalette[clusterHash % facadePalette.length];
         const hLen = Math.hypot(nx, nz) || 1;
-        const tx = -nz / hLen;
-        const tz = nx / hLen;
-
+        let ux = nx / hLen;
+        let uz = nz / hLen;
+        if (ux < -1e-6 || (Math.abs(ux) < 1e-6 && uz < 0)) {
+          ux = -ux;
+          uz = -uz;
+        }
+        const azBin = Math.round(Math.atan2(uz, ux) / (Math.PI / 12));
+        const dFace = ux * x0 + uz * z0;
+        const seg = segments.get(`${triRoot[t]}|${azBin}|${Math.round(dFace * 2)}`);
         const relH = st.maxY - st.minY;
         const minSpan = Math.min(st.maxX - st.minX, st.maxZ - st.minZ);
-        const triMinY = Math.min(y0, y1, y2);
-        const triMaxY = Math.max(y0, y1, y2);
-        const isMultiStory = relH >= 4.5 && minSpan >= 3.0 && triMaxY - triMinY >= 2.2;
+        const isMultiStory = relH >= 4.5 && minSpan >= 3.0 && !!seg && seg.maxY - seg.vOrigin >= 3.0;
 
         const verts: Array<[number, number, number]> = [
           [x0, y0, z0],
@@ -433,31 +680,70 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
           [x2, y2, z2],
         ];
 
-        if (isMultiStory) {
+        if (isMultiStory && seg) {
           wallPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
           for (const [px, py, pz] of verts) {
-            const gh = getHeight(px, pz);
-            const relY = py - gh;
+            const relY = py - getHeight(px, pz);
             const ao = clamp(0.78 + relY * 0.06, 0.78, 1.0);
             const plinth = relY < 2.2 ? 0.92 : 1.0;
             wallCol.push(fc[0] * ao * plinth, fc[1] * ao * plinth, fc[2] * ao * plinth);
-            // 1 unité V = 3,1 m d'étage, aligné sur la base réelle de la face pour ne jamais couper une fenêtre
-            wallUv.push((px * tx + pz * tz) * 0.125, (py - triMinY) / 3.1);
+            // UV monde : une origine par façade, pas par triangle.
+            wallUv.push((px * seg.tx + pz * seg.tz - seg.uOrigin) / TILE_W, (py - seg.vOrigin) / STOREY);
           }
         } else {
           plasterPos.push(x0, y0, z0, x1, y1, z1, x2, y2, z2);
           for (const [px, py, pz] of verts) {
-            const gh = getHeight(px, pz);
-            const relY = py - gh;
+            const relY = py - getHeight(px, pz);
             const ao = clamp(0.8 + relY * 0.05, 0.8, 1.0);
             plasterCol.push(fc[0] * ao * 0.95, fc[1] * ao * 0.95, fc[2] * ao * 0.95);
-            plasterUv.push((px * tx + pz * tz) * 0.18, (py - st.minY) * 0.18);
+            const u = seg ? px * seg.tx + pz * seg.tz - seg.uOrigin : px + pz;
+            plasterUv.push(u * 0.18, (py - st.minY) * 0.18);
           }
         }
       }
     }
 
-    const facadeTex = createBuildingFacadeTexture();
+    // Relief géométrique : plinthe, corniche, appuis et linteaux alignés sur les baies.
+    const reliefGeos: THREE.BufferGeometry[] = [];
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const addRelief = (
+      seg: FacadeSegment,
+      u: number,
+      y: number,
+      width: number,
+      height: number,
+      depth: number,
+    ): void => {
+      if (reliefGeos.length > 800) return;
+      const px = u * seg.tx + seg.d * seg.nx;
+      const pz = u * seg.tz + seg.d * seg.nz;
+      const matrix = new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(seg.nx, 0, seg.nz),
+        upVec,
+        new THREE.Vector3(seg.tx, 0, seg.tz),
+      );
+      matrix.setPosition(px + seg.nx * (depth * 0.5 + 0.02), y, pz + seg.nz * (depth * 0.5 + 0.02));
+      const box = new THREE.BoxGeometry(depth, height, width);
+      box.applyMatrix4(matrix);
+      reliefGeos.push(box);
+    };
+    for (const seg of segments.values()) {
+      const span = seg.maxU - seg.minU;
+      if (span < 4 || seg.maxY - seg.vOrigin < 3) continue;
+      const midU = (seg.minU + seg.maxU) * 0.5;
+      addRelief(seg, midU, seg.vOrigin + 0.18, span, 0.36, 0.14);
+      addRelief(seg, midU, seg.maxY - 0.12, span, 0.24, 0.32);
+      const firstK = Math.ceil((seg.minU - seg.uOrigin) / BAY - 0.5);
+      for (let k = firstK; seg.uOrigin + (k + 0.5) * BAY <= seg.maxU; k++) {
+        const u = seg.uOrigin + (k + 0.5) * BAY;
+        for (let f = 0; seg.vOrigin + f * STOREY + 2.6 < seg.maxY - 0.2; f++) {
+          const base = seg.vOrigin + f * STOREY;
+          addRelief(seg, u, base + 0.9, 1.08, 0.09, 0.24);
+          addRelief(seg, u, base + 2.42, 1.14, 0.12, 0.16);
+        }
+      }
+    }
+
     const plasterTex = createPlasterWallTexture();
     const roofTex = createRoofTexture();
 
@@ -504,10 +790,59 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     freezeStatic(roofMesh);
     exteriorGroup.add(roofMesh);
 
+    if (reliefGeos.length > 0) {
+      const reliefGeo = mergeGeometries(reliefGeos, false);
+      reliefGeos.forEach((g) => g.dispose());
+      const reliefMat = new THREE.MeshLambertMaterial({ color: 0xbdb5a6 });
+      const reliefMesh = new THREE.Mesh(reliefGeo, reliefMat);
+      freezeStatic(reliefMesh);
+      exteriorGroup.add(reliefMesh);
+      disposables.push(reliefGeo, reliefMat);
+    }
+
+    // Semelle : comble l'espace restant sous les pieds de façade quand le sol est en pente.
+    const skirtPos: number[] = [];
+    const seenEdges = new Set<string>();
+    const edgeKey = (a: [number, number, number], b: [number, number, number]): string =>
+      [a, b]
+        .map((p) => `${Math.round(p[0] * 100)}:${Math.round(p[2] * 100)}`)
+        .sort()
+        .join('|');
+    for (const tri of facadeTriangles) {
+      const st = clusterStats.get(tri.root)!;
+      for (let e = 0; e < 3; e++) {
+        const a = tri.v[e];
+        const b = tri.v[(e + 1) % 3];
+        if (a[1] > st.minY + 1.2 || b[1] > st.minY + 1.2) continue;
+        const da = a[1] - getHeight(a[0], a[2]);
+        const db = b[1] - getHeight(b[0], b[2]);
+        if (da < 0.08 && db < 0.08) continue;
+        if (da > 2.5 || db > 2.5) continue;
+        const key = edgeKey(a, b);
+        if (seenEdges.has(key)) continue;
+        seenEdges.add(key);
+        const ga = Math.min(getHeight(a[0], a[2]) - 0.06, a[1]);
+        const gb = Math.min(getHeight(b[0], b[2]) - 0.06, b[1]);
+        skirtPos.push(
+          a[0], a[1], a[2], b[0], gb, b[2], b[0], b[1], b[2],
+          a[0], a[1], a[2], a[0], ga, a[2], b[0], gb, b[2],
+        );
+      }
+    }
+    if (skirtPos.length > 0) {
+      const skirtGeo = new THREE.BufferGeometry();
+      skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
+      skirtGeo.computeVertexNormals();
+      const skirtMat = new THREE.MeshLambertMaterial({ color: 0x8f887e, side: THREE.DoubleSide });
+      const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+      freezeStatic(skirtMesh);
+      exteriorGroup.add(skirtMesh);
+      disposables.push(skirtGeo, skirtMat);
+    }
+
     disposables.push(
       wallGeo,
       wallMat,
-      facadeTex,
       plasterGeo,
       plasterMat,
       plasterTex,
@@ -518,6 +853,8 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
   }
 
   // 3. Arbres naturels organiques (~60 tris/arbre) + buissons de sous-bois instanciés
+  let treeMeshes: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh } | undefined;
+  let treeSpots: Array<{ x: number; y: number; z: number; kind: number; s: number }> = [];
   let crownsInstanced: THREE.InstancedMesh | null = null;
   let shrubsInstanced: THREE.InstancedMesh | null = null;
   const shrubTreeKinds: number[] = [];
@@ -530,11 +867,13 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
     crownsInstanced = crowns;
+    treeMeshes = { trunks, crowns };
 
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
     const pal = [0x937236, 0x457338, 0x315936];
     const seed = { v: 7 };
+    treeSpots = [];
 
     const shrubPositions: Array<{ x: number; z: number; s: number; c: number; kind: number }> = [];
 
@@ -556,6 +895,7 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
       dummy.updateMatrix();
       crowns.setMatrixAt(i, dummy.matrix);
       crowns.setColorAt(i, color.setHex(pal[tr.kind] ?? pal[1]));
+      treeSpots.push({ x: tr.x, y, z: tr.z, kind: tr.kind ?? 1, s });
 
       if (i % 3 === 0) {
         const ang = seededRand(seed) * Math.PI * 2;
@@ -767,6 +1107,53 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
   }
 
   // 6. Portes d'entrée : Immeuble familial & Lycée
+  /** Accroche la porte à la façade réelle la plus proche, face à la sortie. */
+  const facadeAnchor = (
+    refX: number,
+    refZ: number,
+    fallbackX: number,
+    fallbackZ: number,
+  ): { x: number; z: number; y: number; yaw: number; nx: number; nz: number } => {
+    let best = Infinity;
+    let px = fallbackX;
+    let pz = fallbackZ;
+    let nx = refX - fallbackX;
+    let nz = refZ - fallbackZ;
+    const fallbackLen = Math.hypot(nx, nz) || 1;
+    nx /= fallbackLen;
+    nz /= fallbackLen;
+    for (const tri of facadeTriangles) {
+      for (let e = 0; e < 3; e++) {
+        const a = tri.v[e];
+        const b = tri.v[(e + 1) % 3];
+        const ex = b[0] - a[0];
+        const ez = b[2] - a[2];
+        const len2 = ex * ex + ez * ez;
+        if (len2 < 1e-6) continue;
+        const t = clamp(((refX - a[0]) * ex + (refZ - a[2]) * ez) / len2, 0, 1);
+        const cx = a[0] + ex * t;
+        const cz = a[2] + ez * t;
+        const d2 = (cx - refX) ** 2 + (cz - refZ) ** 2;
+        if (d2 >= best) continue;
+        let wx = tri.nx;
+        let wz = tri.nz;
+        const h = Math.hypot(wx, wz) || 1;
+        wx /= h;
+        wz /= h;
+        if ((refX - cx) * wx + (refZ - cz) * wz < 0) {
+          wx = -wx;
+          wz = -wz;
+        }
+        best = d2;
+        px = cx;
+        pz = cz;
+        nx = wx;
+        nz = wz;
+      }
+    }
+    return { x: px, z: pz, y: getHeight(px, pz), yaw: Math.atan2(nx, nz), nx, nz };
+  };
+
   const doorWoodMat = new THREE.MeshLambertMaterial({ color: 0x6b4a2f });
   const frameMat = new THREE.MeshLambertMaterial({ color: 0x26292d });
   const schoolDoorMat = new THREE.MeshLambertMaterial({ color: 0x3b5266 });
@@ -788,8 +1175,9 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     transom.position.set(0, 2.25, 0.04);
 
     g.add(frame, leaf, transom);
-    g.position.set(aptX, getHeight(aptX, aptZ), aptZ);
-    g.rotation.y = aptFaceYaw;
+    const anchor = facadeAnchor(aptExitX, aptExitZ, aptX, aptZ);
+    g.position.set(anchor.x + anchor.nx * 0.08, anchor.y, anchor.z + anchor.nz * 0.08);
+    g.rotation.y = anchor.yaw;
     freezeStatic(g);
     exteriorGroup.add(g);
   }
@@ -809,8 +1197,9 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     transom.position.set(0, 2.35, 0.04);
 
     g.add(frame, leaf, transom);
-    g.position.set(schoolX, getHeight(schoolX, schoolZ), schoolZ);
-    g.rotation.y = schoolFaceYaw;
+    const anchor = facadeAnchor(schoolExitX, schoolExitZ, schoolX, schoolZ);
+    g.position.set(anchor.x + anchor.nx * 0.08, anchor.y, anchor.z + anchor.nz * 0.08);
+    g.rotation.y = anchor.yaw;
     freezeStatic(g);
     exteriorGroup.add(g);
   }
@@ -894,7 +1283,16 @@ export async function loadSeynodWorld(): Promise<SeynodWorldData> {
     applySeason,
     setLampGlow,
     dispose: () => {
+      baked?.dispose();
+      bakedBuildings?.dispose();
+      bakedStreamer?.dispose();
       disposables.forEach((d) => d.dispose());
     },
+    sectorId,
+    linkTarget,
+    linkPoint: { x: aptExitX, z: aptExitZ, yaw: aptFaceYaw },
+    treeSpots,
+    treeMeshes,
+    bakedStreamer: bakedStreamer ?? undefined,
   };
 }

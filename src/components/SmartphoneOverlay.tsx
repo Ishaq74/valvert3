@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Bell, BellOff, Calendar, FileText, MessageSquare, Phone, X } from 'lucide-react';
 import { formatPhoneClock, PHONE_REPLY_OPTIONS, PROTAGONISTS } from '../simulation/storyData';
 import type { ProtagonistId, ProtagonistPhoneState } from '../types/game';
@@ -24,24 +24,6 @@ export const SmartphoneOverlay: React.FC<SmartphoneOverlayProps> = ({
 }) => {
   const [tab, setTab] = useState<PhoneTab>('messages');
   const meta = PROTAGONISTS[protagonist];
-  const pendingMsg = [...phone.messages].reverse().find((m) => m.replyKind && !m.repliedText);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (tab !== 'messages' || !pendingMsg) return;
-      const idx =
-        e.code === 'Digit1' || e.code === 'Numpad1'
-          ? 0
-          : e.code === 'Digit2' || e.code === 'Numpad2'
-            ? 1
-            : -1;
-      if (idx >= 0) {
-        onReplySms(pendingMsg.id, idx);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [tab, pendingMsg, onReplySms]);
 
   const orderedMessages = [...phone.messages].reverse();
 

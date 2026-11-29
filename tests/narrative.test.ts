@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { before, test } from 'node:test';
+import { soundEngine } from '../src/engine/audio';
+import type { SeynodWorldData } from '../src/engine/surveyLoader';
+import { exportStateAsJson, parseImportedSaveJson } from '../src/simulation/saveManager';
+import { createFreshGameState } from '../src/simulation/storyData';
+import { NarrativeWorldEngine, type EngineCallbacks } from '../src/simulation/worldEngine';
+import type { GameState } from '../src/types/game';
+
+before(() => {
+  // Le moteur est pur : on neutralise uniquement les effets audio/Web.
+  Object.assign(soundEngine, {
+    unlock: () => {},
+    applySettings: () => {},
+    setScene: () => {},
+    playRingBeep: () => {},
+    playSmsChime: () => {},
+    playDoorSound: () => {},
+    playFootstep: () => {},
+    dispose: () => {},
+  });
+});
+
+function makeWorld(): SeynodWorldData {
+  return {
+    waypoints: Array.from({ length: 14 }, (_, i) => [i * 10 - 60, i * 5 - 30]),
+    adj: Array.from({ length: 14 }, () => []),
+    benches: [],
+    lamps: [],
+    startPos: { x: 0, z: 0, yaw: 0 },
+    aptDoor: { x: -24.5, z: 16.1, exitX: -21, exitZ: 16, exitYaw: 0 },
+    schoolDoor: { x: 60.8, z: -81.9, exitX: 57.8, exitZ: -81.9, exitYaw: 0 },
+    getHeight: () => 0,
+    isBlocked: () => false,
+  } as unknown as SeynodWorldData;
+}
+
+function makeEngine(state: GameState, world: SeynodWorldData): NarrativeWorldEngine {
+  const callbacks: EngineCallbacks = {
+    onSubtitle: () => {},
+    onDialogue: () => {},
+    onModeChange: () => {},
+    onSceneTransition: (_scene, apply) => apply(),
+  };
+  return new NarrativeWorldEngine(state, world, {} as never, callbacks);
+}
+
+function advance(engine: NarrativeWorldEngine, worldSeconds: number, dt = 0.05): void {
+  const steps = Math.ceil(worldSeconds / (dt * 12));
+  for (let i = 0; i < steps; i++) engine.stepSimulation(dt, false, 12);
+}
+
+test('19h00 : la sonnerie survit à une sauvegarde et déclenche les SMS suivants', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.worldTimeSec = 18 * 3600 + 59 * 60 + 50;
+  const engine = makeEngine(state, world);
+
+  advance(engine, 10);
+  assert.equal(engine.state.doneEvents.karimCall1900, true);
+  assert.equal(engine.getIncomingCall()?.targetProtagonist, 'karim');
+  assert.equal(engine.state.facts.karimCallStatus, null);
+
+  const reloaded = parseImportedSaveJson(exportStateAsJson(engine.state, 'test'));
+  assert.equal(reloaded.ok, true);
+  if (!reloaded.ok) return;
+  const engine2 = makeEngine(reloaded.envelope.state, world);
+  assert.ok(engine2.getIncomingCall(), 'un appel en cours doit être restauré');
+
+  engine2.setWorldTimeMinutes(19 * 60 + 5);
+  engine2.stepSimulation(0.05, false, 12);
+  assert.equal(engine2.getIncomingCall(), null, 'un appel expiré doit devenir manqué');
+  assert.equal(engine2.state.facts.karimCallStatus, 'missed');
+
+  engine2.setWorldTimeMinutes(19 * 60 + 10);
+  engine2.stepSimulation(0.05, false, 12);
+  assert.equal(engine2.state.doneEvents.karimSms1910, true);
+  const reminder = engine2.state.phones.karim.messages.find((m) => m.replyKind === 'karim_maman_missed');
+  assert.ok(reminder);
+  engine2.replyToSms(reminder!.id, 0);
+  assert.equal(engine2.state.facts.karimPromise, 'soon');
+
+  engine2.setWorldTimeMinutes(19 * 60 + 30);
+  engine2.stepSimulation(0.05, false, 12);
+  assert.ok(
+    engine2.state.phones.karim.messages.some((m) => m.text.includes('On t’attend pour passer à table')),
+    'la promesse « soon » doit changer le SMS de 19h30',
+  );
+});
+
+test('19h15 : le SMS de Marc réessaie si Claire n’est plus en classe', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.worldTimeSec = 19 * 3600 + 15 * 60;
+  state.characters.prof.scene = 'exterior';
+  const engine = makeEngine(state, world);
+
+  engine.stepSimulation(0.05, false);
+  assert.equal(engine.state.doneEvents.profSms1915, undefined);
+  assert.equal(engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')), false);
+
+  engine.state.activeProtagonist = 'prof';
+  engine.teleportActive('classroom', 0, 0);
+  engine.stepSimulation(0.05, false);
+  assert.equal(engine.state.doneEvents.profSms1915, true);
+  assert.equal(engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')), true);
+});
+
+test('Garnier entend la sonnerie pendant qu’elle sonne, pas sur une frame unique', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.worldTimeSec = 18 * 3600 + 59 * 60 + 50;
+  state.characters.karim.x = 0;
+  state.characters.karim.z = 0;
+  state.npcs.garnier.x = 5;
+  state.npcs.garnier.z = 0;
+  const engine = makeEngine(state, world);
+
+  advance(engine, 10);
+  assert.equal(engine.state.facts.garnierHeardCall, true);
+
+  const farState = createFreshGameState(world);
+  farState.worldTimeSec = 18 * 3600 + 59 * 60 + 50;
+  farState.npcs.garnier.x = 50;
+  farState.npcs.garnier.z = 50;
+  const engine2 = makeEngine(farState, world);
+  advance(engine2, 10);
+  assert.equal(engine2.state.facts.garnierHeardCall, false);
+  engine2.state.npcs.garnier.x = 2;
+  engine2.state.npcs.garnier.z = 0;
+  advance(engine2, 0.5);
+  assert.equal(engine2.state.facts.garnierHeardCall, true);
+});
+
+test('charger une sauvegarde pendant un dialogue ne fige pas le PNJ', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.npcs.garnier.talking = true;
+  const reloaded = parseImportedSaveJson(exportStateAsJson(state, 'test'));
+  assert.equal(reloaded.ok, true);
+  if (!reloaded.ok) return;
+  const engine = makeEngine(reloaded.envelope.state, world);
+  engine.replaceState(reloaded.envelope.state);
+  assert.equal(engine.state.npcs.garnier.talking, false);
+});
+
+test('l’horloge s’arrête à 23h59 au lieu de boucler sur des événements désactivés', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.worldTimeSec = 23 * 3600 + 59 * 60 + 50;
+  const engine = makeEngine(state, world);
+  engine.stepSimulation(1, false, 60);
+  assert.equal(engine.state.worldTimeSec, 86399);
+});
+
+test('chaque type de réponse SMS modifie l’état', () => {
+  const world = makeWorld();
+  const engine = makeEngine(createFreshGameState(world), world);
+
+  engine.state.activeProtagonist = 'karim';
+  const yanis = engine.state.phones.karim.messages.find((m) => m.replyKind === 'karim_yanis_hangout');
+  assert.ok(yanis);
+  engine.replyToSms(yanis!.id, 1);
+  assert.equal(engine.state.facts.karimPromise, 'soon');
+
+  engine.state.activeProtagonist = 'prof';
+  const marc = engine.state.phones.prof.messages.find((m) => m.replyKind === 'claire_marc_keys');
+  assert.ok(marc);
+  engine.replyToSms(marc!.id, 0);
+  assert.equal(engine.state.facts.claireLeavingSchool, true);
+
+  engine.state.activeProtagonist = 'pere';
+  const nadia = engine.state.phones.pere.messages.find((m) => m.replyKind === 'rachid_nadia_dinner');
+  assert.ok(nadia);
+  engine.replyToSms(nadia!.id, 1);
+  assert.equal(engine.state.facts.rachidLookingForKarim, true);
+});
+
+test('une sauvegarde incompatible est refusée', () => {
+  const world = makeWorld();
+  const envelope = JSON.parse(exportStateAsJson(createFreshGameState(world), 'test')) as {
+    version: number;
+    state: Record<string, unknown>;
+  };
+  envelope.version = 1;
+  assert.equal(parseImportedSaveJson(JSON.stringify(envelope)).ok, false);
+  envelope.version = 2;
+  delete envelope.state.doneEvents;
+  assert.equal(parseImportedSaveJson(JSON.stringify(envelope)).ok, false);
+});

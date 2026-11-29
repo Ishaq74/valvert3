@@ -1,0 +1,35 @@
+# AGENTS.md — Val Vert II
+
+French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js; the 3D world is fully procedural (no model assets). Single package, no CI; narrative tests use `node:test` via `tsx`.
+
+## Commands
+
+- Verify with `npm run lint` (`tsc --noEmit`) **and** `npm test` (`tsx --test tests/*.test.ts`, deterministic narrative tests with stubbed audio). Both pass on a clean checkout. There is no ESLint or formatter.
+- `npm run dev` serves on port 3000 / 0.0.0.0; `npm run build` and `npm run preview` for production. `npm run clean` uses POSIX `rm -rf dist server.js` — run it in Git Bash or delete `dist` manually on Windows.
+- `bun.lock` is the committed lockfile; `pnpm-lock.yaml` is untracked/local. Bun is not on PATH in this workspace, but `node_modules` is installed, so npm/pnpm scripts work without reinstalling.
+
+## Architecture
+
+- `src/App.tsx` is the composition root: loads the world, builds interiors, creates `NarrativeWorldEngine` + `WorldRenderer`, owns UI mode state and global keyboard shortcuts. React draws HUD/overlays over one Three.js canvas; the renderer owns pointer lock and movement input.
+- `src/simulation/worldEngine.ts` owns game state, world facts, time, dialogue, phone/calls and scene transitions; `GameState` is in `src/types/game.ts`. Three protagonists (`karim`/`prof`/`pere`) × three scenes (`exterior`/`apartment`/`classroom`). The ringing call is part of `GameState` (`IncomingCallState` uses world time, not `performance.now`) so it survives save/load. React subscribes via engine `subscribe()`/`getRevision()`; there is no tick state.
+- `App.tsx` is the sole owner of UI mode and dev controls; it mirrors them into the renderer and engine (`setUiMode`). All keyboard shortcuts live in `App.tsx` — SmartphoneOverlay has no key listener (digits 1/2/3 are handled centrally). The renderer clears held keys on blur/visibility change.
+- `src/engine/surveyLoader.ts` fetches `/data/seynod-survey.json` from `public/data` (~1 MB) at runtime and builds the exterior procedurally. `HW = 161` is hard-coded to the base64 heightmap in that file; `validateSurveyData()` rejects truncated/short payloads with a clear error. `getHeight()` intentionally uses the **same triangle interpolation as the 81×81 rendered mesh** — do not switch it to fine bilinear sampling or physics drifts up to 2 m from the visible ground. Ground, sky and interiors are likewise generated in code.
+- Survey building vertices (`B`) are in a different vertical datum: each connected building gets a median ground offset plus a foundation skirt. Facade UVs use world-space **per-facade segments** (`BAY=2.2 m`, `STOREY=3.1 m`, tile = 4 bays), never per-triangle origins — per-triangle tangents sliced windows across diagonals. Window sills/lintels and plinth/cornice are merged relief geometry; doors are snapped to the nearest real facade facing the exit. Keep these alignments.
+- Root source models live in `data_sources/oldtown_annecy/` and `data_sources/valvert_loverchy/` (OBJ mm, +Z up, ODbL attributions). `npm run prepare:world` is an offline authoring tool only (reads the OBJ once and regenerates `public/data/sectors/*.json` + `public/data/baked/*.bin` with LOD0/1/2). **The game never loads OBJ and never runs it** — no `predev`/`prebuild`. `src/engine/bakedSector.ts` loads the quantized binary chunks (`VVB1` header) at runtime: `loadBakedSector` for ground overlays, `loadBakedBuildings` for pre-extruded buildings with world-space facade UVs + baked AO. Procedural buildings are skipped when the baked building chunk loads. `?lod=lod0|lod1|lod2` selects the chunk; generated assets are shipped, never edited by hand. `merged.json` is the default continuous world: 321×321 heightmap, 640×640 collision mask, Rue de Loverchy ribbon across the seam. `?sector=oldtown|valvert|merged` selects a world. See `DATA.md`.
+- `surveyLoader.ts` derives `CENTER=(hw-1)/2`, `CEL=(hw-1)/R` and `worldHalf` from the sector JSON, so non-161 grids work. `WorldRenderer` swaps distant trees to canvas-baked billboard impostors beyond 32 m (low-end GPU) / 55 m — keep this LOD.
+- `WorldRenderer` detects weak/integrated GPUs and caps internal resolution to 0.7 DPR regardless of the comfort preset. Don't remove this fallback on the low-end target machine.
+- The `@/` alias resolves to the **repo root**, not `src/` (tsconfig `paths` + Vite `resolve.alias`).
+- Saves/settings are localStorage only: `valvert2-slot-{auto,slot-1,slot-2,slot-3}` and `valvert2-comfort-v1`. Envelopes use `app: 'val-vert-ii', version: SAVE_VERSION (2)`; `isValidSaveEnvelope` enforces the exact version plus `doneEvents`, `npcs`, phones, facts and a valid `incomingCall`. Changing save shape requires a version bump and an update there.
+- Narrative events in `worldEngine.ts` set their `doneEvents` flag **after** the effect succeeds (e.g. the 19:15 SMS retries if Claire is outdoors). World time clamps at 23:59 instead of wrapping — a wrap would leave all daily flags latched and kill the story.
+
+## Do not break
+
+- `vite.config.ts` uses `import.meta.dirname` (Vite's native config loader no longer supports `__dirname`) and Rolldown `build.rolldownOptions.output.codeSplitting.groups` to keep chunks under 500 kB. `App.tsx` dynamically imports `WorldRenderer`/`surveyLoader`/`interiors` so the loading screen paints before Three.js downloads — keep those imports lazy.
+- The `copy-unbundled-src-assets` plugin in `vite.config.ts` copies `src/assets` into `dist/src/assets` at build time so root-relative generated-image URLs still resolve. `src/assets` does not exist yet, but keep the plugin.
+- `DISABLE_HMR=true` deliberately disables HMR and file watching for AI Studio agent edits. Do not "fix" it.
+- UI strings and narrative content are in French; keep new content in French.
+- `metadata.json` declares a server-side Gemini capability and `.env.example` lists `GEMINI_API_KEY` / `APP_URL` as AI Studio-injected runtime secrets, but no backend or `genai` usage exists in `src`. Do not assume an `/api` layer exists, and do not put the key in client code.
+
+## Manual QA shortcuts
+
+`F3` dev panel (`F` free-fly), `Tab` phone, `P` protagonist switcher, `V` third-person, `E` interact, `1`–`3` dialogue/call choices, `Escape` autosaves and returns to menu.
