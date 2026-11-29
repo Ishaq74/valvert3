@@ -650,26 +650,6 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
   };
 }
 
-async function fetchOsmExtras(communeGeometry, origin, bbox) {
-  const [west, south, east, north] = bbox;
-  const query = `[out:json][timeout:60];(
-    node["amenity"~"^(bench|bus_stop|shelter|waste_basket|bicycle_parking|drinking_water)$"](${south},${west},${north},${east});
-    way["amenity"~"^(bench|bus_stop|shelter|waste_basket|bicycle_parking|drinking_water)$"](${south},${west},${north},${east});
-    node["highway"="street_lamp"](${south},${west},${north},${east});
-    way["highway"="street_lamp"](${south},${west},${north},${east});
-    node["natural"="tree"](${south},${west},${north},${east});
-  );out center tags;`;
-  const body = await fetchResponse(
-    'https://overpass-api.de/api/interpreter',
-    'OpenStreetMap Overpass — mobilier et arbres',
-    'application/json',
-  );
-  // POST request is used below instead of the GET URL so the Overpass query
-  // is not truncated by large bounding boxes.
-  void body;
-  return [];
-}
-
 async function fetchOsmFurniture(communeGeometry, origin, bbox) {
   const [west, south, east, north] = bbox;
   const query = `[out:json][timeout:60];(
@@ -682,6 +662,7 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
   const responseBody = await fetchResponse(
     'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query),
     'OpenStreetMap Overpass',
+    'application/json',
   );
   const payload = JSON.parse(responseBody);
   if (!Array.isArray(payload.elements)) {
@@ -716,6 +697,7 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
       const value = tags[key];
       if (typeof value === 'string' && value.trim()) tagsForOutput[key] = value.trim();
     }
+    if (extras.length >= 50_000) break;
     extras.push({
       id: `osm-${element.type}-${element.id}`,
       source: 'OpenStreetMap',
