@@ -55,7 +55,20 @@ test('city package keeps a local metric frame and a local boundary', () => {
       ]],
     },
   };
-  const packageData = buildAnnecyCityPackage(boundary, {});
+  const fixture = {
+    roads: [{
+      properties: { id: 'road-1', toponyme: 'Rue de test', largeur: 6 },
+      geometry: { type: 'LineString', coordinates: [[3.01, 46.51], [3.02, 46.52]] },
+    }],
+    buildings: [{
+      properties: { id: 'building-1', hauteur: 8, usage1: 'Résidentiel' },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[3.03, 46.53], [3.031, 46.53], [3.031, 46.531], [3.03, 46.531], [3.03, 46.53]]],
+      },
+    }],
+  };
+  const packageData = buildAnnecyCityPackage(boundary, fixture);
   assert.equal(packageData.city.insee, '74010');
   assert.equal(packageData.frame.crs, 'EPSG:2154');
   assert.equal(packageData.frame.units, 'metres');
