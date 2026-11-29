@@ -24,6 +24,34 @@ export interface BakedSector {
 
 const MAGIC = 0x56564231; // 'VVB1'
 
+const OVERLAY_PALETTE = new Map<number, number>([
+  [0x0064ff, 0x467fb0],
+  [0x4ea45b, 0x5c9258],
+  [0x408b4e, 0x476f4b],
+  [0x6cba70, 0x78a06e],
+  [0xcdbf68, 0xb9ae7a],
+  [0xc4c4be, 0xc0beb4],
+  [0x8a8a8a, 0xb8b09f],
+  [0x1e1e1e, 0x45464c],
+  [0xb9a26a, 0xa99975],
+]);
+
+/** Harmonise les anciennes couleurs très saturées des chunks déjà livrés. */
+export function harmonizeOverlayPalette(geometry: THREE.BufferGeometry): void {
+  const attribute = geometry.getAttribute('color');
+  if (!attribute || !(attribute.array instanceof Uint8Array)) return;
+  const colors = attribute.array;
+  for (let i = 0; i + 2 < colors.length; i += 3) {
+    const source = (colors[i] << 16) | (colors[i + 1] << 8) | colors[i + 2];
+    const target = OVERLAY_PALETTE.get(source);
+    if (target === undefined) continue;
+    colors[i] = (target >> 16) & 255;
+    colors[i + 1] = (target >> 8) & 255;
+    colors[i + 2] = target & 255;
+  }
+  attribute.needsUpdate = true;
+}
+
 /**
  * Charge un chunk binaire cuit hors ligne. Aucun OBJ n'est lu ici :
  * uniquement un manifeste + un fichier .bin quantifié (positions Int16,
@@ -170,6 +198,7 @@ export async function loadBakedSector(lod = 'lod1'): Promise<BakedSector | null>
   if (!info || info.vertices === 0) return null;
   const decoded = await decodeChunk(info);
   if (!decoded) return null;
+  harmonizeOverlayPalette(decoded.geometry);
   return wrap(
     decoded.geometry,
     new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
@@ -217,7 +246,10 @@ export class BakedStreamer {
     this.manifest = await readManifest();
     const world = this.manifest?.world;
     if (!world) return false;
-    const tiles = [...(world.lods[this.lod]?.tiles ?? []), ...(world.buildings?.[this.lod]?.tiles ?? [])];
+    const tiles = [
+      ...(world.lods[this.lod]?.tiles ?? []),
+      ...(this.buildingRadius > 0 ? (world.buildings?.[this.lod]?.tiles ?? []) : []),
+    ];
     // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
     const valid =
       tiles.length > 0 &&
@@ -245,7 +277,9 @@ export class BakedStreamer {
     if (!world) return;
     const entries = [
       ...(world.lods[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: false })),
-      ...(world.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true })),
+      ...(this.buildingRadius > 0
+        ? (world.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true }))
+        : []),
     ];
     for (const { tile, building } of entries) {
       const b = tile.bounds;
@@ -282,6 +316,7 @@ export class BakedStreamer {
         return;
       }
       if (building) addFacadeUvs(decoded.geometry);
+      else harmonizeOverlayPalette(decoded.geometry);
       const material =
         building && this.facadeTexture
           ? buildingMaterial(this.facadeTexture)
