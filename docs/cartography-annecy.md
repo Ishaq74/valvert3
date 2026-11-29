@@ -44,6 +44,8 @@ Commande : pnpm fetch:annecy:terrain.
 
 La grille de 10 m est une base de relief cohérente à l’échelle de la commune. Elle ne remplace pas un terrain haute résolution localisé près du joueur ; ce raffinement devra être tuilé et adapté au budget GPU. La référence verticale exacte doit être vérifiée dans les métadonnées de la ressource utilisée avant de fusionner le MNT avec d’autres modèles d’altitude.
 
+Les détails sont streamés par tuiles de 500 m. Chaque manifeste de tuile référence les meshes locaux terrain, routes, trottoirs et bâtiments. La vue de contrôle 3D dispose en plus de meshes d’aperçu globaux : terrain décimé à 50 m, axes routiers, contours de bâtiments, limite communale, surfaces hydrographiques et zones végétalisées. Cela permet d’afficher l’ensemble de la commune avec quelques appels de rendu, puis de remplacer les zones proches par la géométrie détaillée.
+
 ## Contrat de données
 
 annecy-city.json (schemaVersion: 2) expose :
