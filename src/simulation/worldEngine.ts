@@ -14,6 +14,12 @@ import type {
 import { formatPhoneClock, PHONE_REPLY_OPTIONS, PROTAGONISTS } from './storyData';
 import { advanceWorldTime } from './time';
 
+interface NpcTravelState {
+  patrolIndex: number;
+  path: number[];
+  cursor: number;
+}
+
 export interface EngineCallbacks {
   onSubtitle: (text: string, durationMs?: number) => void;
   onDialogue: (dlg: ActiveDialogue | null) => void;
@@ -33,6 +39,7 @@ export class NarrativeWorldEngine {
   private lastUiNotifyMs = 0;
   private rngState = 1;
   private messageSeq = 0;
+  private npcTravel = new Map<string, NpcTravelState>();
   private uiMode: UiMode = 'menu';
   private listeners = new Set<() => void>();
   private revision = 0;
@@ -87,6 +94,7 @@ export class NarrativeWorldEngine {
 
   public replaceState(nextState: GameState): void {
     this.state = { ...nextState, incomingCall: nextState.incomingCall ?? null };
+    this.npcTravel.clear();
     if (!this.state.season) this.state.season = 'autumn';
     this.rngState = (this.state.rngSeed || 1) >>> 0;
     Object.values(this.state.npcs).forEach((npc) => {
@@ -206,23 +214,108 @@ export class NarrativeWorldEngine {
   }
 
   private stepNpcs(dt: number): void {
-    // Marc rentre tranquillement après 19 h 25
+    // Les PNJ d'Annecy suivent les polylignes piétonnes réelles (graphe A*).
+    // L'ancien monde conserve son comportement de transition si aucun graphe
+    // de navigation n'est fourni par WorldData.
     const npcList = Object.values(this.state.npcs);
     for (const npc of npcList) {
       if (npc.scene !== 'exterior' || npc.talking) continue;
-      if (npc.id === 'yanis' || npc.id === 'marc') {
-        // Yanis et Marc restent davantage dans leur zone avec de légers pas de contemplation
-        if (npc.wait > 0) {
-          npc.wait -= dt;
-          continue;
-        }
-      }
-
       if (npc.wait > 0) {
-        npc.wait -= dt;
+        npc.wait = Math.max(0, npc.wait - dt);
         continue;
       }
 
+      const patrol = this.world.npcPatrols?.[npc.id];
+      if (patrol?.length && this.world.findPath && this.world.waypoints.length) {
+        let travel = this.npcTravel.get(npc.id);
+        if (!travel) {
+          travel = { patrolIndex: 0, path: [], cursor: 0 };
+          this.npcTravel.set(npc.id, travel);
+        }
+
+        const destination = patrol[travel.patrolIndex % patrol.length];
+        if (!travel.path.length) {
+          travel.path = this.world.findPath([npc.x, npc.z], destination);
+          travel.cursor = travel.path.length > 1 ? 1 : 0;
+          if (!travel.path.length) {
+            npc.wait = 2;
+            travel.patrolIndex = (travel.patrolIndex + 1) % patrol.length;
+            continue;
+          }
+          if (travel.path.length === 1 && Math.hypot(npc.x - destination[0], npc.z - destination[1]) < 0.8) {
+            npc.wait = npc.id === 'garnier' ? 1.5 + this.rand() * 2.5 : 5 + this.rand() * 5;
+            travel.patrolIndex = (travel.patrolIndex + 1) % patrol.length;
+            travel.path = [];
+            continue;
+          }
+        }
+
+        let moved = false;
+        while (travel.cursor < travel.path.length) {
+          const waypoint = this.world.waypoints[travel.path[travel.cursor]];
+          if (!waypoint) {
+            travel.path = [];
+            break;
+          }
+          const dx = waypoint[0] - npc.x;
+          const dz = waypoint[1] - npc.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < 0.38) {
+            npc.x = waypoint[0];
+            npc.z = waypoint[1];
+            travel.cursor++;
+            continue;
+          }
+
+          const speed = npc.id === 'garnier' ? 1.32 : npc.id === 'marc' ? 1.18 : 1.24;
+          const step = Math.min(distance, speed * Math.min(0.05, dt));
+          const steps = Math.max(1, Math.ceil(step / 0.22));
+          let blocked = false;
+          for (let part = 1; part <= steps; part++) {
+            const t = part / steps;
+            const nextX = npc.x + (dx / distance) * step * t;
+            const nextZ = npc.z + (dz / distance) * step * t;
+            if (this.world.isBlocked(nextX, nextZ)) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) {
+            // Le réseau peut contenir un segment inaccessible à pied (par
+            // exemple une voie longeant un mur ou une rive) : replanifie depuis
+            // la position réellement atteinte au lieu de traverser l'obstacle.
+            travel.path = [];
+            npc.wait = 0.35;
+            break;
+          }
+
+          npc.x += (dx / distance) * step;
+          npc.z += (dz / distance) * step;
+          npc.yaw = Math.atan2(dx, dz);
+          moved = true;
+          if (step >= distance - 0.02) {
+            npc.x = waypoint[0];
+            npc.z = waypoint[1];
+            travel.cursor++;
+          }
+          break;
+        }
+
+        if (travel.path.length && travel.cursor >= travel.path.length) {
+          const remaining = Math.hypot(npc.x - destination[0], npc.z - destination[1]);
+          if (remaining < 2.2) {
+            npc.wait = npc.id === 'garnier' ? 1.8 + this.rand() * 2.4 : 5 + this.rand() * 6;
+            travel.patrolIndex = (travel.patrolIndex + 1) % patrol.length;
+          }
+          travel.path = [];
+          travel.cursor = 0;
+        }
+        if (!moved && travel.path.length === 0 && npc.wait <= 0) npc.wait = 0.3;
+        continue;
+      }
+
+      // Compatibilité pour les scènes de test et les anciennes cartes qui
+      // n'ont pas encore un graphe piéton géographique.
       const wp = this.world.waypoints[npc.wpIdx];
       if (!wp) continue;
       const dx = wp[0] - npc.x;
@@ -231,20 +324,19 @@ export class NarrativeWorldEngine {
       if (dist < 0.45) {
         npc.wait = npc.id === 'garnier' ? 1.5 + this.rand() * 2.5 : 6 + this.rand() * 6;
         const adj = this.world.adj[npc.wpIdx] || [];
-        if (npc.id === 'garnier' && adj.length) {
-          npc.wpIdx = adj[(this.rand() * adj.length) | 0];
-        } else if (npc.id === 'yanis') {
-          const choices = [12, 2].filter((idx) => this.world.waypoints[idx]);
-          npc.wpIdx = choices[(this.rand() * choices.length) | 0] ?? 12;
-        } else if (npc.id === 'marc') {
-          const choices = [8, 1].filter((idx) => this.world.waypoints[idx]);
-          npc.wpIdx = choices[(this.rand() * choices.length) | 0] ?? 8;
-        }
+        if (adj.length) npc.wpIdx = adj[(this.rand() * adj.length) | 0];
       } else {
         const speed = npc.id === 'garnier' ? 1.35 : 1.15;
-        npc.x += (dx / dist) * speed * dt;
-        npc.z += (dz / dist) * speed * dt;
-        npc.yaw = Math.atan2(dx, dz);
+        const step = Math.min(dist, speed * Math.min(0.05, dt));
+        const nextX = npc.x + (dx / dist) * step;
+        const nextZ = npc.z + (dz / dist) * step;
+        if (!this.world.isBlocked(nextX, nextZ)) {
+          npc.x = nextX;
+          npc.z = nextZ;
+          npc.yaw = Math.atan2(dx, dz);
+        } else {
+          npc.wait = 0.6;
+        }
       }
     }
   }
