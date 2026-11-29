@@ -39,7 +39,7 @@ export const PROTAGONISTS: Record<ProtagonistId, ProtagonistMeta> = {
     firstName: 'Rachid',
     fullName: 'Rachid Benali',
     role: 'Père de Karim · Artisan',
-    summary: 'Rentré de sa tournée dans Seynod avec les contraintes matérielles du foyer et le dîner à préparer.',
+    summary: 'Rentré de sa tournée dans le secteur Val Vert, avec les contraintes matérielles du foyer et le dîner à préparer.',
     coatColor: 0x2d4363,
     trouserColor: 0x282b2e,
   },
@@ -85,7 +85,7 @@ export function formatPhoneClock(worldTimeSec: number): string {
 export function getSceneLabel(scene: SceneId): string {
   switch (scene) {
     case 'exterior':
-      return 'Parc du Val Vert · Annecy (Seynod)';
+      return 'Parc du Val Vert · Seynod, Annecy';
     case 'apartment':
       return 'Appartement familial';
     case 'classroom':
@@ -277,7 +277,7 @@ export function createFreshGameState(world: WorldData): GameState {
         calls: [],
         agenda: [
           { id: 'pa-1', time: '18:45', title: 'Boucler le paquet de copies (2nde 4)', place: 'Salle de classe', done: false },
-          { id: 'pa-2', time: '19:20', title: 'Rentrer vers le centre de Seynod', place: 'Extérieur', done: false },
+          { id: 'pa-2', time: '19:20', title: 'Rentrer vers le secteur Val Vert', place: 'Extérieur', done: false },
         ],
         notes: [
           {
