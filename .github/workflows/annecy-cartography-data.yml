@@ -89,11 +89,16 @@ jobs:
           for (const layer of requiredLayers) {
             if (!(city.source.counts[layer] > 0)) throw new Error(`Required layer ${layer} is empty`);
           }
-          if (city.areaKm2 < 45 || city.areaKm2 > 90) throw new Error(`Unexpected area ${city.areaKm2}`);
+          // IGN cadastral area (~66.94 km²) excludes lakes > 1 km².
+          // The administrative polygon used for rendering includes the municipal
+          // share of Lake Annecy and is expected to be about 69.76 km².
+          if (city.areaKm2 < 67 || city.areaKm2 > 72) {
+            throw new Error(`Unexpected administrative polygon area ${city.areaKm2} km²`);
+          }
           if (terrain.quality.validRatio < 0.95) {
             throw new Error(`Terrain coverage too low: ${terrain.quality.validRatio}`);
           }
-          for (const kind of ['terrain', 'roads', 'buildings', 'boundary']) {
+          for (const kind of ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways']) {
             const file = tiles.overviewFiles?.[kind];
             if (!file || !fs.existsSync(`public/data/annecy-tiles/${file}`)) {
               throw new Error(`Overview mesh missing: ${kind}`);
@@ -104,6 +109,15 @@ jobs:
           }
           if (!(tiles.quality?.buildingTriangles > 0) || !(tiles.quality?.buildingParts > 0)) {
             throw new Error('No extruded building footprints were generated');
+          }
+          if (!(tiles.quality?.sidewalkSegments > 0)) {
+            throw new Error('Urban street classification did not produce any sidewalks');
+          }
+          if (tiles.quality?.skippedBuildingFootprints !== 0) {
+            throw new Error(`Some building footprints could not be extruded: ${tiles.quality.skippedBuildingFootprints}`);
+          }
+          if (!(city.labels.streets.length > 0) || !(city.labels.sectors.length > 0)) {
+            throw new Error('Street or sector labels are empty');
           }
           console.log(JSON.stringify({
             city: city.city,
