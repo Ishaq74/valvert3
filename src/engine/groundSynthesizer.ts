@@ -235,7 +235,7 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
     }
   }
 
-  // 4. Synthèse de la texture 1024x1024 fidèle à la palette naturelle du relevé de Seynod
+  // 4. Synthèse de la texture haute résolution, avec bruit à plusieurs échelles.
   const canvas = document.createElement('canvas');
   canvas.width = SIZE;
   canvas.height = SIZE;
@@ -249,6 +249,8 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
   const sampledHeight = new Float32Array(HEIGHT_RES * HEIGHT_RES);
   const sampledSlope = new Float32Array(HEIGHT_RES * HEIGHT_RES);
   const sampledShade = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledLowNoise = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledMidNoise = new Float32Array(HEIGHT_RES * HEIGHT_RES);
   for (let sy = 0; sy < HEIGHT_RES; sy++) {
     const wz = ((sy + 0.5) / HEIGHT_RES) * WORLD_SPAN - WORLD_HALF;
     for (let sx = 0; sx < HEIGHT_RES; sx++) {
@@ -260,6 +262,8 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
       sampledHeight[at] = hC;
       sampledSlope[at] = Math.abs(hC - hR) + Math.abs(hC - hD);
       sampledShade[at] = 1.0 + Math.max(-0.11, Math.min(0.11, (hC - hR) * 0.065 + (hC - hD) * 0.065));
+      sampledLowNoise[at] = valueNoise(wx * 0.04, wz * 0.04);
+      sampledMidNoise[at] = valueNoise(wx * 0.19 + 17.3, wz * 0.19 - 9.1);
     }
   }
 
@@ -279,12 +283,12 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
       const dw = distWater[idx];
       const blocked = mask[idx] === 1;
 
-      const nLow = valueNoise(wx * 0.04, wz * 0.04);
-      const nMid = valueNoise(wx * 0.19 + 17.3, wz * 0.19 - 9.1);
-      const nFine = hash2d(px, py);
-
-      const heightAt = Math.min(HEIGHT_RES - 1, Math.floor((py / SIZE) * HEIGHT_RES)) * HEIGHT_RES +
+      const heightAt =
+        Math.min(HEIGHT_RES - 1, Math.floor((py / SIZE) * HEIGHT_RES)) * HEIGHT_RES +
         Math.min(HEIGHT_RES - 1, Math.floor((px / SIZE) * HEIGHT_RES));
+      const nLow = sampledLowNoise[heightAt];
+      const nMid = sampledMidNoise[heightAt];
+      const nFine = hash2d(px, py);
       const hC = sampledHeight[heightAt];
       const slopeMag = sampledSlope[heightAt];
       const slopeShade = isWater ? 1.0 : sampledShade[heightAt];
@@ -410,7 +414,7 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
 
   const groundTexture = new THREE.CanvasTexture(canvas);
   groundTexture.colorSpace = THREE.SRGBColorSpace;
-  groundTexture.anisotropy = 8;
+  groundTexture.anisotropy = 4;
   groundTexture.needsUpdate = true;
 
   return {
