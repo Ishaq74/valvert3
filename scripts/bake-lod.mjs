@@ -28,6 +28,24 @@ const LODS = [
   { name: 'lod2', cell: 3.6, cap: 10000 },
 ];
 
+// Même alignment de datum que merge-sectors.mjs : les exports Mini Skyline
+// n'ont pas la même origine altimétrique.
+function computeSeamShift() {
+  const readH = (file) => {
+    const D = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const hw = D.hw ?? 161;
+    const b = Buffer.from(D.H, 'base64');
+    return { hw, h: (i, j) => (b[j * hw + i] / 15) * D.kv };
+  };
+  const a = readH(path.resolve('public/data/sectors/oldtown.json'));
+  const b = readH(path.resolve('public/data/sectors/valvert.json'));
+  const deltas = [];
+  for (let j = 26; j <= 133; j++) deltas.push(a.h(a.hw - 2, j) - b.h(1, j));
+  deltas.sort((x, y) => x - y);
+  return deltas[Math.floor(deltas.length / 2)] || 0;
+}
+const HEIGHT_SHIFTS = { oldtown: 0, valvert: computeSeamShift() };
+
 async function parseObj(file) {
   const coords = [];
   const faces = [];
@@ -52,7 +70,7 @@ async function parseObj(file) {
   return { coords: Float32Array.from(coords), faces };
 }
 
-function bake(records, lod, offsetX) {
+function bake(records, lod, offsetX, heightShift = 0) {
   const seen = new Set();
   const pos = [];
   const col = [];
@@ -67,7 +85,7 @@ function bake(records, lod, offsetX) {
     for (let k = 0; k < 3; k++) {
       const vi = records[f + 1 + k];
       const x = (records.x[vi * 3] + offsetX) * SCALE;
-      const y = records.x[vi * 3 + 2] * SCALE;
+      const y = records.x[vi * 3 + 2] * SCALE + heightShift;
       const z = -records.x[vi * 3 + 1] * SCALE;
       tri.push([x, y, z]);
       cx += x / 3; cy += y / 3; cz += z / 3;
@@ -180,7 +198,7 @@ function pack(binPath, geo) {
 }
 
 /** Génère des volumes de bâtiments depuis le masque du secteur (déjà cuit). */
-function bakeBuildings(surveyFile, offsetX, lod) {
+function bakeBuildings(surveyFile, offsetX, lod, heightShift = 0) {
   const S = JSON.parse(fs.readFileSync(surveyFile, 'utf8'));
   const HW = S.hw ?? 161, KM = S.km, KV = S.kv, RR = S.R;
   const CENTER = (HW - 1) / 2, CELL = (HW - 1) / RR, STEP = 2, GW = Math.floor((HW - 1) / STEP) + 1;
@@ -203,12 +221,12 @@ function bakeBuildings(surveyFile, offsetX, lod) {
   };
   const seen = new Uint8Array(RR * RR);
   const stack = new Int32Array(RR * RR);
-  const minCount = lod.name === 'lod0' ? 12 : lod.name === 'lod1' ? 24 : 60;
+  const minCount = lod.name === 'lod0' ? 6 : lod.name === 'lod1' ? 10 : 24;
   const pos = [], col = [], idx = [];
   const pushTri = (a, b, c) => {
     const base = idx.length / 3;
     for (const v of [a, b, c]) {
-      pos.push((v[0] + offsetX) * KM, v[1], -v[2] * KM);
+      pos.push((v[0] + offsetX) * KM, v[1] + heightShift, -v[2] * KM);
       col.push(v[3], v[3], v[3]);
     }
     idx.push(base, base + 1, base + 2);
@@ -248,7 +266,9 @@ function bakeBuildings(surveyFile, offsetX, lod) {
         const shade = (g) => Math.max(0.72, Math.min(1, 0.78 + g * 0.04));
         const a = [x0, g00, z0, shade(g00)], b = [x1, g10, z0, shade(g10)];
         const c = [x1, g11, z1, shade(g11)], d = [x0, g01, z1, shade(g01)];
-        const at = [x0, top, z0, 1], bt = [x1, top, z0, 1], ct = [x1, top, z1, 1], dt = [x0, top, z1, 1];
+        const roofShade = 0.62; // toits neutres, pas de motif de fenêtres
+        const at = [x0, top, z0, roofShade], bt = [x1, top, z0, roofShade];
+        const ct = [x1, top, z1, roofShade], dt = [x0, top, z1, roofShade];
         pushTri(a, b, bt); pushTri(a, bt, at);
         pushTri(b, c, ct); pushTri(b, ct, bt);
         pushTri(c, d, dt); pushTri(c, dt, ct);
@@ -271,13 +291,18 @@ for (const sector of SECTORS) {
   parsed.push({ ...sector, records: faces });
   manifest.sectors[sector.id] = { offsetX: sector.offsetX, lods: {}, buildings: {} };
   for (const lod of LODS) {
-    const geo = bake(faces, lod, sector.offsetX);
+    const geo = bake(faces, lod, sector.offsetX, HEIGHT_SHIFTS[sector.id]);
     const info = pack(path.join(outDir, `${sector.id}-${lod.name}.bin`), geo);
     manifest.sectors[sector.id].lods[lod.name] = {
       ...info,
       tiles: packTiled(`${sector.id}-${lod.name}`, geo, 320),
     };
-    const bGeo = bakeBuildings(path.resolve(`public/data/sectors/${sector.id}.json`), sector.offsetX, lod);
+    const bGeo = bakeBuildings(
+      path.resolve(`public/data/sectors/${sector.id}.json`),
+      sector.offsetX,
+      lod,
+      HEIGHT_SHIFTS[sector.id],
+    );
     const bInfo = pack(path.join(outDir, `${sector.id}-buildings-${lod.name}.bin`), bGeo);
     manifest.sectors[sector.id].buildings[lod.name] = {
       ...bInfo,
@@ -290,13 +315,16 @@ for (const sector of SECTORS) {
 // Monde fusionné : les deux secteurs dans le même chunk.
 manifest.sectors.merged = { offsetX: 0, lods: {}, buildings: {} };
 for (const lod of LODS) {
-  const geo = concatGeos(parsed.map((s) => bake(s.records, lod, s.offsetX)));
+  const geo = concatGeos(parsed.map((s) => bake(s.records, lod, s.offsetX, HEIGHT_SHIFTS[s.id])));
   const info = pack(path.join(outDir, `merged-${lod.name}.bin`), geo);
   manifest.sectors.merged.lods[lod.name] = {
     ...info,
     tiles: packTiled(`merged-${lod.name}`, geo, 320),
   };
-  const bGeo = bakeBuildings(path.resolve('public/data/sectors/merged.json'), 0, lod);
+  const bGeo = concatGeos([
+    bakeBuildings(path.resolve('public/data/sectors/oldtown.json'), -80, lod, 0),
+    bakeBuildings(path.resolve('public/data/sectors/valvert.json'), 80, lod, HEIGHT_SHIFTS.valvert),
+  ]);
   const bInfo = pack(path.join(outDir, `merged-buildings-${lod.name}.bin`), bGeo);
   manifest.sectors.merged.buildings[lod.name] = {
     ...bInfo,

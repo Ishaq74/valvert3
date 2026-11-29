@@ -130,6 +130,12 @@ function addFacadeUvs(geometry: THREE.BufferGeometry): void {
   const nor = geometry.getAttribute('normal') as THREE.BufferAttribute;
   const uv = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) {
+    // Les toits ne doivent pas sampler la rangée de fenêtres de la façade.
+    if (Math.abs(nor.getY(i)) > 0.5) {
+      uv[i * 2] = 0.02;
+      uv[i * 2 + 1] = 0.05;
+      continue;
+    }
     const horizontal = Math.abs(nor.getX(i)) > Math.abs(nor.getZ(i)) ? pos.getZ(i) : pos.getX(i);
     uv[i * 2] = horizontal / 8.8;
     uv[i * 2 + 1] = pos.getY(i) / 3.1;
