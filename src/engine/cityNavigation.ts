@@ -29,6 +29,7 @@ export interface CityCollisionIndex {
   buckets: Map<string, CityCollisionShape[]>;
   largeShapes: CityCollisionShape[];
   boundary: CityGeometry;
+  boundaryRings: CityPoint[][][];
   bounds: CityCollisionData['frame']['bounds'];
 }
 
@@ -156,7 +157,14 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
       }
     }
   }
-  return { cellSize, buckets, largeShapes, boundary: city.boundary, bounds: city.frame.bounds };
+  return {
+    cellSize,
+    buckets,
+    largeShapes,
+    boundary: city.boundary,
+    boundaryRings: toRings(city.boundary),
+    bounds: city.frame.bounds,
+  };
 }
 
 export function isCityPositionBlocked(
@@ -170,7 +178,7 @@ export function isCityPositionBlocked(
     x > index.bounds.maxX ||
     z < index.bounds.minZ ||
     z > index.bounds.maxZ ||
-    !containsGeometry([x, z], index.boundary)
+    !index.boundaryRings.some((polygon) => containsPolygon([x, z], polygon))
   ) {
     return true;
   }
@@ -186,15 +194,30 @@ export function isCityPositionBlocked(
     [radius * 0.7, -radius * 0.7],
     [-radius * 0.7, -radius * 0.7],
   ];
+  const blockedByShape = (px: number, pz: number, shape: CityCollisionShape) => {
+    const b = shape.bounds;
+    return (
+      px >= b.minX &&
+      px <= b.maxX &&
+      pz >= b.minZ &&
+      pz <= b.maxZ &&
+      containsPolygon([px, pz], [shape.outer, ...shape.holes])
+    );
+  };
+
   for (const point of offsets) {
-    const [px, pz] = [x + point[0], z + point[1]];
+    const px = x + point[0];
+    const pz = z + point[1];
     const bucket = index.buckets.get(
       keyFor(Math.floor(px / index.cellSize), Math.floor(pz / index.cellSize)),
-    ) ?? [];
-    for (const shape of [...bucket, ...index.largeShapes]) {
-      const b = shape.bounds;
-      if (px < b.minX || px > b.maxX || pz < b.minZ || pz > b.maxZ) continue;
-      if (containsPolygon([px, pz], [shape.outer, ...shape.holes])) return true;
+    );
+    if (bucket) {
+      for (const shape of bucket) {
+        if (blockedByShape(px, pz, shape)) return true;
+      }
+    }
+    for (const shape of index.largeShapes) {
+      if (blockedByShape(px, pz, shape)) return true;
     }
   }
   return false;
