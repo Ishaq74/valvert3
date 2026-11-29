@@ -287,7 +287,7 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
 
       {/* Section Saisons */}
       <div>
-        <div className="mb-1.5 font-medium text-[#e9eadf]/90">Saison à Seynod</div>
+        <div className="mb-1.5 font-medium text-[#e9eadf]/90">Saison · Annecy</div>
         <div className="grid grid-cols-2 gap-1">
           {SEASONS.map((s) => {
             const active = season === s.id;
