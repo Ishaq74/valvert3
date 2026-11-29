@@ -135,11 +135,8 @@ export default function App() {
             import('./engine/interiors'),
           ]);
         if (cancelled) return;
-        // Monde fusionné par défaut : Vieille ville + Val Vert reliés par la Rue de Loverchy.
-        // ?sector=oldtown / ?sector=valvert permettent de voir chaque secteur isolément.
-        const requested = new URLSearchParams(window.location.search).get('sector') ?? 'merged';
-        const sectorUrl = /^[a-z0-9-]+$/i.test(requested) ? `/data/sectors/${requested}.json` : undefined;
-        const world = await loadSeynodWorld(sectorUrl);
+        // Un seul monde continu, produit directement à partir des deux sources.
+        const world = await loadSeynodWorld('/data/world.json');
         if (cancelled) {
           world.dispose();
           return;
@@ -163,9 +160,6 @@ export default function App() {
             onSubtitle: showSubtitle,
             onDialogue: (d) => setDialogue(d),
             onModeChange: (m) => syncMode(m),
-            onSectorLink: (id) => {
-              window.location.search = `?sector=${encodeURIComponent(id)}`;
-            },
             onSceneTransition: (_targetScene, applyFn) => {
               // Une nouvelle transition annule le fondu précédent : un seul applyFn gagne.
               transitionTimersRef.current.forEach((id) => window.clearTimeout(id));

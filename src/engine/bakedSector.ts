@@ -10,11 +10,10 @@ interface BakedTile extends BakedInfo {
 }
 interface BakedManifest {
   version: number;
-  sectors: Record<string, {
-    offsetX: number;
+  world: {
     lods: Record<string, BakedInfo & { tiles?: BakedTile[] }>;
     buildings?: Record<string, BakedInfo & { tiles?: BakedTile[] }>;
-  }>;
+  };
 }
 
 export interface BakedSector {
@@ -159,9 +158,9 @@ function wrap(geometry: THREE.BufferGeometry, material: THREE.Material, triangle
 }
 
 /** Overlays de sol : routes, parcs, eau, urbain. */
-export async function loadBakedSector(id: string, lod = 'lod1'): Promise<BakedSector | null> {
+export async function loadBakedSector(lod = 'lod1'): Promise<BakedSector | null> {
   const manifest = await readManifest();
-  const info = manifest?.sectors[id]?.lods[lod];
+  const info = manifest?.world.lods[lod];
   if (!info || info.vertices === 0) return null;
   const decoded = await decodeChunk(info);
   if (!decoded) return null;
@@ -173,13 +172,9 @@ export async function loadBakedSector(id: string, lod = 'lod1'): Promise<BakedSe
 }
 
 /** Bâtiments cuits : UV monde cohérents avec la texture de façade. */
-export async function loadBakedBuildings(
-  id: string,
-  lod: string,
-  facadeTexture: THREE.Texture,
-): Promise<BakedSector | null> {
+export async function loadBakedBuildings(lod: string, facadeTexture: THREE.Texture): Promise<BakedSector | null> {
   const manifest = await readManifest();
-  const info = manifest?.sectors[id]?.buildings?.[lod];
+  const info = manifest?.world.buildings?.[lod];
   if (!info || info.vertices === 0) return null;
   const decoded = await decodeChunk(info);
   if (!decoded) return null;
@@ -198,7 +193,6 @@ export class BakedStreamer {
   private disposed = false;
 
   constructor(
-    private readonly id: string,
     private readonly lod: string,
     private readonly facadeTexture: THREE.Texture | null,
     private readonly radius = 280,
@@ -210,11 +204,11 @@ export class BakedStreamer {
 
   async init(): Promise<boolean> {
     this.manifest = await readManifest();
-    const sector = this.manifest?.sectors[this.id];
-    if (!sector) return false;
+    const world = this.manifest?.world;
+    if (!world) return false;
     const tiles = [
-      ...(sector.lods[this.lod]?.tiles ?? []),
-      ...(sector.buildings?.[this.lod]?.tiles ?? []),
+      ...(world.lods[this.lod]?.tiles ?? []),
+      ...(world.buildings?.[this.lod]?.tiles ?? []),
     ];
     // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
     const valid =
@@ -237,11 +231,11 @@ export class BakedStreamer {
 
   update(position: THREE.Vector3): void {
     if (this.disposed) return;
-    const sector = this.manifest?.sectors[this.id];
-    if (!sector) return;
+    const world = this.manifest?.world;
+    if (!world) return;
     const entries = [
-      ...(sector.lods[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: false })),
-      ...(sector.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true })),
+      ...(world.lods[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: false })),
+      ...(world.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true })),
     ];
     for (const { tile, building } of entries) {
       const b = tile.bounds;

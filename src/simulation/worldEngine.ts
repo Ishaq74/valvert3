@@ -18,7 +18,6 @@ export interface EngineCallbacks {
   onDialogue: (dlg: ActiveDialogue | null) => void;
   onModeChange: (mode: UiMode) => void;
   onSceneTransition: (targetScene: SceneId, applyFn: () => void) => void;
-  onSectorLink?: (sectorId: string) => void;
 }
 
 export class NarrativeWorldEngine {
@@ -590,20 +589,6 @@ export class NarrativeWorldEngine {
         maxDist: 3.4,
         execute: () => this.enterInterior('classroom'),
       });
-
-      // Rue de Loverchy : passage entre la Vieille ville et le Val Vert.
-      if (this.world.linkTarget && this.world.linkPoint) {
-        const targetId = this.world.linkTarget;
-        list.push({
-          id: 'rue-de-loverchy',
-          label: targetId === 'valvert' ? 'Rue de Loverchy · Val Vert' : 'Rue de Loverchy · Vieille ville',
-          x: this.world.linkPoint.x,
-          z: this.world.linkPoint.z,
-          scene: 'exterior',
-          maxDist: 4.2,
-          execute: () => this.cb.onSectorLink?.(targetId),
-        });
-      }
 
       // PNJ présents en extérieur
       Object.values(this.state.npcs).forEach((npc) => {

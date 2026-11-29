@@ -51,9 +51,6 @@ export interface WorldData {
   startPos: { x: number; z: number; yaw: number };
   waypoints: Array<[number, number]>;
   adj: number[][];
-  linkTarget?: string;
-  linkPoint?: { x: number; z: number; yaw: number };
-  sectorId?: string;
   minimapCanvas: HTMLCanvasElement;
   shadowTexture: THREE.CanvasTexture;
   exteriorGroup: THREE.Group;

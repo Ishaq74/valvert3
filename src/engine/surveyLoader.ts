@@ -137,13 +137,11 @@ function freezeStatic(obj: THREE.Object3D): void {
   obj.matrixAutoUpdate = false;
 }
 
-export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise<SeynodWorldData> {
+export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodWorldData> {
   const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Impossible de charger le relevé de Seynod (${response.status})`);
+    throw new Error(`Impossible de charger le monde (${response.status})`);
   }
-  const sectorId = url.match(/\/data\/sectors\/([a-z0-9-]+)\.json/i)?.[1] ?? 'seynod';
-  const linkTarget = sectorId === 'valvert' ? 'oldtown' : sectorId === 'oldtown' ? 'valvert' : undefined;
   const D = (await response.json()) as RawSurveyData;
 
   validateSurveyData(D);
@@ -300,24 +298,22 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
   let bakedStreamer: BakedStreamerView | null = null;
   const facadeTex = createBuildingFacadeTexture();
   disposables.push(facadeTex);
-  if (sectorId !== 'seynod') {
-    const requestedLod = new URLSearchParams(window.location.search).get('lod');
-    const lod = requestedLod === 'lod0' || requestedLod === 'lod2' ? requestedLod : 'lod1';
-    try {
-      const { BakedStreamer, loadBakedSector, loadBakedBuildings } = await import('./bakedSector');
-      const streamer = new BakedStreamer(sectorId, lod, facadeTex);
-      if (await streamer.init()) {
-        bakedStreamer = streamer;
-        exteriorGroup.add(streamer.group);
-      } else {
-        baked = await loadBakedSector(sectorId, lod);
-        if (baked) exteriorGroup.add(baked.group);
-        bakedBuildings = await loadBakedBuildings(sectorId, lod, facadeTex);
-        if (bakedBuildings) exteriorGroup.add(bakedBuildings.group);
-      }
-    } catch {
-      // Le rendu procédural reste le fallback si les chunks sont absents.
+  const requestedLod = new URLSearchParams(window.location.search).get('lod');
+  const lod = requestedLod === 'lod0' || requestedLod === 'lod2' ? requestedLod : 'lod1';
+  try {
+    const { BakedStreamer, loadBakedSector, loadBakedBuildings } = await import('./bakedSector');
+    const streamer = new BakedStreamer(lod, facadeTex);
+    if (await streamer.init()) {
+      bakedStreamer = streamer;
+      exteriorGroup.add(streamer.group);
+    } else {
+      baked = await loadBakedSector(lod);
+      if (baked) exteriorGroup.add(baked.group);
+      bakedBuildings = await loadBakedBuildings(lod, facadeTex);
+      if (bakedBuildings) exteriorGroup.add(bakedBuildings.group);
     }
+  } catch {
+    // Le rendu procédural reste le fallback si les chunks sont absents.
   }
 
   // 2. Bâtiments réels de Seynod : regroupement par bâtiment connexe (Union-Find),
@@ -1206,9 +1202,6 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
       bakedStreamer?.dispose();
       disposables.forEach((d) => d.dispose());
     },
-    sectorId,
-    linkTarget,
-    linkPoint: { x: aptExitX, z: aptExitZ, yaw: aptFaceYaw },
     treeSpots,
     treeMeshes,
     bakedStreamer: bakedStreamer ?? undefined,

@@ -33,15 +33,15 @@ test('le streamer valide le manifeste et son premier chunk', async () => {
       : fileResponse(url.split('/').pop()!),
   );
   try {
-    const streamer = new BakedStreamer('merged', 'lod1', null);
+    const streamer = new BakedStreamer('lod1', null);
     assert.equal(await streamer.init(), true);
 
     const broken = structuredClone(manifest);
-    delete broken.sectors.merged.lods.lod1.tiles[0].vertices;
+    delete broken.world.lods.lod1.tiles[0].vertices;
     const restore2 = useFetch(async (url) =>
       url.endsWith('manifest.json') ? ({ ok: true, json: async () => broken } as Response) : fileResponse(url.split('/').pop()!),
     );
-    const bad = new BakedStreamer('merged', 'lod1', null);
+    const bad = new BakedStreamer('lod1', null);
     assert.equal(await bad.init(), false, 'un champ vertices manquant doit activer le fallback');
     restore2();
   } finally {
@@ -62,7 +62,7 @@ test('update limite les chargements simultanés à quatre tuiles', async () => {
     return response;
   });
   try {
-    const streamer = new BakedStreamer('merged', 'lod1', null);
+    const streamer = new BakedStreamer('lod1', null);
     assert.equal(await streamer.init(), true);
     for (let i = 0; i < 12; i++) {
       streamer.update(new Vector3(0, 10, 0));
@@ -87,7 +87,7 @@ test('une tuile qui quitte la zone pendant le fetch n est pas ajoutée', async (
     return fileResponse(url.split('/').pop()!);
   });
   try {
-    const streamer = new BakedStreamer('merged', 'lod1', null);
+    const streamer = new BakedStreamer('lod1', null);
     assert.equal(await streamer.init(), true);
     defer = true;
     streamer.update(new Vector3(0, 10, 0));
@@ -102,7 +102,7 @@ test('une tuile qui quitte la zone pendant le fetch n est pas ajoutée', async (
 });
 
 test('un chunk tronqué ou corrompu est rejeté', () => {
-  const tile = manifest.sectors.merged.lods.lod1.tiles[0] as {
+  const tile = manifest.world.lods.lod1.tiles[0] as {
     file: string; vertices: number; triangles: number;
   };
   const buffer = fs.readFileSync(path.join(bakedDir, tile.file));

@@ -13,10 +13,7 @@
     "format": "prettier --write . --ignore-path .gitignore",
     "format:check": "prettier --check . --ignore-path .gitignore",
     "test": "tsx --test tests/*.test.ts",
-    "import:sectors": "node scripts/import-sector.mjs data_sources/valvert_loverchy/model.obj valvert && node scripts/import-sector.mjs data_sources/oldtown_annecy/model.obj oldtown",
-    "merge:sectors": "node scripts/merge-sectors.mjs",
-    "bake:lod": "node scripts/bake-lod.mjs",
-    "prepare:world": "npm run import:sectors && npm run merge:sectors && npm run bake:lod"
+    "prepare:world": "node scripts/build-world.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

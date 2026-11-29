@@ -1,10 +1,5 @@
 // Repère géographique et référence altimétrique partagés par les outils hors ligne.
 // Source : docs/research/oldtown-georeferencing.md (recherche sur sources primaires).
-import fs from 'node:fs';
-import path from 'node:path';
-
-const sectorsDir = path.resolve('public/data/sectors');
-
 const VALVERT_BBOX = [6.120223849943272, 45.89341436364172, 6.128574787809157, 45.899226577432415];
 
 /** Échantillonneur en double précision, sans arrondi Float32. */
@@ -14,7 +9,7 @@ export function readHeightSampler(D) {
   return { hw, h: (i, j) => (bytes[j * hw + i] / 15) * D.kv };
 }
 
-/** Décode la grille de hauteur encodée en base64 d'un secteur généré. */
+/** Décode la grille de hauteur encodée en base64 d'une source générée. */
 export function decodeHeightGrid(D) {
   const { hw, h } = readHeightSampler(D);
   const heights = new Float32Array(hw * hw);
@@ -23,10 +18,9 @@ export function decodeHeightGrid(D) {
 }
 
 /** Écart altimétrique médian entre les deux relevés le long de la couture locale. */
-export function computeSeamShift() {
-  const readH = (file) => readHeightSampler(JSON.parse(fs.readFileSync(file, 'utf8')));
-  const oldtown = readH(path.join(sectorsDir, 'oldtown.json'));
-  const valvert = readH(path.join(sectorsDir, 'valvert.json'));
+export function computeSeamShift(oldtownData, valvertData) {
+  const oldtown = readHeightSampler(oldtownData);
+  const valvert = readHeightSampler(valvertData);
   const deltas = [];
   for (let j = 26; j <= 133; j++) deltas.push(oldtown.h(oldtown.hw - 2, j) - valvert.h(1, j));
   deltas.sort((x, y) => x - y);

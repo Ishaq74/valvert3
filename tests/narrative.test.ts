@@ -97,13 +97,19 @@ test('19h15 : le SMS de Marc réessaie si Claire n’est plus en classe', () => 
 
   engine.stepSimulation(0.05, false);
   assert.equal(engine.state.doneEvents.profSms1915, undefined);
-  assert.equal(engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')), false);
+  assert.equal(
+    engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')),
+    false,
+  );
 
   engine.state.activeProtagonist = 'prof';
   engine.teleportActive('classroom', 0, 0);
   engine.stepSimulation(0.05, false);
   assert.equal(engine.state.doneEvents.profSms1915, true);
-  assert.equal(engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')), true);
+  assert.equal(
+    engine.state.phones.prof.messages.some((m) => m.text.includes('Bâtiment B')),
+    true,
+  );
 });
 
 test('Garnier entend la sonnerie pendant qu’elle sonne, pas sur une frame unique', () => {
@@ -197,13 +203,55 @@ test('les sauvegardes malformées sont refusées champ par champ', () => {
     fn(copy.state);
     return parseImportedSaveJson(JSON.stringify(copy));
   };
-  assert.equal(mutate((s) => { s.worldTimeSec = 86400; }).ok, false, 'horloge hors bornes');
-  assert.equal(mutate((s) => { s.characters.karim.scene = 'lune'; }).ok, false, 'scène invalide');
-  assert.equal(mutate((s) => { s.characters.karim.x = Number.NaN; }).ok, false, 'coordonnée NaN');
-  assert.equal(mutate((s) => { s.phones.karim.battery = 140; }).ok, false, 'batterie hors bornes');
-  assert.equal(mutate((s) => { s.phones.karim.messages[0].id = 42; }).ok, false, 'id de message invalide');
-  assert.equal(mutate((s) => { s.phones.prof.messages[0].replyKind = 'inconnu'; }).ok, false, 'replyKind inconnu');
-  assert.equal(mutate((s) => { s.npcs.garnier.talking = 'oui'; }).ok, false, 'PNJ invalide');
+  assert.equal(
+    mutate((s) => {
+      s.worldTimeSec = 86400;
+    }).ok,
+    false,
+    'horloge hors bornes',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.characters.karim.scene = 'lune';
+    }).ok,
+    false,
+    'scène invalide',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.characters.karim.x = Number.NaN;
+    }).ok,
+    false,
+    'coordonnée NaN',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.phones.karim.battery = 140;
+    }).ok,
+    false,
+    'batterie hors bornes',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.phones.karim.messages[0].id = 42;
+    }).ok,
+    false,
+    'id de message invalide',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.phones.prof.messages[0].replyKind = 'inconnu';
+    }).ok,
+    false,
+    'replyKind inconnu',
+  );
+  assert.equal(
+    mutate((s) => {
+      s.npcs.garnier.talking = 'oui';
+    }).ok,
+    false,
+    'PNJ invalide',
+  );
   assert.equal(parseImportedSaveJson('x'.repeat(4_000_001)).ok, false, 'fichier trop volumineux');
 });
 
@@ -214,7 +262,6 @@ test('la simulation est déterministe pour une même graine', () => {
     onDialogue: () => {},
     onModeChange: () => {},
     onSceneTransition: (_scene, apply) => apply(),
-    onSectorLink: () => {},
   };
   const a = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
   const b = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
@@ -235,12 +282,17 @@ test('les changements rapides de protagoniste restent cohérents', () => {
     onSubtitle: () => {},
     onDialogue: () => {},
     onModeChange: () => {},
-    onSceneTransition: (_scene, apply) => { apply(); },
-    onSectorLink: () => {},
+    onSceneTransition: (_scene, apply) => {
+      apply();
+    },
   };
   const engine = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
-  engine.switchProtagonist('prof', () => { applied++; });
-  engine.switchProtagonist('pere', () => { applied++; });
+  engine.switchProtagonist('prof', () => {
+    applied++;
+  });
+  engine.switchProtagonist('pere', () => {
+    applied++;
+  });
   assert.equal(engine.state.activeProtagonist, 'pere');
   assert.equal(applied, 2);
 });

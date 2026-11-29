@@ -3,13 +3,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { computeSeamShift, frameMetadata } from './world-frame.mjs';
 
 const SCALE = 646 / 160; // 4,0375 m / mm
-const SECTORS = [
+const SOURCES = [
   { id: 'oldtown', obj: 'data_sources/oldtown_annecy/model.obj', offsetX: -80 },
   { id: 'valvert', obj: 'data_sources/valvert_loverchy/model.obj', offsetX: 80 },
 ];
+const outDir = path.resolve('public/data/baked');
 const COLORS = {
   Water: 0x0064ff,
   'Parks & Grass': 0x4ea45b,
@@ -28,10 +28,6 @@ const LODS = [
   { name: 'lod1', cell: 1.4, cap: 30000 },
   { name: 'lod2', cell: 3.6, cap: 10000 },
 ];
-
-// Même correction de datum que merge-sectors.mjs, calculée dans world-frame.mjs.
-const seamShift = computeSeamShift();
-const HEIGHT_SHIFTS = { oldtown: 0, valvert: seamShift };
 
 async function parseObj(file) {
   const coords = [];
@@ -68,14 +64,18 @@ function bake(records, lod, offsetX, heightShift = 0) {
     if (SKIP.has(category)) continue;
     const color = COLORS[category] ?? 0x8a8a8a;
     const tri = [];
-    let cx = 0, cy = 0, cz = 0;
+    let cx = 0,
+      cy = 0,
+      cz = 0;
     for (let k = 0; k < 3; k++) {
       const vi = records[f + 1 + k];
       const x = (records.x[vi * 3] + offsetX) * SCALE;
       const y = records.x[vi * 3 + 2] * SCALE + heightShift;
       const z = -records.x[vi * 3 + 1] * SCALE;
       tri.push([x, y, z]);
-      cx += x / 3; cy += y / 3; cz += z / 3;
+      cx += x / 3;
+      cy += y / 3;
+      cz += z / 3;
     }
     const key = `${category}|${Math.round(cx / lod.cell)}|${Math.round(cy / lod.cell)}|${Math.round(cz / lod.cell)}`;
     if (seen.has(key)) continue;
@@ -105,18 +105,26 @@ function packTiled(prefix, geo, tileSize) {
   }
   for (const [key, list] of groups) {
     const [tx, tz] = key.split('|').map(Number);
-    const pos = [], col = [], idx = [];
-    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    const pos = [],
+      col = [],
+      idx = [];
+    const lo = [Infinity, Infinity, Infinity],
+      hi = [-Infinity, -Infinity, -Infinity];
     for (const t of list) {
       const base = idx.length / 3;
       for (let k = 0; k < 9; k += 3) {
         const p = t * 9 + k;
-        const x = geo.pos[p], y = geo.pos[p + 1], z = geo.pos[p + 2];
+        const x = geo.pos[p],
+          y = geo.pos[p + 1],
+          z = geo.pos[p + 2];
         pos.push(x, y, z);
         col.push(geo.col[p], geo.col[p + 1], geo.col[p + 2]);
-        if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
-        if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
-        if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+        if (x < lo[0]) lo[0] = x;
+        if (x > hi[0]) hi[0] = x;
+        if (y < lo[1]) lo[1] = y;
+        if (y > hi[1]) hi[1] = y;
+        if (z < lo[2]) lo[2] = z;
+        if (z > hi[2]) hi[2] = z;
       }
       idx.push(base, base + 1, base + 2);
     }
@@ -143,7 +151,9 @@ function concatGeos(geos) {
   const pos = new Float32Array(vertexFloats);
   const col = new Uint8Array(vertexFloats);
   const idx = new Uint32Array(indexCount);
-  let vo = 0, io = 0, base = 0;
+  let vo = 0,
+    io = 0,
+    base = 0;
   for (const g of geos) {
     pos.set(g.pos, vo);
     col.set(g.col, vo);
@@ -157,12 +167,14 @@ function concatGeos(geos) {
 function pack(binPath, geo) {
   const n = geo.pos.length / 3;
   if (n === 0) return { file: path.basename(binPath), vertices: 0, triangles: 0 };
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < geo.pos.length; i += 3) for (let k = 0; k < 3; k++) {
-    const v = geo.pos[i + k];
-    if (v < lo[k]) lo[k] = v;
-    if (v > hi[k]) hi[k] = v;
-  }
+  const lo = [Infinity, Infinity, Infinity],
+    hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < geo.pos.length; i += 3)
+    for (let k = 0; k < 3; k++) {
+      const v = geo.pos[i + k];
+      if (v < lo[k]) lo[k] = v;
+      if (v > hi[k]) hi[k] = v;
+    }
   const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1);
   const scale = 65535 / span;
   const header = new ArrayBuffer(28);
@@ -179,16 +191,27 @@ function pack(binPath, geo) {
   new DataView(scaleBuf).setFloat32(0, scale, true);
   const q = new Int16Array(n * 3);
   for (let i = 0; i < geo.pos.length; i++) q[i] = Math.round((geo.pos[i] - lo[i % 3]) * scale) - 32768;
-  const parts = [Buffer.from(header), Buffer.from(scaleBuf), Buffer.from(q.buffer), Buffer.from(geo.col), Buffer.from(geo.idx.buffer)];
+  const parts = [
+    Buffer.from(header),
+    Buffer.from(scaleBuf),
+    Buffer.from(q.buffer),
+    Buffer.from(geo.col),
+    Buffer.from(geo.idx.buffer),
+  ];
   fs.writeFileSync(binPath, Buffer.concat(parts));
   return { file: path.basename(binPath), vertices: n, triangles: geo.idx.length / 3 };
 }
 
 /** Génère des volumes de bâtiments depuis le masque du secteur (déjà cuit). */
-function bakeBuildings(surveyFile, offsetX, lod, heightShift = 0) {
-  const S = JSON.parse(fs.readFileSync(surveyFile, 'utf8'));
-  const HW = S.hw ?? 161, KM = S.km, KV = S.kv, RR = S.R;
-  const CENTER = (HW - 1) / 2, CELL = (HW - 1) / RR, STEP = 2, GW = Math.floor((HW - 1) / STEP) + 1;
+function bakeBuildings(S, offsetX, lod, heightShift = 0) {
+  const HW = S.hw ?? 161,
+    KM = S.km,
+    KV = S.kv,
+    RR = S.R;
+  const CENTER = (HW - 1) / 2,
+    CELL = (HW - 1) / RR,
+    STEP = 2,
+    GW = Math.floor((HW - 1) / STEP) + 1;
   const hBytes = Buffer.from(S.H, 'base64');
   const height = new Float32Array(HW * HW);
   for (let i = 0; i < height.length; i++) height[i] = (hBytes[i] / 15) * KV;
@@ -198,18 +221,24 @@ function bakeBuildings(surveyFile, offsetX, lod, heightShift = 0) {
   const ground = (gx, gy) => {
     const x = Math.max(0, Math.min(HW - 1 - 1e-6, gx + CENTER));
     const y = Math.max(0, Math.min(HW - 1 - 1e-6, gy + CENTER));
-    const gi = Math.min(GW - 2, Math.floor(x / STEP)), gj = Math.min(GW - 2, Math.floor(y / STEP));
+    const gi = Math.min(GW - 2, Math.floor(x / STEP)),
+      gj = Math.min(GW - 2, Math.floor(y / STEP));
     const fx = Math.max(0, Math.min(1, (x - gi * STEP) / STEP));
     const fy = Math.max(0, Math.min(1, (y - gj * STEP) / STEP));
-    const i = gi * STEP, j = gj * STEP;
-    const a = height[j * HW + i], b = height[j * HW + i + STEP];
-    const c = height[(j + STEP) * HW + i], d = height[(j + STEP) * HW + i + STEP];
+    const i = gi * STEP,
+      j = gj * STEP;
+    const a = height[j * HW + i],
+      b = height[j * HW + i + STEP];
+    const c = height[(j + STEP) * HW + i],
+      d = height[(j + STEP) * HW + i + STEP];
     return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
   };
   const seen = new Uint8Array(RR * RR);
   const stack = new Int32Array(RR * RR);
   const minCount = lod.name === 'lod0' ? 6 : lod.name === 'lod1' ? 10 : 24;
-  const pos = [], col = [], idx = [];
+  const pos = [],
+    col = [],
+    idx = [];
   const pushTri = (a, b, c) => {
     const base = idx.length / 3;
     for (const v of [a, b, c]) {
@@ -220,105 +249,113 @@ function bakeBuildings(surveyFile, offsetX, lod, heightShift = 0) {
   };
   for (let seed = 0; seed < RR * RR; seed++) {
     if (!mask[seed] || seen[seed]) continue;
-    let sp = 0; stack[sp++] = seed; seen[seed] = 1;
-    let minI = RR, maxI = 0, minJ = RR, maxJ = 0, count = 0;
+    let sp = 0;
+    stack[sp++] = seed;
+    seen[seed] = 1;
+    let minI = RR,
+      maxI = 0,
+      minJ = RR,
+      maxJ = 0,
+      count = 0;
     while (sp > 0) {
-      const c = stack[--sp], i = c % RR, j = (c / RR) | 0;
+      const c = stack[--sp],
+        i = c % RR,
+        j = (c / RR) | 0;
       count++;
-      if (i < minI) minI = i; if (i > maxI) maxI = i;
-      if (j < minJ) minJ = j; if (j > maxJ) maxJ = j;
+      if (i < minI) minI = i;
+      if (i > maxI) maxI = i;
+      if (j < minJ) minJ = j;
+      if (j > maxJ) maxJ = j;
       for (const n of [i > 0 ? c - 1 : -1, i < RR - 1 ? c + 1 : -1, j > 0 ? c - RR : -1, j < RR - 1 ? c + RR : -1]) {
-        if (n >= 0 && mask[n] && !seen[n]) { seen[n] = 1; stack[sp++] = n; }
+        if (n >= 0 && mask[n] && !seen[n]) {
+          seen[n] = 1;
+          stack[sp++] = n;
+        }
       }
     }
     if (count < minCount) continue;
     // Un composant peut fusionner plusieurs îlots : on le découpe en blocs de 10 cellules.
     for (let j0 = minJ; j0 <= maxJ; j0 += 10) {
       for (let i0 = minI; i0 <= maxI; i0 += 10) {
-        let cells = 0, ci0 = RR, ci1 = 0, cj0 = RR, cj1 = 0;
+        let cells = 0,
+          ci0 = RR,
+          ci1 = 0,
+          cj0 = RR,
+          cj1 = 0;
         for (let j = j0; j < Math.min(maxJ + 1, j0 + 10); j++) {
           for (let i = i0; i < Math.min(maxI + 1, i0 + 10); i++) {
             if (!mask[j * RR + i]) continue;
             cells++;
-            if (i < ci0) ci0 = i; if (i > ci1) ci1 = i;
-            if (j < cj0) cj0 = j; if (j > cj1) cj1 = j;
+            if (i < ci0) ci0 = i;
+            if (i > ci1) ci1 = i;
+            if (j < cj0) cj0 = j;
+            if (j > cj1) cj1 = j;
           }
         }
         if (cells < minCount) continue;
-        const x0 = -CENTER + (ci0 + 0.5) * CELL, x1 = -CENTER + (ci1 + 0.5) * CELL;
-        const z0 = -CENTER + (cj0 + 0.5) * CELL, z1 = -CENTER + (cj1 + 0.5) * CELL;
+        const x0 = -CENTER + (ci0 + 0.5) * CELL,
+          x1 = -CENTER + (ci1 + 0.5) * CELL;
+        const z0 = -CENTER + (cj0 + 0.5) * CELL,
+          z1 = -CENTER + (cj1 + 0.5) * CELL;
         if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
-        const g00 = ground(x0, z0), g10 = ground(x1, z0), g11 = ground(x1, z1), g01 = ground(x0, z1);
+        const g00 = ground(x0, z0),
+          g10 = ground(x1, z0),
+          g11 = ground(x1, z1),
+          g01 = ground(x0, z1);
         const top = Math.max(g00, g10, g11, g01) + Math.max(5, Math.min(18, 5 + Math.sqrt(cells) * 0.16));
         const shade = (g) => Math.max(0.72, Math.min(1, 0.78 + g * 0.04));
-        const a = [x0, g00, z0, shade(g00)], b = [x1, g10, z0, shade(g10)];
-        const c = [x1, g11, z1, shade(g11)], d = [x0, g01, z1, shade(g01)];
+        const a = [x0, g00, z0, shade(g00)],
+          b = [x1, g10, z0, shade(g10)];
+        const c = [x1, g11, z1, shade(g11)],
+          d = [x0, g01, z1, shade(g01)];
         const roofShade = 0.62; // toits neutres, pas de motif de fenêtres
-        const at = [x0, top, z0, roofShade], bt = [x1, top, z0, roofShade];
-        const ct = [x1, top, z1, roofShade], dt = [x0, top, z1, roofShade];
-        pushTri(a, b, bt); pushTri(a, bt, at);
-        pushTri(b, c, ct); pushTri(b, ct, bt);
-        pushTri(c, d, dt); pushTri(c, dt, ct);
-        pushTri(d, a, at); pushTri(d, at, dt);
-        pushTri(at, bt, ct); pushTri(at, ct, dt);
+        const at = [x0, top, z0, roofShade],
+          bt = [x1, top, z0, roofShade];
+        const ct = [x1, top, z1, roofShade],
+          dt = [x0, top, z1, roofShade];
+        pushTri(a, b, bt);
+        pushTri(a, bt, at);
+        pushTri(b, c, ct);
+        pushTri(b, ct, bt);
+        pushTri(c, d, dt);
+        pushTri(c, dt, ct);
+        pushTri(d, a, at);
+        pushTri(d, at, dt);
+        pushTri(at, bt, ct);
+        pushTri(at, ct, dt);
       }
     }
   }
-  return { pos: Float32Array.from(pos), col: Uint8Array.from(col.map((v) => Math.round(v * 255))), idx: Uint32Array.from(idx) };
+  return {
+    pos: Float32Array.from(pos),
+    col: Uint8Array.from(col.map((v) => Math.round(v * 255))),
+    idx: Uint32Array.from(idx),
+  };
 }
 
-const outDir = path.resolve('public/data/baked');
-fs.mkdirSync(outDir, { recursive: true });
-const manifest = { version: 1, scale: SCALE, frame: frameMetadata(seamShift), sectors: {} };
+/** Cuit un seul monde à partir des deux sources brutes. */
+export async function bakeWorld(world) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const heightShifts = { oldtown: 0, valvert: world.frame.datum.shiftMeters };
+  const manifest = { version: 1, scale: SCALE, frame: world.frame, world: { lods: {}, buildings: {} } };
 
-const parsed = [];
-for (const sector of SECTORS) {
-  const { coords, faces } = await parseObj(sector.obj);
-  faces.x = coords;
-  parsed.push({ ...sector, records: faces });
-  manifest.sectors[sector.id] = { offsetX: sector.offsetX, lods: {}, buildings: {} };
-  for (const lod of LODS) {
-    const geo = bake(faces, lod, sector.offsetX, HEIGHT_SHIFTS[sector.id]);
-    const info = pack(path.join(outDir, `${sector.id}-${lod.name}.bin`), geo);
-    manifest.sectors[sector.id].lods[lod.name] = {
-      ...info,
-      tiles: packTiled(`${sector.id}-${lod.name}`, geo, 320),
-    };
-    const bGeo = bakeBuildings(
-      path.resolve(`public/data/sectors/${sector.id}.json`),
-      sector.offsetX,
-      lod,
-      HEIGHT_SHIFTS[sector.id],
-    );
-    const bInfo = pack(path.join(outDir, `${sector.id}-buildings-${lod.name}.bin`), bGeo);
-    manifest.sectors[sector.id].buildings[lod.name] = {
-      ...bInfo,
-      tiles: packTiled(`${sector.id}-buildings-${lod.name}`, bGeo, 320),
-    };
-    console.log(`${sector.id}/${lod.name}: ${info.triangles} triangles, ${bInfo.triangles} building tris`);
+  const parsed = [];
+  for (const source of SOURCES) {
+    const { coords, faces } = await parseObj(source.obj);
+    faces.x = coords;
+    parsed.push({ ...source, records: faces });
   }
-}
 
-// Monde fusionné : les deux secteurs dans le même chunk.
-manifest.sectors.merged = { offsetX: 0, lods: {}, buildings: {} };
-for (const lod of LODS) {
-  const geo = concatGeos(parsed.map((s) => bake(s.records, lod, s.offsetX, HEIGHT_SHIFTS[s.id])));
-  const info = pack(path.join(outDir, `merged-${lod.name}.bin`), geo);
-  manifest.sectors.merged.lods[lod.name] = {
-    ...info,
-    tiles: packTiled(`merged-${lod.name}`, geo, 320),
-  };
-  const bGeo = concatGeos([
-    bakeBuildings(path.resolve('public/data/sectors/oldtown.json'), -80, lod, 0),
-    bakeBuildings(path.resolve('public/data/sectors/valvert.json'), 80, lod, HEIGHT_SHIFTS.valvert),
-  ]);
-  const bInfo = pack(path.join(outDir, `merged-buildings-${lod.name}.bin`), bGeo);
-  manifest.sectors.merged.buildings[lod.name] = {
-    ...bInfo,
-    tiles: packTiled(`merged-buildings-${lod.name}`, bGeo, 320),
-  };
-  console.log(`merged/${lod.name}: ${info.triangles} triangles, ${bInfo.triangles} building tris`);
-}
+  for (const lod of LODS) {
+    const geo = concatGeos(parsed.map((s) => bake(s.records, lod, s.offsetX, heightShifts[s.id])));
+    const info = pack(path.join(outDir, `world-${lod.name}.bin`), geo);
+    manifest.world.lods[lod.name] = { ...info, tiles: packTiled(`world-${lod.name}`, geo, 320) };
+    const bGeo = bakeBuildings(world, 0, lod, 0);
+    const bInfo = pack(path.join(outDir, `world-buildings-${lod.name}.bin`), bGeo);
+    manifest.world.buildings[lod.name] = { ...bInfo, tiles: packTiled(`world-buildings-${lod.name}`, bGeo, 320) };
+    console.log(`world/${lod.name}: ${info.triangles} triangles, ${bInfo.triangles} building tris`);
+  }
 
-fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
-console.log('baked ->', outDir);
+  fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
+  console.log('baked ->', outDir);
+}
