@@ -125,7 +125,7 @@ export function sampleHeight(terrain, x, z) {
   return best;
 }
 
-function emptyMesh() {
+export function emptyMesh() {
   return { positions: [], normals: [], indices: [] };
 }
 
@@ -384,6 +384,10 @@ function polygonCentroid(points) {
 }
 
 function addRoofTriangle(mesh, a, b, c, roofY) {
+  // x/east and z/south invert the conventional 2D Y axis: negative XZ
+  // signed area is the upward-facing winding in the Three.js world frame.
+  const signedArea = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+  if (signedArea > 0) [b, c] = [c, b];
   const ids = [
     addVertex(mesh, a[0], roofY, a[1], 0, 1, 0),
     addVertex(mesh, b[0], roofY, b[1], 0, 1, 0),
@@ -418,7 +422,7 @@ function buildingHeightM(building) {
 }
 
 /** Bake each building footprint independently; no mask-cell rectangle merging. */
-function buildBuildingTiles(city, terrain, tiles) {
+export function buildBuildingTiles(city, terrain, tiles) {
   const statistics = {
     buildingParts: 0,
     measuredHeights: 0,
