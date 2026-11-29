@@ -202,129 +202,26 @@ function pack(binPath, geo) {
   return { file: path.basename(binPath), vertices: n, triangles: geo.idx.length / 3 };
 }
 
-/** Génère des volumes de bâtiments depuis le masque du secteur (déjà cuit). */
-function bakeBuildings(S, offsetX, lod, heightShift = 0) {
-  const HW = S.hw ?? 161,
-    KM = S.km,
-    KV = S.kv,
-    RR = S.R;
-  const CENTER = (HW - 1) / 2,
-    CELL = (HW - 1) / RR,
-    STEP = 2,
-    GW = Math.floor((HW - 1) / STEP) + 1;
-  const hBytes = Buffer.from(S.H, 'base64');
-  const height = new Float32Array(HW * HW);
-  for (let i = 0; i < height.length; i++) height[i] = (hBytes[i] / 15) * KV;
-  const mBytes = Buffer.from(S.M, 'base64');
-  const mask = new Uint8Array(RR * RR);
-  for (let i = 0; i < mask.length; i++) mask[i] = (mBytes[i >> 3] >> (7 - (i & 7))) & 1;
-  const ground = (gx, gy) => {
-    const x = Math.max(0, Math.min(HW - 1 - 1e-6, gx + CENTER));
-    const y = Math.max(0, Math.min(HW - 1 - 1e-6, gy + CENTER));
-    const gi = Math.min(GW - 2, Math.floor(x / STEP)),
-      gj = Math.min(GW - 2, Math.floor(y / STEP));
-    const fx = Math.max(0, Math.min(1, (x - gi * STEP) / STEP));
-    const fy = Math.max(0, Math.min(1, (y - gj * STEP) / STEP));
-    const i = gi * STEP,
-      j = gj * STEP;
-    const a = height[j * HW + i],
-      b = height[j * HW + i + STEP];
-    const c = height[(j + STEP) * HW + i],
-      d = height[(j + STEP) * HW + i + STEP];
-    return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
-  };
-  const seen = new Uint8Array(RR * RR);
-  const stack = new Int32Array(RR * RR);
-  const minCount = lod.name === 'lod0' ? 6 : lod.name === 'lod1' ? 10 : 24;
+/** Cuit les vrais triangles de bâtiments du monde (B), décimés par LOD. */
+function bakeBuildings(S, lod) {
+  const rawB = Buffer.from(S.B, 'base64');
+  const qB = new Int16Array(rawB.buffer, rawB.byteOffset, rawB.byteLength / 2);
+  const KM = S.km;
+  const KV = S.kv;
+  const triCount = Math.floor(qB.length / 9);
+  const step = lod.name === 'lod0' ? 1 : lod.name === 'lod1' ? 2 : 4;
   const pos = [],
     col = [],
     idx = [];
-  const pushTri = (a, b, c) => {
+  for (let t = 0; t < triCount; t += step) {
     const base = idx.length / 3;
-    for (const v of [a, b, c]) {
-      pos.push((v[0] + offsetX) * KM, v[1] + heightShift, -v[2] * KM);
-      col.push(v[3], v[3], v[3]);
+    for (let k = 0; k < 3; k++) {
+      const q = t * 9 + k * 3;
+      pos.push((qB[q] / 100) * KM, (qB[q + 2] / 100 - 1) * KV, (-qB[q + 1] / 100) * KM);
+      const shade = 0.82 + ((t + k) % 5) * 0.02;
+      col.push(shade, shade, shade);
     }
     idx.push(base, base + 1, base + 2);
-  };
-  for (let seed = 0; seed < RR * RR; seed++) {
-    if (!mask[seed] || seen[seed]) continue;
-    let sp = 0;
-    stack[sp++] = seed;
-    seen[seed] = 1;
-    let minI = RR,
-      maxI = 0,
-      minJ = RR,
-      maxJ = 0,
-      count = 0;
-    while (sp > 0) {
-      const c = stack[--sp],
-        i = c % RR,
-        j = (c / RR) | 0;
-      count++;
-      if (i < minI) minI = i;
-      if (i > maxI) maxI = i;
-      if (j < minJ) minJ = j;
-      if (j > maxJ) maxJ = j;
-      for (const n of [i > 0 ? c - 1 : -1, i < RR - 1 ? c + 1 : -1, j > 0 ? c - RR : -1, j < RR - 1 ? c + RR : -1]) {
-        if (n >= 0 && mask[n] && !seen[n]) {
-          seen[n] = 1;
-          stack[sp++] = n;
-        }
-      }
-    }
-    if (count < minCount) continue;
-    // Un composant peut fusionner plusieurs îlots : on le découpe en blocs de 10 cellules.
-    for (let j0 = minJ; j0 <= maxJ; j0 += 10) {
-      for (let i0 = minI; i0 <= maxI; i0 += 10) {
-        let cells = 0,
-          ci0 = RR,
-          ci1 = 0,
-          cj0 = RR,
-          cj1 = 0;
-        for (let j = j0; j < Math.min(maxJ + 1, j0 + 10); j++) {
-          for (let i = i0; i < Math.min(maxI + 1, i0 + 10); i++) {
-            if (!mask[j * RR + i]) continue;
-            cells++;
-            if (i < ci0) ci0 = i;
-            if (i > ci1) ci1 = i;
-            if (j < cj0) cj0 = j;
-            if (j > cj1) cj1 = j;
-          }
-        }
-        if (cells < minCount) continue;
-        const x0 = -CENTER + (ci0 + 0.5) * CELL,
-          x1 = -CENTER + (ci1 + 0.5) * CELL;
-        const z0 = -CENTER + (cj0 + 0.5) * CELL,
-          z1 = -CENTER + (cj1 + 0.5) * CELL;
-        if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
-        const g00 = ground(x0, z0),
-          g10 = ground(x1, z0),
-          g11 = ground(x1, z1),
-          g01 = ground(x0, z1);
-        const top = Math.max(g00, g10, g11, g01) + Math.max(5, Math.min(18, 5 + Math.sqrt(cells) * 0.16));
-        const shade = (g) => Math.max(0.72, Math.min(1, 0.78 + g * 0.04));
-        const a = [x0, g00, z0, shade(g00)],
-          b = [x1, g10, z0, shade(g10)];
-        const c = [x1, g11, z1, shade(g11)],
-          d = [x0, g01, z1, shade(g01)];
-        const roofShade = 0.62; // toits neutres, pas de motif de fenêtres
-        const at = [x0, top, z0, roofShade],
-          bt = [x1, top, z0, roofShade];
-        const ct = [x1, top, z1, roofShade],
-          dt = [x0, top, z1, roofShade];
-        pushTri(a, b, bt);
-        pushTri(a, bt, at);
-        pushTri(b, c, ct);
-        pushTri(b, ct, bt);
-        pushTri(c, d, dt);
-        pushTri(c, dt, ct);
-        pushTri(d, a, at);
-        pushTri(d, at, dt);
-        pushTri(at, bt, ct);
-        pushTri(at, ct, dt);
-      }
-    }
   }
   return {
     pos: Float32Array.from(pos),
@@ -350,7 +247,7 @@ export async function bakeWorld(world) {
     const geo = concatGeos(parsed.map((s) => bake(s.records, lod, s.offsetX, heightShifts[s.id])));
     const info = pack(path.join(outDir, `world-${lod.name}.bin`), geo);
     manifest.world.lods[lod.name] = { ...info, tiles: packTiled(`world-${lod.name}`, geo, 320) };
-    const bGeo = bakeBuildings(world, 0, lod, 0);
+    const bGeo = bakeBuildings(world, lod);
     const bInfo = pack(path.join(outDir, `world-buildings-${lod.name}.bin`), bGeo);
     manifest.world.buildings[lod.name] = { ...bInfo, tiles: packTiled(`world-buildings-${lod.name}`, bGeo, 320) };
     console.log(`world/${lod.name}: ${info.triangles} triangles, ${bInfo.triangles} building tris`);

@@ -41,7 +41,12 @@ test('le monde unique conserve les apports des deux sources', async () => {
     Buffer.from(world.TR, 'base64').length,
     Buffer.from(oldtown.survey.TR, 'base64').length + Buffer.from(valvert.survey.TR, 'base64').length,
   );
-  assert.ok(Buffer.from(world.B, 'base64').length > 0, 'bâtiments des deux sources conservés');
+  const buildingBytes = Buffer.from(world.B, 'base64');
+  const buildingQ = new Int16Array(buildingBytes.buffer, buildingBytes.byteOffset, buildingBytes.length / 2);
+  const heights = new Set<number>();
+  for (let i = 2; i < buildingQ.length; i += 3) heights.add(buildingQ[i]);
+  assert.ok(buildingBytes.length / 18 > 20000, 'vrais triangles de bâtiments, pas des blocs de masque');
+  assert.ok(heights.size > 100, 'les bâtiments ont des hauteurs variées');
   assert.equal(world.connector, undefined, 'aucun ruban artificiel');
   assert.ok(world.frame, 'le repère documenté est conservé');
 

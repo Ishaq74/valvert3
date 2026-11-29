@@ -3,9 +3,9 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 
-const SCALE = 646 / 160; // 1 mm du modèle ≈ 4,0375 m (bbox OSM 646 m / 160 mm)
+export const SCALE = 646 / 160; // 1 mm du modèle ≈ 4,0375 m (bbox OSM 646 m / 160 mm)
 const KM = SCALE; // une unité de grille = 1 mm du modèle
-const KV = 4.3; // mètres par unité de hauteur encodée (max ~72 m sur 255 octets)
+export const KV = 4.3; // mètres par unité de hauteur encodée (max ~72 m sur 255 octets)
 const HW = 161;
 const RR = 320;
 

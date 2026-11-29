@@ -9,7 +9,7 @@ import { importSource } from './import-source.mjs';
 const dataDir = path.resolve('public/data');
 const oldtown = await importSource('data_sources/oldtown_annecy/model.obj');
 const valvert = await importSource('data_sources/valvert_loverchy/model.obj');
-const world = buildWorldDataset(oldtown.survey, valvert.survey);
+const world = buildWorldDataset(oldtown.survey, valvert.survey, oldtown, valvert);
 
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, 'world.json'), JSON.stringify(world));

@@ -1,8 +1,9 @@
 // Assemblage interne de scripts/build-world.mjs : construit un seul monde à
 // partir des deux relevés bruts. Aucune sortie de secteur, aucun ruban de rue.
+import { KV, SCALE } from './import-source.mjs';
 import { computeSeamShift, decodeHeightGrid, frameMetadata } from './world-frame.mjs';
 
-export function buildWorldDataset(oldTown, valVert) {
+export function buildWorldDataset(oldTown, valVert, oldSource, valSource) {
   const KM = oldTown.km;
   const KV = oldTown.kv;
   const HW = 321;
@@ -107,121 +108,26 @@ export function buildWorldDataset(oldTown, valVert) {
   TR.set(tOld, 0);
   TR.set(tVal, tOld.length);
 
-  // L'OBJ ne contient que les toits : les triangles bruts donnent des dalles
-  // plates. On extrude les empreintes du masque en vrais volumes (murs + toit).
-  const components = [];
-  const seen = new Uint8Array(RR * RR);
-  const stack = new Int32Array(RR * RR);
-  for (let seed = 0; seed < RR * RR; seed++) {
-    if (!mask[seed] || seen[seed]) continue;
-    let sp = 0;
-    stack[sp++] = seed;
-    seen[seed] = 1;
-    let minI = RR,
-      maxI = 0,
-      minJ = RR,
-      maxJ = 0,
-      count = 0;
-    while (sp > 0) {
-      const c = stack[--sp];
-      const i = c % RR,
-        j = (c / RR) | 0;
-      count++;
-      if (i < minI) minI = i;
-      if (i > maxI) maxI = i;
-      if (j < minJ) minJ = j;
-      if (j > maxJ) maxJ = j;
-      for (const n of [i > 0 ? c - 1 : -1, i < RR - 1 ? c + 1 : -1, j > 0 ? c - RR : -1, j < RR - 1 ? c + RR : -1]) {
-        if (n >= 0 && mask[n] && !seen[n]) {
-          seen[n] = 1;
-          stack[sp++] = n;
-        }
-      }
-    }
-    if (count >= 24 && maxI - minI < 200 && maxJ - minJ < 200) components.push({ minI, maxI, minJ, maxJ, count });
-  }
-  components.sort((a, b) => b.count - a.count);
-
-  // `height` contient déjà des mètres ; ne pas réappliquer le décodage des octets H.
-  const hz = (i, j) => height[j * HW + i];
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const groundAt = (gx, gy) => {
-    const x = clamp(gx + CENTER, 0, HW - 1 - 1e-6);
-    const y = clamp(gy + CENTER, 0, HW - 1 - 1e-6);
-    const gi = Math.min(GW - 2, Math.floor(x / STEP));
-    const gj = Math.min(GW - 2, Math.floor(y / STEP));
-    const fx = clamp((x - gi * STEP) / STEP, 0, 1);
-    const fy = clamp((y - gj * STEP) / STEP, 0, 1);
-    const i = gi * STEP,
-      j = gj * STEP;
-    const a = hz(i, j),
-      b = hz(i + STEP, j),
-      c = hz(i, j + STEP),
-      d = hz(i + STEP, j + STEP);
-    return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
-  };
-  const quad = [];
-  const pushTri = (a, b, c) => quad.push(...a, ...b, ...c);
-  const TILE = 10;
-  let built = 0;
-  for (const comp of components) {
-    for (let j0 = comp.minJ; j0 <= comp.maxJ; j0 += TILE) {
-      for (let i0 = comp.minI; i0 <= comp.maxI; i0 += TILE) {
-        if (built >= 1400) break;
-        let count = 0,
-          mni = RR,
-          mxi = 0,
-          mnj = RR,
-          mxj = 0;
-        for (let j = j0; j < Math.min(comp.maxJ + 1, j0 + TILE); j++) {
-          for (let i = i0; i < Math.min(comp.maxI + 1, i0 + TILE); i++) {
-            if (!mask[j * RR + i]) continue;
-            count++;
-            if (i < mni) mni = i;
-            if (i > mxi) mxi = i;
-            if (j < mnj) mnj = j;
-            if (j > mxj) mxj = j;
-          }
-        }
-        if (count < 12) continue;
-        const x0 = -CENTER + (mni + 0.5) * CELL;
-        const x1 = -CENTER + (mxi + 0.5) * CELL;
-        const z0 = -CENTER + (mnj + 0.5) * CELL;
-        const z1 = -CENTER + (mxj + 0.5) * CELL;
-        if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
-        built++;
-        const g00 = groundAt(x0, z0),
-          g10 = groundAt(x1, z0);
-        const g11 = groundAt(x1, z1),
-          g01 = groundAt(x0, z1);
-        const top = Math.max(g00, g10, g11, g01) + Math.max(5, Math.min(18, 5 + Math.sqrt(count) * 0.16));
-        const a = [x0, g00, z0],
-          b = [x1, g10, z0],
-          c = [x1, g11, z1],
-          d = [x0, g01, z1];
-        const at = [x0, top, z0],
-          bt = [x1, top, z0],
-          ct = [x1, top, z1],
-          dt = [x0, top, z1];
-        pushTri(a, b, bt);
-        pushTri(a, bt, at);
-        pushTri(b, c, ct);
-        pushTri(b, ct, bt);
-        pushTri(c, d, dt);
-        pushTri(c, dt, ct);
-        pushTri(d, a, at);
-        pushTri(d, at, dt);
-        pushTri(at, bt, ct);
-        pushTri(at, ct, dt);
+  // Vrais triangles de bâtiments des OBJ, pas des blocs extraits du masque.
+  const buildingQ = [];
+  for (const [source, offX, heightShift] of [
+    [oldSource, -80, 0],
+    [valSource, 80, seamShift],
+  ]) {
+    const faces = source.groups.get('Buildings') ?? [];
+    const coords = source.coords;
+    for (let i = 0; i + 2 < faces.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const vi = faces[i + k];
+        const x = coords[vi * 3] + offX;
+        const y = coords[vi * 3 + 1];
+        const h = coords[vi * 3 + 2] * SCALE + heightShift;
+        const clampI16 = (v) => Math.max(-32768, Math.min(32767, Math.round(v)));
+        buildingQ.push(clampI16(x * 100), clampI16(y * 100), clampI16((h / KV + 1) * 100));
       }
     }
   }
-  const B = new Int16Array(quad.length);
-  for (let i = 0; i < quad.length; i += 3) {
-    B[i] = Math.round(quad[i] * 100);
-    B[i + 1] = Math.round(quad[i + 2] * 100);
-    B[i + 2] = Math.round((quad[i + 1] / KV + 1) * 100);
-  }
+  const B = Int16Array.from(buildingQ);
 
   const offsetPoint = (p, offX) => [+(p[0] + offX).toFixed(2), +p[1].toFixed(2)];
   const wp = [...oldTown.wp.map((p) => offsetPoint(p, -80)), ...valVert.wp.map((p) => offsetPoint(p, 80))];
