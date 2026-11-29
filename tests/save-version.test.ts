@@ -22,8 +22,8 @@ const world = {
 const state = createFreshGameState(world);
 const jsonV4 = exportStateAsJson(state, 'test');
 const envelopeV4 = JSON.parse(jsonV4) as { version: number; state: Record<string, unknown> };
-const legacyState = { ...envelopeV4.state, version: 3 };
-delete legacyState.worldId;
+const { worldId: _legacyWorldId, ...legacyFields } = envelopeV4.state;
+const legacyState = { ...legacyFields, version: 3 };
 const jsonV3 = JSON.stringify({ ...envelopeV4, version: 3, state: legacyState });
 const jsonV2 = JSON.stringify({ ...envelopeV4, version: 2 });
 
