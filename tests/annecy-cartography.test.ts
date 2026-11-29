@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-// @ts-expect-error This is an executable Node ESM authoring script; helpers are exported for tests.
 import {
   buildAnnecyCityPackage,
   geometryIntersectsBoundary,
@@ -29,7 +28,7 @@ test('line crossing a boundary is retained even when its endpoints are outside',
   assert.equal(geometryIntersectsBoundary(line, square), true);
 });
 
-test('city package keeps a local metric frame and rejects a wrong administrative feature', () => {
+test('city package keeps a local metric frame and a local boundary', () => {
   const boundary = {
     type: 'Feature',
     properties: { code_insee: '74010', nom: 'Annecy' },
@@ -49,5 +48,7 @@ test('city package keeps a local metric frame and rejects a wrong administrative
   assert.equal(packageData.frame.crs, 'EPSG:2154');
   assert.equal(packageData.frame.units, 'metres');
   assert.ok(packageData.areaKm2 > 1);
-  assert.ok(packageData.boundary.coordinates[0].every((point) => point.length === 2));
+  assert.ok(packageData.boundary);
+  const localBoundary = packageData.boundary as { coordinates: number[][][] };
+  assert.ok(localBoundary.coordinates[0].every((point: number[]) => point.length === 2));
 });
