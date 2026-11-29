@@ -519,6 +519,59 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(host);
 
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!walkModeRef.current) return;
+      if (
+        [
+          'KeyW',
+          'KeyA',
+          'KeyS',
+          'KeyD',
+          'ArrowUp',
+          'ArrowDown',
+          'ArrowLeft',
+          'ArrowRight',
+          'ShiftLeft',
+          'ShiftRight',
+        ].includes(event.code)
+      ) {
+        event.preventDefault();
+        heldKeysRef.current[event.code] = true;
+      }
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      delete heldKeysRef.current[event.code];
+    };
+    const onWindowBlur = () => {
+      heldKeysRef.current = {};
+    };
+    const onMouseMove = (event: MouseEvent) => {
+      if (!walkModeRef.current || document.pointerLockElement !== renderer.domElement) return;
+      const state = walkStateRef.current;
+      state.yaw -= event.movementX * 0.0024;
+      state.pitch = THREE.MathUtils.clamp(state.pitch - event.movementY * 0.0022, -1.35, 1.35);
+    };
+    const onCanvasClick = () => {
+      if (walkModeRef.current && document.pointerLockElement !== renderer.domElement) {
+        void renderer.domElement.requestPointerLock?.();
+      }
+    };
+    const onPointerLockChange = () => {
+      if (!walkModeRef.current) return;
+      setWalkHint(
+        document.pointerLockElement === renderer.domElement
+          ? 'Marche : ZQSD/flèches · Maj courir · souris regarder · Échap libérer la souris'
+          : 'Clique dans la vue pour reprendre la souris · ZQSD/flèches pour marcher',
+      );
+    };
+
+    window.addEventListener('keydown', onKeyDown, { passive: false });
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    renderer.domElement.addEventListener('mousemove', onMouseMove);
+    renderer.domElement.addEventListener('click', onCanvasClick);
+    document.addEventListener('pointerlockchange', onPointerLockChange);
+
     const load = async () => {
       try {
         const [manifestResponse, terrainResponse] = await Promise.all([
