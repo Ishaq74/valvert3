@@ -19,9 +19,7 @@ Depuis la branche `feat/annecy-city-cartography`, exécuter dans cet ordre :
 
 ```bash
 pnpm install
-pnpm fetch:annecy
-pnpm fetch:annecy:terrain
-pnpm bake:annecy
+pnpm cartography:annecy
 pnpm dev
 ```
 
@@ -46,7 +44,7 @@ Le script `scripts/bake-annecy-tiles.mjs` :
 - génère aussi un aperçu global de terrain décimé à **50 m**, axes routiers, contours de bâtiments, frontière communale, surfaces d’eau et zones végétalisées ;
 - écrit `public/data/annecy-tiles/manifest.json` et les meshes binaires.
 
-Les extractions et meshes sont ignorés par Git afin de ne pas versionner des fichiers très volumineux avant leur contrôle qualité et leur optimisation.
+Les trois commandes peuvent être lancées séparément pour diagnostiquer une étape ; `pnpm cartography:annecy` les enchaîne dans le bon ordre. Les extractions et meshes sont ignorés par Git afin de ne pas versionner des fichiers très volumineux avant leur contrôle qualité et leur optimisation.
 
 ## Inspecteur développeur 2D et 3D
 
