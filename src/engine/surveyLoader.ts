@@ -764,61 +764,8 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
       disposables.push(reliefGeo, reliefMat);
     }
 
-    // Semelle : comble l'espace restant sous les pieds de façade quand le sol est en pente.
-    const skirtPos: number[] = [];
-    const seenEdges = new Set<string>();
-    const edgeKey = (a: [number, number, number], b: [number, number, number]): string =>
-      [a, b]
-        .map((p) => `${Math.round(p[0] * 100)}:${Math.round(p[2] * 100)}`)
-        .sort()
-        .join('|');
-    for (const tri of facadeTriangles) {
-      const st = clusterStats.get(tri.root)!;
-      for (let e = 0; e < 3; e++) {
-        const a = tri.v[e];
-        const b = tri.v[(e + 1) % 3];
-        if (a[1] > st.minY + 1.2 || b[1] > st.minY + 1.2) continue;
-        const da = a[1] - getHeight(a[0], a[2]);
-        const db = b[1] - getHeight(b[0], b[2]);
-        if (da < 0.08 && db < 0.08) continue;
-        if (da > 2.5 || db > 2.5) continue;
-        const key = edgeKey(a, b);
-        if (seenEdges.has(key)) continue;
-        seenEdges.add(key);
-        const ga = Math.min(getHeight(a[0], a[2]) - 0.06, a[1]);
-        const gb = Math.min(getHeight(b[0], b[2]) - 0.06, b[1]);
-        skirtPos.push(
-          a[0],
-          a[1],
-          a[2],
-          b[0],
-          gb,
-          b[2],
-          b[0],
-          b[1],
-          b[2],
-          a[0],
-          a[1],
-          a[2],
-          a[0],
-          ga,
-          a[2],
-          b[0],
-          gb,
-          b[2],
-        );
-      }
-    }
-    if (skirtPos.length > 0) {
-      const skirtGeo = new THREE.BufferGeometry();
-      skirtGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
-      skirtGeo.computeVertexNormals();
-      const skirtMat = new THREE.MeshLambertMaterial({ color: 0x8f887e, side: THREE.DoubleSide });
-      const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
-      freezeStatic(skirtMesh);
-      exteriorGroup.add(skirtMesh);
-      disposables.push(skirtGeo, skirtMat);
-    }
+    // Anciennes semelles supprimées : elles produisaient des triangles gris
+    // dégénérés (pics le long des façades) sans améliorer l'alignement au sol.
 
     disposables.push(wallGeo, wallMat, plasterGeo, plasterMat, plasterTex, roofGeo, roofMat, roofTex);
   }

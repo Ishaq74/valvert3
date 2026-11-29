@@ -37,9 +37,9 @@ function packPart(geometry, color, scale, ground) {
   const normals = new Float32Array(normal.count * 3);
   const colors = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
-    positions[i * 3] = position.getX(i);
+    positions[i * 3] = position.getX(i) * scale;
     positions[i * 3 + 1] = position.getY(i) * scale - ground;
-    positions[i * 3 + 2] = position.getZ(i);
+    positions[i * 3 + 2] = position.getZ(i) * scale;
     normals[i * 3] = normal.getX(i);
     normals[i * 3 + 1] = normal.getY(i);
     normals[i * 3 + 2] = normal.getZ(i);
