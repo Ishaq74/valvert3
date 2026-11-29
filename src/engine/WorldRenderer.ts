@@ -16,6 +16,7 @@ import {
   type QualityState,
 } from './qualityController';
 import { createTwilightSky, type SkySystem } from './skyDome';
+import { createDistantHorizon } from './distantHorizon';
 import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
 export interface RendererCallbacks {
@@ -42,6 +43,7 @@ export class WorldRenderer {
   private cb: RendererCallbacks;
 
   private sky: SkySystem;
+  private horizon: THREE.Group;
   private hemi: THREE.HemisphereLight;
   private sun: THREE.DirectionalLight;
   private lampLightA: THREE.PointLight;
@@ -151,11 +153,13 @@ export class WorldRenderer {
       initialSettings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      420,
+      600,
     );
     this.camera.rotation.order = 'YXZ';
 
     this.sky = createTwilightSky();
+    this.horizon = createDistantHorizon();
+    this.scene.add(this.horizon);
 
     this.hemi = new THREE.HemisphereLight(0xffe9d4, 0x4b5c6e, 1.32);
     this.sun = new THREE.DirectionalLight(0xffbe82, 1.16);
@@ -1110,6 +1114,8 @@ export class WorldRenderer {
     this.impostorMaterials.forEach((m) => m.dispose());
     this.impostorTextures.forEach((t) => t.dispose());
     this.sky.dispose();
+    this.scene.remove(this.horizon);
+    (this.horizon.userData.dispose as (() => void) | undefined)?.();
     Object.values(this.protagonistRigs).forEach((r) => r.dispose());
     Object.values(this.npcRigs).forEach((r) => r.dispose());
     this.renderer.dispose();

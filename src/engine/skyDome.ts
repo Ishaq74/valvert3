@@ -101,7 +101,7 @@ export function createTwilightSky(): SkySystem {
     uCloudTex: { value: cloudTex },
   };
 
-  const skyGeo = new THREE.SphereGeometry(350, 24, 14);
+  const skyGeo = new THREE.SphereGeometry(480, 24, 14);
   const skyMat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
