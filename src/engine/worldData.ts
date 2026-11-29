@@ -1,0 +1,103 @@
+import type * as THREE from 'three';
+import type { SceneId, SeasonId } from '../types/game';
+
+export interface BakedStreamerView {
+  update: (pos: THREE.Vector3) => void;
+  dispose: () => void;
+  readonly pendingCount: number;
+}
+
+export interface TreeSpot {
+  x: number;
+  y: number;
+  z: number;
+  kind: number;
+  s: number;
+}
+
+export interface TreeMeshes {
+  trunks: THREE.InstancedMesh;
+  crowns: THREE.InstancedMesh;
+}
+
+export interface DoorAnchor {
+  x: number;
+  z: number;
+  exitX: number;
+  exitZ: number;
+  exitYaw: number;
+}
+
+export interface BenchSpot {
+  id: string;
+  x: number;
+  z: number;
+  ry: number;
+}
+
+/** Seam unique entre les données du monde chargées, le rendu et la simulation. */
+export interface WorldData {
+  km: number;
+  kv: number;
+  hw: number;
+  rr: number;
+  cel: number;
+  getHeight: (x: number, z: number) => number;
+  isBlocked: (x: number, z: number) => boolean;
+  benches: BenchSpot[];
+  lamps: Array<{ x: number; y: number; z: number }>;
+  aptDoor: DoorAnchor;
+  schoolDoor: DoorAnchor;
+  startPos: { x: number; z: number; yaw: number };
+  waypoints: Array<[number, number]>;
+  adj: number[][];
+  linkTarget?: string;
+  linkPoint?: { x: number; z: number; yaw: number };
+  sectorId?: string;
+  minimapCanvas: HTMLCanvasElement;
+  shadowTexture: THREE.CanvasTexture;
+  exteriorGroup: THREE.Group;
+  applySeason: (season: SeasonId) => void;
+  setLampGlow: (nightFactor: number) => void;
+  dispose: () => void;
+  treeSpots?: TreeSpot[];
+  treeMeshes?: TreeMeshes;
+  bakedStreamer?: BakedStreamerView;
+}
+
+export interface TerrainField {
+  km: number;
+  kv: number;
+  hw: number;
+  step: number;
+  sample: (i: number, j: number) => number;
+}
+
+/**
+ * Interpolation exacte du maillage rendu : triangles A-B-C et B-D-C, pas une
+ * interpolation bilinéaire plus fine. Le rendu construit ses sommets avec la
+ * même fonction d'échantillonnage que celle utilisée ici.
+ */
+export function terrainHeightAt(field: TerrainField, X: number, Z: number): number {
+  const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  const center = (field.hw - 1) / 2;
+  const x = clamp(X / field.km + center, 0, field.hw - 1 - 1e-6);
+  const y = clamp(-Z / field.km + center, 0, field.hw - 1 - 1e-6);
+  const gw = Math.floor((field.hw - 1) / field.step) + 1;
+  const gi = Math.min(gw - 2, Math.floor(x / field.step));
+  const gj = Math.min(gw - 2, Math.floor(y / field.step));
+  const fx = clamp((x - gi * field.step) / field.step, 0, 1);
+  const fy = clamp((y - gj * field.step) / field.step, 0, 1);
+  const i = gi * field.step;
+  const j = gj * field.step;
+  const a = field.sample(i, j);
+  const b = field.sample(i + field.step, j);
+  const c = field.sample(i, j + field.step);
+  const d = field.sample(i + field.step, j + field.step);
+  return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
+}
+
+/** Hauteur du sol utilisée par la physique, fournie par l'interface du monde. */
+export function groundHeightAt(world: WorldData, sceneId: SceneId, x: number, z: number): number {
+  return sceneId === 'exterior' ? world.getHeight(x, z) : 0;
+}

@@ -11,7 +11,7 @@ import { SmartphoneOverlay } from './components/SmartphoneOverlay';
 import { soundEngine } from './engine/audio';
 import type { FrameStats } from './engine/frameTelemetry';
 import type { BuiltInterior } from './engine/interiors';
-import type { SeynodWorldData } from './engine/surveyLoader';
+import type { WorldData } from './engine/worldData';
 import type { WorldRenderer } from './engine/WorldRenderer';
 import {
   AUTOSAVE_SLOT_ID,
@@ -40,7 +40,7 @@ export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NarrativeWorldEngine | null>(null);
   const rendererRef = useRef<WorldRenderer | null>(null);
-  const worldRef = useRef<SeynodWorldData | null>(null);
+  const worldRef = useRef<WorldData | null>(null);
   const interiorsRef = useRef<Record<'apartment' | 'classroom', BuiltInterior> | null>(null);
   const subTimerRef = useRef<number | null>(null);
   const transitionTimersRef = useRef<number[]>([]);

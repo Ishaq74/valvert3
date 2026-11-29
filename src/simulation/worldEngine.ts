@@ -1,6 +1,6 @@
 import { soundEngine } from '../engine/audio';
 import type { BuiltInterior } from '../engine/interiors';
-import type { SeynodWorldData } from '../engine/surveyLoader';
+import type { WorldData } from '../engine/worldData';
 import type {
   ActiveDialogue,
   GameState,
@@ -23,7 +23,7 @@ export interface EngineCallbacks {
 
 export class NarrativeWorldEngine {
   public state: GameState;
-  private world: SeynodWorldData;
+  private world: WorldData;
   private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
   private cb: EngineCallbacks;
   private nextRingBeepAt = 0;
@@ -37,7 +37,7 @@ export class NarrativeWorldEngine {
 
   constructor(
     initialState: GameState,
-    world: SeynodWorldData,
+    world: WorldData,
     interiors: Record<'apartment' | 'classroom', BuiltInterior>,
     callbacks: EngineCallbacks,
   ) {

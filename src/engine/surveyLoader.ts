@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { SeasonId } from '../types/game';
-import type { BakedStreamer } from './bakedSector';
+import { terrainHeightAt, type BakedStreamerView, type TerrainField, type WorldData } from './worldData';
 import {
   attachRoofSeasonShader,
   attachTerrainMicroDetail,
@@ -47,34 +47,7 @@ export interface LampSpot {
   z: number;
 }
 
-export interface SeynodWorldData {
-  km: number;
-  kv: number;
-  hw: number;
-  rr: number;
-  cel: number;
-  getHeight: (x: number, z: number) => number;
-  isBlocked: (x: number, z: number) => boolean;
-  benches: BenchSpot[];
-  lamps: LampSpot[];
-  aptDoor: { x: number; z: number; exitX: number; exitZ: number; exitYaw: number };
-  schoolDoor: { x: number; z: number; exitX: number; exitZ: number; exitYaw: number };
-  startPos: { x: number; z: number; yaw: number };
-  waypoints: Array<[number, number]>;
-  adj: number[][];
-  minimapCanvas: HTMLCanvasElement;
-  shadowTexture: THREE.CanvasTexture;
-  exteriorGroup: THREE.Group;
-  applySeason: (season: SeasonId) => void;
-  setLampGlow: (nightFactor: number) => void;
-  dispose: () => void;
-  sectorId?: string;
-  linkTarget?: string;
-  linkPoint?: { x: number; z: number; yaw: number };
-  treeSpots?: Array<{ x: number; y: number; z: number; kind: number; s: number }>;
-  treeMeshes?: { trunks: THREE.InstancedMesh; crowns: THREE.InstancedMesh };
-  bakedStreamer?: BakedStreamer;
-}
+export type SeynodWorldData = WorldData;
 
 /** Le relevé est binaire encodé : une troncature silencieure donne du NaN partout. */
 function validateSurveyData(D: RawSurveyData): void {
@@ -185,27 +158,12 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
   const H8 = decodeBase64Bytes(D.H);
   const hz = (i: number, j: number): number => (H8[j * HW + i] / 15) * KV;
   const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+  const terrainField: TerrainField = { km: KM, kv: KV, hw: HW, step: STEP, sample: hz };
 
-  /**
-   * Hauteur "physique" = interpolation exacte du mesh rendu (triangles A-B-C et
-   * B-D-C), et non une interpolation bilinéaire plus fine. Avant cet alignement,
-   * les pieds/pnj pouvaient être à plus de 2 m de la surface affichée.
-   */
-  const getHeight = (X: number, Z: number): number => {
-    const x = clamp(X / KM + CENTER, 0, HW - 1 - 1e-6);
-    const y = clamp(-Z / KM + CENTER, 0, HW - 1 - 1e-6);
-    const gi = Math.min(GW - 2, Math.floor(x / STEP));
-    const gj = Math.min(GW - 2, Math.floor(y / STEP));
-    const fx = clamp((x - gi * STEP) / STEP, 0, 1);
-    const fy = clamp((y - gj * STEP) / STEP, 0, 1);
-    const i = gi * STEP;
-    const j = gj * STEP;
-    const a = hz(i, j);
-    const b = hz(i + STEP, j);
-    const c = hz(i, j + STEP);
-    const d = hz(i + STEP, j + STEP);
-    return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
-  };
+  // Hauteur "physique" : même interpolation que le mesh rendu, définie dans le
+  // seam de données du monde. Avant cet alignement, les pieds/pnj pouvaient être
+  // à plus de 2 m de la surface affichée.
+  const getHeight = (X: number, Z: number): number => terrainHeightAt(terrainField, X, Z);
 
   const RR = D.R;
   const CEL = (HW - 1) / RR;
@@ -340,7 +298,7 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
   // jamais lu ici : seulement un manifeste et un .bin quantifié.
   let baked: { group: THREE.Group; dispose: () => void } | null = null;
   let bakedBuildings: { group: THREE.Group; dispose: () => void } | null = null;
-  let bakedStreamer: BakedStreamer | null = null;
+  let bakedStreamer: BakedStreamerView | null = null;
   const facadeTex = createBuildingFacadeTexture();
   disposables.push(facadeTex);
   if (sectorId !== 'seynod') {

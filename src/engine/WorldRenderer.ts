@@ -7,7 +7,7 @@ import { createCharacterRig, type ArticulatedCharacter } from './characterRig';
 import { FrameTelemetry, type FrameStats } from './frameTelemetry';
 import type { BuiltInterior } from './interiors';
 import { createTwilightSky, type SkySystem } from './skyDome';
-import type { SeynodWorldData } from './surveyLoader';
+import { groundHeightAt, type WorldData } from './worldData';
 
 export interface RendererCallbacks {
   onPromptChange: (label: string | null) => void;
@@ -25,7 +25,7 @@ export class WorldRenderer {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private world: SeynodWorldData;
+  private world: WorldData;
   private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
   private engine: NarrativeWorldEngine;
   private settings: ComfortSettings;
@@ -98,7 +98,7 @@ export class WorldRenderer {
 
   constructor(
     container: HTMLElement,
-    world: SeynodWorldData,
+    world: WorldData,
     interiors: Record<'apartment' | 'classroom', BuiltInterior>,
     engine: NarrativeWorldEngine,
     initialSettings: ComfortSettings,
@@ -602,10 +602,6 @@ export class WorldRenderer {
     return false;
   }
 
-  private getGroundY(sceneId: SceneId, x: number, z: number): number {
-    return sceneId === 'exterior' ? this.world.getHeight(x, z) : 0;
-  }
-
   private pollGamepad(dt: number): { moveX: number; moveZ: number; run: boolean } {
     let moveX = 0;
     let moveZ = 0;
@@ -767,7 +763,7 @@ export class WorldRenderer {
       const isSelfFirstPerson = pid === activeId && !this.settings.thirdPerson && !this.devState.freeFly;
       rig.group.visible = sameScene && !isSelfFirstPerson;
       if (rig.group.visible) {
-        const py = this.getGroundY(pState.scene, pState.x, pState.z);
+        const py = groundHeightAt(this.world, pState.scene, pState.x, pState.z);
         rig.group.position.set(pState.x, py, pState.z);
         rig.group.rotation.y = pState.yaw;
         rig.updateAnimation(
@@ -785,7 +781,7 @@ export class WorldRenderer {
       if (!rig) return;
       rig.group.visible = npc.scene === pose.scene;
       if (rig.group.visible) {
-        const ny = this.getGroundY(npc.scene, npc.x, npc.z);
+        const ny = groundHeightAt(this.world, npc.scene, npc.x, npc.z);
         rig.group.position.set(npc.x, ny, npc.z);
         rig.group.rotation.y = npc.yaw + Math.PI;
         const npcMovingSpeed = !npc.talking && npc.wait <= 0 ? 1.3 : 0;
@@ -801,7 +797,7 @@ export class WorldRenderer {
       }
       const bobY = !this.settings.reducedMotion && moveSpeed > 0.3 ? Math.sin(this.bobTimer * 2) * 0.022 : 0;
 
-      const groundY = this.getGroundY(pose.scene, pose.x, pose.z);
+      const groundY = groundHeightAt(this.world, pose.scene, pose.x, pose.z);
       if (this.settings.thirdPerson) {
         const maxDist = pose.scene === 'exterior' ? 3.3 : 2.15;
         const shoulder = pose.scene === 'exterior' ? 0.28 : 0.16;
@@ -823,7 +819,7 @@ export class WorldRenderer {
 
         const safeX = pose.x + dirX * chosenDist + rightX * shoulder * (chosenDist / maxDist);
         const safeZ = pose.z + dirZ * chosenDist + rightZ * shoulder * (chosenDist / maxDist);
-        const camGround = this.getGroundY(pose.scene, safeX, safeZ);
+        const camGround = groundHeightAt(this.world, pose.scene, safeX, safeZ);
         const desiredY = Math.max(groundY + 1.72, camGround + 1.62) + Math.sin(-pose.pitch) * 0.9;
 
         if (this.snapCameraNextFrame) {

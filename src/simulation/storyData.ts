@@ -1,4 +1,4 @@
-import type { SeynodWorldData } from '../engine/surveyLoader';
+import type { WorldData } from '../engine/worldData';
 import { SAVE_VERSION, type GameState, type PhoneReplyOption, type ProtagonistId, type SceneId } from '../types/game';
 
 export interface ProtagonistMeta {
@@ -93,7 +93,7 @@ export function getSceneLabel(scene: SceneId): string {
   }
 }
 
-export function createFreshGameState(world: SeynodWorldData): GameState {
+export function createFreshGameState(world: WorldData): GameState {
   const wp0 = world.waypoints[0] ?? [-90, 90];
   const wp12 = world.waypoints[12] ?? [65, 63];
   const wp8 = world.waypoints[8] ?? [59.5, -81.9];
