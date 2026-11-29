@@ -289,11 +289,12 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
         g = 146 + grain;
         b = 128 + grain;
       } else if (isBldg) {
-        // Emprise réelle de bâtiment : pierre claire nuancée, plus une plaine verte douce autour.
+        // Sous les bâtiments cuits : sol herbeux tassé, pas une dalle marron
+        // (les emprises sans géométrie réelle ne doivent pas ressembler à des immeubles).
         const grain = (nFine - 0.5) * 10 + (nMid - 0.5) * 8;
-        r = 136 + grain;
-        g = 132 + grain;
-        b = 124 + grain;
+        r = 112 + grain;
+        g = 118 + grain;
+        b = 104 + grain;
       } else if (db === 1) {
         // Trottoir / pied d'immeuble étroit (1,4 m autour des bâtiments)
         const grain = (nFine - 0.5) * 10 + (nMid - 0.5) * 8;

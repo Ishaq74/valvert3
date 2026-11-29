@@ -210,7 +210,7 @@ export function createTwilightSky(): SkySystem {
 
   const midNight = new THREE.Color(0x12192b);
   const midTwi = new THREE.Color(0x524c72);
-  const midGold = new THREE.Color(0xb6a3a3);
+  const midGold = new THREE.Color(0xc9b5a8);
   const midDay = new THREE.Color(0x669fd4);
 
   const horNight = new THREE.Color(0x192338);
@@ -221,7 +221,7 @@ export function createTwilightSky(): SkySystem {
 
   const farNight = new THREE.Color(0x161d30);
   const farTwi = new THREE.Color(0x474561);
-  const farGold = new THREE.Color(0x96909a);
+  const farGold = new THREE.Color(0xa8a2a0);
   const farDay = new THREE.Color(0x8ca6c4);
   const farSnow = new THREE.Color(0xc7d6e6);
 
