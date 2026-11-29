@@ -11,7 +11,7 @@ import {
   fromLambert93,
   rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
-import { buildBuildingTiles, buildOverviewMeshes } from '../scripts/bake-annecy-tiles.mjs';
+import { buildBuildingTiles, buildOverviewMeshes, buildRoadTiles } from '../scripts/bake-annecy-tiles.mjs';
 import {
   createCityCollisionIndex,
   findCityWalkStart,
@@ -225,6 +225,30 @@ test('scanline terrain mask preserves holes in the municipal polygon', () => {
   assert.equal(mask[0], 1);
   assert.equal(mask[4], 0);
   assert.equal(mask[8], 1);
+});
+
+test('urban BD TOPO road classification generates sidewalk ribbon meshes', () => {
+  const terrain = {
+    header: { grid: { width: 3, height: 3, stepM: 10, originX: 0, originZ: 0 } },
+    mask: new Uint8Array(9).fill(1),
+    heights: new Float32Array(9).fill(100),
+  };
+  const city = {
+    features: {
+      roads: [{
+        id: 'urban-street',
+        widthM: 5.5,
+        urban: true,
+        nature: 'Route à 1 chaussée',
+        geometry: { type: 'LineString', coordinates: [[0, 10], [20, 10]] },
+      }],
+    },
+  };
+  const tiles = new Map();
+  const stats = buildRoadTiles(city, terrain, tiles);
+  assert.equal(stats.roadSegments, 1);
+  assert.equal(stats.sidewalkSegments, 2);
+  assert.ok(tiles.get('0_0')?.sidewalks.indices.length > 0);
 });
 
 test('municipal overview bakes terrain, road, building and boundary meshes', () => {
