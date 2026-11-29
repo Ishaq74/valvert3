@@ -78,9 +78,7 @@ function linePaths(geometry: CartographyFeature['geometry']): Point2[][] {
     );
   }
   if (geometry.type === 'GeometryCollection') {
-    return (geometry.geometries ?? []).flatMap((child) =>
-      linePaths({ geometry: child } as CartographyFeature),
-    );
+    return (geometry.geometries ?? []).flatMap((child) => linePaths(child));
   }
   return [];
 }
