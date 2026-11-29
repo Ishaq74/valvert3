@@ -217,7 +217,10 @@ export class BakedStreamer {
     this.manifest = await readManifest();
     const world = this.manifest?.world;
     if (!world) return false;
-    const tiles = [...(world.lods[this.lod]?.tiles ?? []), ...(world.buildings?.[this.lod]?.tiles ?? [])];
+    const tiles = [
+      ...(world.lods[this.lod]?.tiles ?? []),
+      ...(this.buildingRadius > 0 ? (world.buildings?.[this.lod]?.tiles ?? []) : []),
+    ];
     // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
     const valid =
       tiles.length > 0 &&
@@ -245,7 +248,9 @@ export class BakedStreamer {
     if (!world) return;
     const entries = [
       ...(world.lods[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: false })),
-      ...(world.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true })),
+      ...(this.buildingRadius > 0
+        ? (world.buildings?.[this.lod]?.tiles ?? []).map((tile) => ({ tile, building: true }))
+        : []),
     ];
     for (const { tile, building } of entries) {
       const b = tile.bounds;
