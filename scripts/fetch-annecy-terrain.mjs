@@ -11,7 +11,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { pointInBoundary } from './fetch-annecy-bdtopo.mjs';
 
 export const ALTIMETRY_URL = 'https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json';
 export const RESOURCE_ID = 'ign_rge_alti_wld';
@@ -64,6 +63,70 @@ export function fromLambert93(easting, northing) {
   return [degrees(lambda0 + theta / n), degrees(phi)];
 }
 
+function boundaryPolygons(geometry) {
+  if (!geometry) return [];
+  if (geometry.type === 'Polygon') return [geometry.coordinates ?? []];
+  if (geometry.type === 'MultiPolygon') return geometry.coordinates ?? [];
+  if (geometry.type === 'GeometryCollection') {
+    return (geometry.geometries ?? []).flatMap(boundaryPolygons);
+  }
+  return [];
+}
+
+/**
+ * Rasterize the municipal polygon using horizontal scanlines.
+ * Complexity is proportional to grid rows × boundary edges + covered cells,
+ * rather than testing every grid point against every boundary edge.
+ * Even/odd filling across all rings also subtracts polygon holes.
+ */
+export function rasterizeBoundaryMask(boundary, originX, originZ, width, height, stepM) {
+  const mask = new Uint8Array(width * height);
+  const polygons = boundaryPolygons(boundary)
+    .map((polygon) =>
+      (polygon ?? []).filter(
+        (ring) =>
+          Array.isArray(ring) &&
+          ring.length >= 4 &&
+          ring.every((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1])),
+      ),
+    )
+    .filter((polygon) => polygon.length > 0);
+
+  for (let row = 0; row < height; row++) {
+    const z = originZ + row * stepM;
+    const rowOffset = row * width;
+
+    for (const polygon of polygons) {
+      const intersections = [];
+      for (const ring of polygon) {
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i];
+          const b = ring[(i + 1) % ring.length];
+          // Half-open vertical range avoids counting a shared vertex twice.
+          if ((a[1] <= z && z < b[1]) || (b[1] <= z && z < a[1])) {
+            const t = (z - a[1]) / (b[1] - a[1]);
+            intersections.push(a[0] + (b[0] - a[0]) * t);
+          }
+        }
+      }
+
+      intersections.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < intersections.length; i += 2) {
+        const left = intersections[i];
+        const right = intersections[i + 1];
+        if (!Number.isFinite(left) || !Number.isFinite(right) || right < left) continue;
+
+        const firstColumn = Math.max(0, Math.ceil((left - originX) / stepM - 1e-9));
+        const lastColumn = Math.min(width - 1, Math.floor((right - originX) / stepM + 1e-9));
+        for (let column = firstColumn; column <= lastColumn; column++) {
+          mask[rowOffset + column] = 1;
+        }
+      }
+    }
+  }
+  return mask;
+}
+
 export function createTerrainGrid(city, stepM = 10) {
   if (!Number.isFinite(stepM) || stepM < 2 || stepM > 50) {
     throw new Error('La résolution du MNT doit être comprise entre 2 et 50 mètres.');
@@ -81,26 +144,23 @@ export function createTerrainGrid(city, stepM = 10) {
     throw new Error(`Grille MNT trop grande : ${width} × ${height}.`);
   }
 
-  const validMask = new Uint8Array(width * height);
+  const validMask = rasterizeBoundaryMask(city.boundary, originX, originZ, width, height, stepM);
   const samplePoints = [];
   const [originEast, originNorth] = city.frame.originLambert93;
 
-  for (let row = 0; row < height; row++) {
+  for (let index = 0; index < validMask.length; index++) {
+    if (validMask[index] !== 1) continue;
+    const row = Math.floor(index / width);
+    const column = index - row * width;
+    const x = originX + column * stepM;
     const z = originZ + row * stepM;
-    for (let column = 0; column < width; column++) {
-      const x = originX + column * stepM;
-      const index = row * width + column;
-      if (!pointInBoundary([x, z], city.boundary)) continue;
-      validMask[index] = 1;
-      const [lon, lat] = fromLambert93(originEast + x, originNorth - z);
-      samplePoints.push({ index, lon, lat });
-    }
+    const [lon, lat] = fromLambert93(originEast + x, originNorth - z);
+    samplePoints.push({ index, lon, lat });
   }
 
   if (!samplePoints.length) throw new Error('Aucun échantillon de terrain dans la limite communale.');
   return { width, height, stepM, originX, originZ, validMask, samplePoints };
 }
-
 function encodeTerrainBinary(header, validMask, heights) {
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const maskBytes = Buffer.from(validMask.buffer, validMask.byteOffset, validMask.byteLength);
