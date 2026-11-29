@@ -251,6 +251,52 @@ test('urban BD TOPO road classification generates sidewalk ribbon meshes', () =>
   assert.ok(tiles.get('0_0')?.sidewalks.indices.length > 0);
 });
 
+test('road ribbons split cleanly across adjacent 500 m tiles without overlap', () => {
+  const width = 53;
+  const height = 3;
+  const terrain = {
+    header: { grid: { width, height, stepM: 10, originX: 0, originZ: 0 } },
+    mask: new Uint8Array(width * height).fill(1),
+    heights: new Float32Array(width * height).fill(100),
+  };
+  const city = {
+    features: {
+      roads: [{
+        id: 'tile-crossing-road',
+        widthM: 5.5,
+        urban: false,
+        geometry: { type: 'LineString', coordinates: [[490, 10], [510, 10]] },
+      }],
+    },
+  };
+  const tiles = new Map();
+  const stats = buildRoadTiles(city, terrain, tiles);
+  assert.equal(stats.roadSegments, 2);
+  assert.ok(tiles.has('0_0') && tiles.has('1_0'));
+
+  const triangleArea = (mesh) => {
+    let area = 0;
+    for (let i = 0; i < mesh.indices.length; i += 3) {
+      const ids = mesh.indices.slice(i, i + 3);
+      const points = ids.map((index) => [
+        mesh.positions[index * 3],
+        mesh.positions[index * 3 + 2],
+      ]);
+      area += Math.abs(
+        points[0][0] * (points[1][1] - points[2][1]) +
+        points[1][0] * (points[2][1] - points[0][1]) +
+        points[2][0] * (points[0][1] - points[1][1]),
+      ) / 2;
+    }
+    return area;
+  };
+  const totalArea = [...tiles.values()].reduce(
+    (sum, tile) => sum + triangleArea(tile.roads),
+    0,
+  );
+  assert.ok(Math.abs(totalArea - 110) < 1e-4, `expected 110 m² of road, got ${totalArea}`);
+});
+
 test('municipal overview bakes terrain, road, building and boundary meshes', () => {
   const terrain = {
     header: { grid: { width: 3, height: 3, stepM: 10, originX: 0, originZ: 0 } },
