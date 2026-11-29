@@ -195,11 +195,15 @@ export class BakedStreamer {
   constructor(
     private readonly lod: string,
     private readonly facadeTexture: THREE.Texture | null,
-    private readonly radius = 280,
+    private radius = 280,
   ) {}
 
   get pendingCount(): number {
     return this.pending.size;
+  }
+
+  setRadius(radius: number): void {
+    this.radius = radius;
   }
 
   async init(): Promise<boolean> {

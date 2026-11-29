@@ -1,13 +1,15 @@
 import React from 'react';
 import type { FrameStats } from '../engine/frameTelemetry';
+import { QUALITY_TIERS, type QualityState } from '../engine/qualityController';
 
 interface PerfOverlayProps {
   stats: FrameStats | null;
+  quality: QualityState | null;
 }
 
 const integerFormat = new Intl.NumberFormat('fr-FR');
 
-export const PerfOverlay: React.FC<PerfOverlayProps> = ({ stats }) => (
+export const PerfOverlay: React.FC<PerfOverlayProps> = ({ stats, quality }) => (
   <div className="pointer-events-none fixed top-14 right-4 z-30 w-[min(250px,80vw)] rounded-lg border border-[#e9eadf]/20 bg-[#10161f]/90 p-3 font-mono text-[11px] text-[#e9eadf] shadow-2xl">
     <div className="mb-1.5 uppercase tracking-wider text-[#7cc4ff]">Budget d'image</div>
     <div className="tabular-nums">
@@ -18,6 +20,10 @@ export const PerfOverlay: React.FC<PerfOverlayProps> = ({ stats }) => (
       {stats ? integerFormat.format(stats.triangles) : '—'}
     </div>
     <div className="tabular-nums">Tuiles en attente {stats ? integerFormat.format(stats.pendingTiles) : '—'}</div>
-    <div className="mt-1.5 text-[10px] text-[#e9eadf]/60">F4 pour masquer</div>
+    <div className="tabular-nums">
+      Palier{' '}
+      {quality ? `${quality.mode === 'manual' ? 'manuel' : 'auto'} ${quality.tier + 1}/${QUALITY_TIERS.length}` : '—'}
+    </div>
+    <div className="mt-1.5 text-[10px] text-[#e9eadf]/60">[ / ] palier · M auto · F4 masquer</div>
   </div>
 );

@@ -6,6 +6,14 @@ import { soundEngine } from './audio';
 import { createCharacterRig, type ArticulatedCharacter } from './characterRig';
 import { FrameTelemetry, type FrameStats } from './frameTelemetry';
 import type { BuiltInterior } from './interiors';
+import {
+  initialQualityState,
+  nextQualityState,
+  QUALITY_TIERS,
+  setAutoQuality,
+  setManualTier,
+  type QualityState,
+} from './qualityController';
 import { createTwilightSky, type SkySystem } from './skyDome';
 import { groundHeightAt, type WorldData } from './worldData';
 
@@ -16,6 +24,7 @@ export interface RendererCallbacks {
   onDevFlySpeedChange?: (speed: number) => void;
   onFpsUpdate?: (fps: number) => void;
   onPerfUpdate?: (stats: FrameStats) => void;
+  onQualityUpdate?: (state: QualityState) => void;
 }
 
 const SKY_INTERIOR = new THREE.Color(0x10141c);
@@ -69,6 +78,8 @@ export class WorldRenderer {
   private fpsAccumFrames = 0;
   private perfAccumMs = performance.now();
   private frameTelemetry = new FrameTelemetry();
+  private qualityState = initialQualityState();
+  private treeLodLimit = 55;
   private lastMinimapMs = 0;
   private lastMiniX = 1e9;
   private lastMiniZ = 1e9;
@@ -313,20 +324,29 @@ export class WorldRenderer {
   public applySettings(next: ComfortSettings): void {
     const viewChanged = next.thirdPerson !== this.settings.thirdPerson;
     this.settings = next;
-    const dpr = window.devicePixelRatio || 1;
-    const dprCap = this.lowEndGpu
-      ? Math.min(dpr, 0.7)
-      : next.quality === 'low'
-        ? 0.7
-        : next.quality === 'medium'
-          ? Math.min(dpr, 0.92)
-          : Math.min(dpr, 1.25);
-    this.renderer.setPixelRatio(dprCap);
+    this.applyQuality();
     this.camera.fov = next.fov;
     this.camera.updateProjectionMatrix();
     if (viewChanged) {
       this.snapCameraNextFrame = true;
     }
+  }
+
+  private applyQuality(): void {
+    const dpr = window.devicePixelRatio || 1;
+    const presetCap = this.settings.quality === 'low' ? 0.7 : this.settings.quality === 'medium' ? 0.92 : 1.25;
+    const tier = QUALITY_TIERS[this.qualityState.tier];
+    const cap = this.lowEndGpu ? Math.min(dpr, 0.7, tier.dprCap) : Math.min(dpr, presetCap, tier.dprCap);
+    this.renderer.setPixelRatio(Math.max(0.4, cap));
+    this.world.bakedStreamer?.setRadius(tier.streamRadius);
+    this.treeLodLimit = this.lowEndGpu ? Math.min(32, tier.treeLodDistance) : tier.treeLodDistance;
+    this.lastLodMs = 0;
+  }
+
+  public setManualQuality(tier: number | null): void {
+    this.qualityState = tier === null ? setAutoQuality(this.qualityState) : setManualTier(this.qualityState, tier);
+    this.applyQuality();
+    this.cb.onQualityUpdate?.(this.qualityState);
   }
 
   public syncActiveSceneVisibility(sceneId: SceneId): void {
@@ -428,7 +448,7 @@ export class WorldRenderer {
     this.lastLodMs = now;
     this.lastLodPos.copy(this.camera.position);
 
-    const limit = this.lowEndGpu ? 32 : 55;
+    const limit = this.treeLodLimit;
     const trunkArr = meshes.trunks.instanceMatrix.array as Float32Array;
     const crownArr = meshes.crowns.instanceMatrix.array as Float32Array;
     const counters = [0, 0, 0];
@@ -882,13 +902,18 @@ export class WorldRenderer {
       this.perfAccumMs = now;
       this.cb.onFpsUpdate?.(Math.round((this.fpsAccumFrames * 1000) / elapsedMs));
       this.fpsAccumFrames = 0;
-      this.cb.onPerfUpdate?.(
-        this.frameTelemetry.snapshot({
-          drawCalls: this.renderer.info.render.calls,
-          triangles: this.renderer.info.render.triangles,
-          pendingTiles: this.world.bakedStreamer?.pendingCount ?? 0,
-        }),
-      );
+      const stats = this.frameTelemetry.snapshot({
+        drawCalls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        pendingTiles: this.world.bakedStreamer?.pendingCount ?? 0,
+      });
+      this.cb.onPerfUpdate?.(stats);
+      const next = nextQualityState(stats, this.qualityState);
+      if (next.tier !== this.qualityState.tier || next.mode !== this.qualityState.mode) {
+        this.qualityState = next;
+        this.applyQuality();
+      }
+      this.cb.onQualityUpdate?.(this.qualityState);
     }
   };
 

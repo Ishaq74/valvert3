@@ -3,6 +3,7 @@ import type { SceneId, SeasonId } from '../types/game';
 
 export interface BakedStreamerView {
   update: (pos: THREE.Vector3) => void;
+  setRadius: (radius: number) => void;
   dispose: () => void;
   readonly pendingCount: number;
 }

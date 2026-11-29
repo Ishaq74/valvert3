@@ -2,7 +2,7 @@
 
 Ce parcours mesure le **budget d'image** sur la machine cible (Xeon E3 / Intel HD Graphics P3000, 32 Mo de VRAM dédiée). Il est reproductible : même point de départ, même trajet, mêmes durées. Le critère est **p95 ≤ 16,7 ms**, lu dans le HUD `F4`.
 
-Le temps affiché est l'intervalle entre deux images affichées, attente de synchronisation comprise : c'est la mesure de la fluidité perçue, pas le seul temps de calcul du rendu.
+Le temps affiché est l'intervalle entre deux images affichées, attente de synchronisation comprise : c'est la mesure de la fluidité perçue, pas le seul temps de calcul du rendu. Le contrôleur de qualité pilote les paliers sur cette même mesure en jeu (fenêtre glissante et hystérésis) ; le relevé ci-dessous reste l'arbitre d'acceptation sur la machine cible.
 
 ## Préparation
 

@@ -10,6 +10,7 @@ import { ProtagonistSwitcherModal } from './components/ProtagonistSwitcherModal'
 import { SmartphoneOverlay } from './components/SmartphoneOverlay';
 import { soundEngine } from './engine/audio';
 import type { FrameStats } from './engine/frameTelemetry';
+import type { QualityState } from './engine/qualityController';
 import type { BuiltInterior } from './engine/interiors';
 import type { WorldData } from './engine/worldData';
 import type { WorldRenderer } from './engine/WorldRenderer';
@@ -74,6 +75,7 @@ export default function App() {
   );
   const [devFps, setDevFps] = useState<number>(60);
   const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
+  const [qualityState, setQualityState] = useState<QualityState | null>(null);
   const [perfVisible, setPerfVisible] = useState(false);
   const [engineInstance, setEngineInstance] = useState<NarrativeWorldEngine | null>(null);
 
@@ -204,6 +206,7 @@ export default function App() {
               },
               onFpsUpdate: (fps) => setDevFps(fps),
               onPerfUpdate: (stats) => setPerfStats(stats),
+              onQualityUpdate: (state) => setQualityState(state),
             },
           );
           rendererRef.current = wr;
@@ -349,6 +352,19 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+        e.preventDefault();
+        const tier = qualityState?.tier ?? 0;
+        rendererRef.current?.setManualQuality(e.code === 'BracketLeft' ? tier - 1 : tier + 1);
+        return;
+      }
+
+      if (e.code === 'KeyM') {
+        e.preventDefault();
+        rendererRef.current?.setManualQuality(null);
+        return;
+      }
+
       if (showSettings) {
         if (e.code === 'Escape') setShowSettings(false);
         return;
@@ -465,6 +481,8 @@ export default function App() {
     handleToggleView,
     incomingCall,
     loadingState,
+    perfVisible,
+    qualityState,
     showSettings,
     showSwitcher,
     syncMode,
@@ -677,7 +695,7 @@ export default function App() {
       )}
 
       {/* Budget d'image : indépendant du panneau de développement et du mode */}
-      {loadingState === 'ready' && perfVisible && <PerfOverlay stats={perfStats} />}
+      {loadingState === 'ready' && perfVisible && <PerfOverlay stats={perfStats} quality={qualityState} />}
 
       {/* Appel entrant */}
       {loadingState === 'ready' && incomingCall && engine && mode !== 'menu' && (
