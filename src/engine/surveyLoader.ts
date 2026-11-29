@@ -341,17 +341,22 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
   disposables.push(facadeTex);
   const requestedLod = new URLSearchParams(window.location.search).get('lod');
   const lod = requestedLod === 'lod0' || requestedLod === 'lod2' ? requestedLod : 'lod1';
+  // Les façades source sont plus fidèles que les volumes rectangulaires cuits.
+  // `?buildings=baked` permet de comparer l'ancien rendu proxy.
+  const useBakedBuildings = new URLSearchParams(window.location.search).get('buildings') === 'baked';
   try {
     const { BakedStreamer, loadBakedSector, loadBakedBuildings } = await import('./bakedSector');
-    const streamer = new BakedStreamer(lod, facadeTex);
+    const streamer = new BakedStreamer(lod, facadeTex, 280, useBakedBuildings ? 1e6 : -1);
     if (await streamer.init()) {
       bakedStreamer = streamer;
       exteriorGroup.add(streamer.group);
     } else {
       baked = await loadBakedSector(lod);
       if (baked) exteriorGroup.add(baked.group);
-      bakedBuildings = await loadBakedBuildings(lod, facadeTex);
-      if (bakedBuildings) exteriorGroup.add(bakedBuildings.group);
+      if (useBakedBuildings) {
+        bakedBuildings = await loadBakedBuildings(lod, facadeTex);
+        if (bakedBuildings) exteriorGroup.add(bakedBuildings.group);
+      }
     }
   } catch {
     // Le rendu procédural reste le fallback si les chunks sont absents.
@@ -361,7 +366,7 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
   // séparation façades multi-étages / annexes enduites / toitures, zéro damier arbitraire
   // Conserve les faces murales (après pose au sol) pour aligner les portes d'entrée.
   const facadeTriangles: Array<{ v: Array<[number, number, number]>; nx: number; nz: number; root: number }> = [];
-  if (!bakedBuildings && !bakedStreamer) {
+  if (!bakedBuildings && (!bakedStreamer || !useBakedBuildings)) {
     const triCount = (bVertCount / 3) | 0;
 
     // Union-Find sur sommets 2D quantifiés pour regrouper les triangles d'un même bâtiment
