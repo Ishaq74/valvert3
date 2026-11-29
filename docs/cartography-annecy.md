@@ -6,21 +6,21 @@ Le monde cible est la commune nouvelle d’Annecy, code INSEE **74010**. Elle re
 
 ## Sources retenues et vérifiées
 
-- **IGN BD TOPO V3 — service d’entités Esri France**, donnée annoncée mars 2026, service publié en juillet 2026. Le FeatureServer expose les couches COMMUNE (50), BATIMENT (0), TRONCON_DE_ROUTE (2), ROUTE_NUMEROTEE_OU_NOMMEE (3), ZONE_DE_VEGETATION (46), SURFACE_HYDROGRAPHIQUE (26), TRONCON_HYDROGRAPHIQUE (23), LIEU_DIT_NON_HABITE (32), ZONE_D_ACTIVITE_OU_D_INTERET (39), COMMUNE_ASSOCIEE_OU_DELEGUEE (59) et LNO_TOPONYMIE (63).
+- **IGN BD TOPO V3 via Géoplateforme WFS**, édition 3.5. Le catalogue expose les classes BDTOPO_V3:commune, batiment, troncon_de_route, voie_nommee, zone_de_vegetation, surface_hydrographique, troncon_hydrographique, lieu_dit_non_habite, zone_d_activite_ou_d_interet, commune_associee_ou_deleguee et toponymie_lieux_nommes.
 - **IGN Géoplateforme — API de calcul altimétrique**, ressource ign_rge_alti_wld, utilisée pour produire une grille de terrain à partir de coordonnées échantillonnées.
 - **Admin Express COG** comme référence indépendante à comparer avec la frontière BD TOPO avant validation finale.
 - **OpenStreetMap** peut compléter les noms et détails absents, mais seulement après contrôle des droits et des obligations ODbL.
 
-Références : [IGN BD TOPO](https://geoservices.ign.fr/bdtopo), [service BD TOPO — FeatureServer](https://services.esrifrance.fr/arcgis/rest/services/IGN/France_BDTopo/FeatureServer), [documentation WFS Géoplateforme](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
+Références : [IGN BD TOPO — métadonnées et licences](https://geobretagne.fr/geonetwork/srv/api/records/IGNF_BD-TOPO), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [documentation API altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [Admin Express COG](https://cartes.gouv.fr/aide/fr/partenaires/ign/generalites-ign/actualites/2026-05-admin-express-cog/), [INSEE — commune 74010](https://www.insee.fr/fr/metadonnees/geographie/commune/74010-annecy).
 
 ## Extraction des données vectorielles
 
 Le script scripts/fetch-annecy-bdtopo.mjs :
 
-1. récupère la limite de la commune avec insee_com = '74010' ;
+1. interroge la classe COMMUNE de la BD TOPO avec le code INSEE 74010 ;
 2. contrôle la superficie calculée en Lambert-93 (plage de sécurité 45–90 km², cible ~66,94 km²) ;
-3. télécharge les couches du FeatureServer par pagination de 1 000 objets, triées par identifiant ;
-4. interroge les couches dans la boîte englobante Lambert-93, puis filtre les objets par intersection avec la limite communale (pas uniquement par inclusion des sommets) ;
+3. télécharge les classes WFS par pagination de 1 000 objets ;
+4. interroge les couches dans la boîte englobante géographique de la commune, puis filtre les objets par intersection avec la limite communale (pas uniquement par inclusion des sommets) ;
 5. reprojette le tout dans un repère local métrique commun (X vers l’est, Z vers le sud) ;
 6. conserve les largeurs et classes de routes, les noms de voie, et les hauteurs/usages de bâtiments lorsqu’ils sont disponibles ;
 7. prépare les labels de rues et de secteurs pour le panneau développeur ;
@@ -56,6 +56,10 @@ annecy-city.json (schemaVersion: 2) expose :
 
 annecy-terrain.bin commence par le magic VVTERRA1, suivi de la longueur et du JSON d’en-tête, du masque d’appartenance à la commune et des altitudes float32 row-major. Le manifeste JSON décrit les dimensions et le repère.
 
+## Automatisation
+
+Le workflow Annecy cartography data extraction lance les deux commandes sur la branche de cartographie, contrôle que les routes et bâtiments existent, vérifie la superficie et exige au moins 95 % de couverture altimétrique. Les paquets sont conservés comme artefact GitHub de courte durée ; les données massives ne sont pas ajoutées directement au dépôt source.
+
 ## Étapes d’intégration moteur
 
 La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel attend un petit monde local avec heightmap et assets baked existants ; le nouveau repère doit être introduit comme une migration coordonnée.
@@ -80,7 +84,7 @@ La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel atten
 
 ## Limites actuelles
 
-- La disponibilité complète des couches et de l’altimétrie doit être mesurée par une extraction réelle ; le code seul ne prouve pas la couverture.
+- La disponibilité complète des classes et de l’altimétrie doit être mesurée par une extraction réelle ; le code seul ne prouve pas la couverture.
 - Le filtrage d’intersection utilise un échantillonnage des segments ; le clipping précis de chaque objet viendra avec le tuilage.
 - Les labels sont pré-calculés mais pas encore affichés dans la scène 3D.
 - La géométrie est projetée métriquement mais reste une représentation de données, pas encore les meshes optimisés finaux.
