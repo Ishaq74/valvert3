@@ -91,7 +91,7 @@ export class WorldRenderer {
   private lastPrompt: string | null = null;
   private lowEndGpu = false;
   private treeImpostors: THREE.InstancedMesh[] = [];
-  private treeBaseMatrices: { trunks: Float32Array; crowns: Float32Array; zeroTrunks: Float32Array; zeroCrowns: Float32Array } | null = null;
+  private treeBaseMatrices: { trunks: Float32Array[]; crowns: Float32Array[]; zeroTrunks: Float32Array[]; zeroCrowns: Float32Array[] } | null = null;
   private impostorGeo: THREE.PlaneGeometry | null = null;
   private impostorMaterials: THREE.MeshLambertMaterial[] = [];
   private impostorTextures: THREE.CanvasTexture[] = [];
@@ -388,9 +388,9 @@ export class WorldRenderer {
     const spots = this.world.treeSpots ?? [];
     const meshes = this.world.treeMeshes;
     if (!spots.length || !meshes) return;
-    const base = meshes.trunks.instanceMatrix.array;
-    const crownBase = meshes.crowns.instanceMatrix.array;
-    const zeroScaled = (src: ArrayLike<number>): Float32Array => {
+    const baseTrunks = meshes.trunks.map((mesh) => Float32Array.from(mesh.instanceMatrix.array as Float32Array));
+    const baseCrowns = meshes.crowns.map((mesh) => Float32Array.from(mesh.instanceMatrix.array as Float32Array));
+    const zeroScaled = (src: Float32Array): Float32Array => {
       const out = Float32Array.from(src);
       for (let i = 0; i < out.length; i += 16) {
         for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) out[i + k] = 0;
@@ -398,10 +398,10 @@ export class WorldRenderer {
       return out;
     };
     this.treeBaseMatrices = {
-      trunks: Float32Array.from(base),
-      crowns: Float32Array.from(crownBase),
-      zeroTrunks: zeroScaled(base),
-      zeroCrowns: zeroScaled(crownBase),
+      trunks: baseTrunks,
+      crowns: baseCrowns,
+      zeroTrunks: baseTrunks.map(zeroScaled),
+      zeroCrowns: baseCrowns.map(zeroScaled),
     };
 
     this.impostorGeo = new THREE.PlaneGeometry(2.8, 5.6);
@@ -463,8 +463,8 @@ export class WorldRenderer {
     this.lastLodPos.copy(this.camera.position);
 
     const limit = this.treeLodLimit;
-    const trunkArr = meshes.trunks.instanceMatrix.array as Float32Array;
-    const crownArr = meshes.crowns.instanceMatrix.array as Float32Array;
+    const trunkArrays = meshes.trunks.map((mesh) => mesh.instanceMatrix.array as Float32Array);
+    const crownArrays = meshes.crowns.map((mesh) => mesh.instanceMatrix.array as Float32Array);
     const counters = [0, 0, 0];
     const dummy = new THREE.Object3D();
     const exterior = this.activeRenderedScene === 'exterior';
@@ -473,14 +473,16 @@ export class WorldRenderer {
       const spot = spots[i];
       const far =
         exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
-      const off = i * 16;
-      const srcTrunk = far ? base.zeroTrunks : base.trunks;
-      const srcCrown = far ? base.zeroCrowns : base.crowns;
+      const kind = ((spot.kind % 3) + 3) % 3;
+      const off = meshes.slotsBySpot[i] * 16;
+      const srcTrunk = far ? base.zeroTrunks[kind] : base.trunks[kind];
+      const srcCrown = far ? base.zeroCrowns[kind] : base.crowns[kind];
+      const trunkArr = trunkArrays[kind];
+      const crownArr = crownArrays[kind];
       for (let k = 0; k < 16; k++) {
         trunkArr[off + k] = srcTrunk[off + k];
         crownArr[off + k] = srcCrown[off + k];
       }
-      const kind = spot.kind % 3;
       const mesh = this.treeImpostors[kind];
       if (!mesh) continue;
       const idx = counters[kind]++;
@@ -490,8 +492,8 @@ export class WorldRenderer {
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
     }
-    meshes.trunks.instanceMatrix.needsUpdate = true;
-    meshes.crowns.instanceMatrix.needsUpdate = true;
+    for (const mesh of meshes.trunks) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of meshes.crowns) mesh.instanceMatrix.needsUpdate = true;
     for (const mesh of this.treeImpostors) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.visible = exterior;
