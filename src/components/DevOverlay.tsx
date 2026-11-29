@@ -1,5 +1,6 @@
 import React from 'react';
-import { Clock, Compass, Pause, Play, Snowflake, Sun, Leaf, Flower2, X, Plane } from 'lucide-react';
+import { Clock, Compass, Pause, Play, Snowflake, Sun, Leaf, Flower2, X, Plane, MapPinned } from 'lucide-react';
+import { CartographyDebugPanel } from './CartographyDebugPanel';
 import { formatClock } from '../simulation/storyData';
 import type { DevControlsState, SceneId, SeasonId } from '../types/game';
 
@@ -52,11 +53,13 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
   onTeleportPreset,
   onDropCharacterHere,
 }) => {
+  const [cityMapOpen, setCityMapOpen] = React.useState(false);
   if (!devState.panelOpen) return null;
 
   const totalMinutes = Math.floor((worldTimeSec % 86400) / 60);
 
   return (
+    <>
     <div
       className="vv-scroll pointer-events-auto fixed top-14 left-4 z-30 max-h-[calc(100vh-5.5rem)] w-[min(290px,90vw)] overflow-y-auto rounded-lg border border-[#e9eadf]/20 bg-[#10161f]/90 p-3 text-xs text-[#e9eadf] shadow-2xl"
       onMouseDown={(e) => e.stopPropagation()}
@@ -79,6 +82,17 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
           className="cursor-pointer rounded p-1 text-[#e9eadf]/60 transition-colors hover:bg-[#1a2230] hover:text-[#e9eadf]"
         >
           <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="mb-3 border-b border-[#e9eadf]/10 pb-3">
+        <button
+          type="button"
+          onClick={() => setCityMapOpen(true)}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded border border-[#7cc4ff]/35 bg-[#17283a] px-2.5 py-2 text-[11px] font-medium text-[#b8dcf5] transition-colors hover:border-[#7cc4ff]/70 hover:bg-[#1b334a]"
+        >
+          <MapPinned className="h-3.5 w-3.5" />
+          Inspecter la carte complète d’Annecy
         </button>
       </div>
 
@@ -280,5 +294,7 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
         </div>
       </div>
     </div>
+    {cityMapOpen && <CartographyDebugPanel onClose={() => setCityMapOpen(false)} />}
+    </>
   );
 };
