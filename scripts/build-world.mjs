@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bakeWorld } from './bake-lod.mjs';
 import { buildWorldDataset } from './assemble-world.mjs';
+import { generateTreeAssets } from './generate-trees.mjs';
 import { importSource } from './import-source.mjs';
 
 const dataDir = path.resolve('public/data');
 const oldtown = await importSource('data_sources/oldtown_annecy/model.obj');
 const valvert = await importSource('data_sources/valvert_loverchy/model.obj');
 const world = buildWorldDataset(oldtown.survey, valvert.survey, oldtown, valvert);
+world.trees = generateTreeAssets();
 
 fs.mkdirSync(dataDir, { recursive: true });
 fs.writeFileSync(path.join(dataDir, 'world.json'), JSON.stringify(world));

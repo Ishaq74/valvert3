@@ -61,10 +61,7 @@ function createTileableCloudTexture(): THREE.DataTexture {
 
   for (let y = 0; y < S; y++) {
     for (let x = 0; x < S; x++) {
-      const val =
-        samplePeriodic(x, y, 4) * 0.52 +
-        samplePeriodic(x, y, 8) * 0.3 +
-        samplePeriodic(x, y, 16) * 0.18;
+      const val = samplePeriodic(x, y, 4) * 0.52 + samplePeriodic(x, y, 8) * 0.3 + samplePeriodic(x, y, 16) * 0.18;
       const c = Math.max(0, Math.min(255, Math.round(val * 255)));
       const off = (y * S + x) * 4;
       data[off] = c;
@@ -166,7 +163,14 @@ export function createTwilightSky(): SkySystem {
   group.add(skyMesh);
   disposables.push(skyGeo, skyMat);
 
-  const buildRidge = (radius: number, heightBase: number, amp: number, phase: number, colorHex: number, order: number) => {
+  const buildRidge = (
+    radius: number,
+    heightBase: number,
+    amp: number,
+    phase: number,
+    colorHex: number,
+    order: number,
+  ) => {
     const segs = 64;
     const ridgeGeo = new THREE.CylinderGeometry(radius, radius, 54, segs, 1, true);
     const posAttr = ridgeGeo.attributes.position;
@@ -289,17 +293,9 @@ export function createTwilightSky(): SkySystem {
     const goldenBand = THREE.MathUtils.clamp(1 - Math.abs(sunElev - 0.06) / 0.16, 0, 1);
     const dayMix = THREE.MathUtils.clamp((sunElev - 0.05) / 0.28, 0, 1);
 
-    uniforms.uTopColor.value
-      .copy(topTwi)
-      .lerp(topGold, goldenBand)
-      .lerp(topDay, dayMix)
-      .lerp(topNight, nightMix);
+    uniforms.uTopColor.value.copy(topTwi).lerp(topGold, goldenBand).lerp(topDay, dayMix).lerp(topNight, nightMix);
 
-    uniforms.uMidColor.value
-      .copy(midTwi)
-      .lerp(midGold, goldenBand)
-      .lerp(midDay, dayMix)
-      .lerp(midNight, nightMix);
+    uniforms.uMidColor.value.copy(midTwi).lerp(midGold, goldenBand).lerp(midDay, dayMix).lerp(midNight, nightMix);
 
     const targetDayHor = season === 'winter' ? horWinterDay : horDay;
     uniforms.uHorizonColor.value
@@ -454,6 +450,28 @@ export function createBuildingFacadeTexture(): THREE.CanvasTexture {
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 2;
+  return tex;
+}
+
+/** Feuille unique alpha-testée, partagée par tous les arbres cuits. */
+export function createLeafTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 64, 64);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(32, 32, 21, 12, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(12, 40);
+  ctx.lineTo(52, 24);
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 

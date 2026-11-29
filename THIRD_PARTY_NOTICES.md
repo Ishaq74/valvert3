@@ -27,5 +27,12 @@ Les attributions doivent rester visibles dans le jeu avant toute distribution pu
 
 ## Code
 
+- **EZ-Tree** (https://github.com/dgreenheck/ez-tree) — générateur d'arbres
+  procédural, licence **MIT** (copie dans `tools/eztree/LICENSE`). Les sources
+  sont vendorisées dans `tools/eztree/` et utilisées uniquement par
+  `scripts/generate-trees.mjs` au moment de `prepare:world`. Aucun code EZ-Tree
+  n'est chargé au runtime : seules les géométries cuitées dans `world.json` sont
+  consommées par le jeu.
+
 La licence du code source du projet n'est pas encore choisie. Ce point doit être
 décidé avant une diffusion publique.

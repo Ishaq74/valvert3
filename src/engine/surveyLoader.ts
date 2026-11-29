@@ -10,12 +10,31 @@ import {
 } from './groundSynthesizer';
 import {
   createBuildingFacadeTexture,
+  createLeafTexture,
   createPlasterWallTexture,
   createRoofTexture,
   createSoftShadowTexture,
 } from './skyDome';
 
+export interface BakedTreePart {
+  p: string;
+  n: string;
+  c: string;
+  uv: string | null;
+  i: string;
+  vertices: number;
+  triangles: number;
+}
+
+export interface BakedTreeAsset {
+  name: string;
+  heightM: number;
+  branches: BakedTreePart;
+  leaves: BakedTreePart;
+}
+
 export interface RawSurveyData {
+  trees?: BakedTreeAsset[];
   H: string;
   T?: string;
   B: string;
@@ -88,6 +107,29 @@ function decodeBase64Bytes(b64: string): Uint8Array {
     bytes[i] = bin.charCodeAt(i);
   }
   return bytes;
+}
+
+function decodeTreePart(part: BakedTreePart): THREE.BufferGeometry {
+  const readFloats = (key: string, count: number): Float32Array => {
+    const bytes = decodeBase64Bytes(part[key as 'p' | 'n' | 'c'] as string);
+    return new Float32Array(bytes.buffer, bytes.byteOffset, count);
+  };
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(readFloats('p', part.vertices * 3), 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(readFloats('n', part.vertices * 3), 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(readFloats('c', part.vertices * 3), 3));
+  if (part.uv) {
+    const bytes = decodeBase64Bytes(part.uv);
+    geometry.setAttribute(
+      'uv',
+      new THREE.BufferAttribute(new Float32Array(bytes.buffer, bytes.byteOffset, part.vertices * 2), 2),
+    );
+  }
+  const indexBytes = decodeBase64Bytes(part.i);
+  geometry.setIndex(
+    new THREE.BufferAttribute(new Uint16Array(indexBytes.buffer, indexBytes.byteOffset, part.triangles * 3), 1),
+  );
+  return geometry;
 }
 
 function seededRand(seedRef: { v: number }): number {
@@ -194,9 +236,7 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
 
   const startX = D.start[0] * KM;
   const startZ = -D.start[1] * KM;
-  const startYaw = benches.length
-    ? Math.atan2(-(benches[0].x - startX), -(benches[0].z - startZ))
-    : Math.PI;
+  const startYaw = benches.length ? Math.atan2(-(benches[0].x - startX), -(benches[0].z - startZ)) : Math.PI;
 
   const aptX = D.door[0] * KM;
   const aptZ = -D.door[1] * KM;
@@ -443,7 +483,7 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
 
     const facadePalette: Array<[number, number, number]> = [
       [0.95, 0.92, 0.87], // Enduit savoyard crème
-      [0.90, 0.87, 0.81], // Pierre calcaire claire
+      [0.9, 0.87, 0.81], // Pierre calcaire claire
       [0.89, 0.84, 0.76], // Ocre doux
       [0.87, 0.88, 0.89], // Béton clair minéral
       [0.88, 0.89, 0.85], // Sauge très pâle
@@ -573,7 +613,16 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
           roofUv.push(px * 0.14, pz * 0.14);
         }
       } else {
-        facadeTriangles.push({ v: [[x0, y0, z0], [x1, y1, z1], [x2, y2, z2]], nx, nz, root: triRoot[t] });
+        facadeTriangles.push({
+          v: [
+            [x0, y0, z0],
+            [x1, y1, z1],
+            [x2, y2, z2],
+          ],
+          nx,
+          nz,
+          root: triRoot[t],
+        });
         const fc = facadePalette[clusterHash % facadePalette.length];
         const hLen = Math.hypot(nx, nz) || 1;
         let ux = nx / hLen;
@@ -739,8 +788,24 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
         const ga = Math.min(getHeight(a[0], a[2]) - 0.06, a[1]);
         const gb = Math.min(getHeight(b[0], b[2]) - 0.06, b[1]);
         skirtPos.push(
-          a[0], a[1], a[2], b[0], gb, b[2], b[0], b[1], b[2],
-          a[0], a[1], a[2], a[0], ga, a[2], b[0], gb, b[2],
+          a[0],
+          a[1],
+          a[2],
+          b[0],
+          gb,
+          b[2],
+          b[0],
+          b[1],
+          b[2],
+          a[0],
+          a[1],
+          a[2],
+          a[0],
+          ga,
+          a[2],
+          b[0],
+          gb,
+          b[2],
         );
       }
     }
@@ -755,16 +820,7 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
       disposables.push(skirtGeo, skirtMat);
     }
 
-    disposables.push(
-      wallGeo,
-      wallMat,
-      plasterGeo,
-      plasterMat,
-      plasterTex,
-      roofGeo,
-      roofMat,
-      roofTex,
-    );
+    disposables.push(wallGeo, wallMat, plasterGeo, plasterMat, plasterTex, roofGeo, roofMat, roofTex);
   }
 
   // 3. Arbres naturels organiques (~60 tris/arbre) + buissons de sous-bois instanciés
@@ -774,10 +830,20 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
   let shrubsInstanced: THREE.InstancedMesh | null = null;
   const shrubTreeKinds: number[] = [];
   {
-    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.28, 4.1, 6);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x563f2a });
-    const crownGeo = buildOrganicCanopyGeometry();
-    const crownMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+    const treeAsset = D.trees?.find((t) => t.name === 'oak');
+    const trunkGeo = treeAsset ? decodeTreePart(treeAsset.branches) : new THREE.CylinderGeometry(0.15, 0.28, 4.1, 6);
+    const trunkMat = treeAsset
+      ? new THREE.MeshLambertMaterial({ vertexColors: true })
+      : new THREE.MeshLambertMaterial({ color: 0x563f2a });
+    const crownGeo = treeAsset ? decodeTreePart(treeAsset.leaves) : buildOrganicCanopyGeometry();
+    const crownMat = treeAsset
+      ? new THREE.MeshLambertMaterial({
+          vertexColors: true,
+          map: createLeafTexture(),
+          alphaTest: 0.4,
+          side: THREE.DoubleSide,
+        })
+      : new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
 
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCount);
     const crowns = new THREE.InstancedMesh(crownGeo, crownMat, treeCount);
@@ -798,18 +864,22 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
       const rot = seededRand(seed) * Math.PI * 2;
       const y = getHeight(tr.x, tr.z);
 
-      dummy.position.set(tr.x, y + 1.95 * s, tr.z);
+      dummy.position.set(tr.x, treeAsset ? y : y + 1.95 * s, tr.z);
       dummy.rotation.set(0, rot, 0);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       trunks.setMatrixAt(i, dummy.matrix);
 
-      dummy.position.set(tr.x, y + 4.95 * s, tr.z);
-      dummy.rotation.set(0, rot + 0.5, 0);
-      dummy.scale.set(s * 0.98, s * (0.9 + seededRand(seed) * 0.24), s * 0.98);
-      dummy.updateMatrix();
-      crowns.setMatrixAt(i, dummy.matrix);
-      crowns.setColorAt(i, color.setHex(pal[tr.kind] ?? pal[1]));
+      if (treeAsset) {
+        crowns.setMatrixAt(i, dummy.matrix);
+      } else {
+        dummy.position.set(tr.x, y + 4.95 * s, tr.z);
+        dummy.rotation.set(0, rot + 0.5, 0);
+        dummy.scale.set(s * 0.98, s * (0.9 + seededRand(seed) * 0.24), s * 0.98);
+        dummy.updateMatrix();
+        crowns.setMatrixAt(i, dummy.matrix);
+        crowns.setColorAt(i, color.setHex(pal[tr.kind] ?? pal[1]));
+      }
       treeSpots.push({ x: tr.x, y, z: tr.z, kind: tr.kind ?? 1, s });
 
       if (i % 3 === 0) {

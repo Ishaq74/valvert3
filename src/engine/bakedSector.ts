@@ -29,7 +29,10 @@ const MAGIC = 0x56564231; // 'VVB1'
  * uniquement un manifeste + un fichier .bin quantifié (positions Int16,
  * couleurs Uint8, indices Uint32).
  */
-export function decodeChunkBuffer(buffer: ArrayBuffer, info: BakedInfo): {
+export function decodeChunkBuffer(
+  buffer: ArrayBuffer,
+  info: BakedInfo,
+): {
   geometry: THREE.BufferGeometry;
   triangles: number;
 } | null {
@@ -99,7 +102,8 @@ function facadeNormalMap(source: THREE.Texture): THREE.CanvasTexture {
     for (let x = 0; x < canvas.width; x++) {
       const dx = lum(x + 1, y) - lum(x - 1, y);
       const dy = lum(x, y + 1) - lum(x, y - 1);
-      const nx = -dx * 3, ny = -dy * 3;
+      const nx = -dx * 3,
+        ny = -dy * 3;
       const len = Math.hypot(nx, ny, 1);
       const i = (y * canvas.width + x) * 4;
       out.data[i] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
@@ -129,10 +133,12 @@ function addFacadeUvs(geometry: THREE.BufferGeometry): void {
   const nor = geometry.getAttribute('normal') as THREE.BufferAttribute;
   const uv = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) {
-    // Les toits ne doivent pas sampler la rangée de fenêtres de la façade.
+    // Les toits pointaient vers v=0,05, c'est-à-dire la bande sombre en bas de
+    // la texture de façade (un fil sur chaque toit). On sample une zone d'enduit
+    // plain, loin des fenêtres et des bandeaux.
     if (Math.abs(nor.getY(i)) > 0.5) {
       uv[i * 2] = 0.02;
-      uv[i * 2 + 1] = 0.05;
+      uv[i * 2 + 1] = 0.5;
       continue;
     }
     const horizontal = Math.abs(nor.getX(i)) > Math.abs(nor.getZ(i)) ? pos.getZ(i) : pos.getX(i);
@@ -211,18 +217,17 @@ export class BakedStreamer {
     this.manifest = await readManifest();
     const world = this.manifest?.world;
     if (!world) return false;
-    const tiles = [
-      ...(world.lods[this.lod]?.tiles ?? []),
-      ...(world.buildings?.[this.lod]?.tiles ?? []),
-    ];
+    const tiles = [...(world.lods[this.lod]?.tiles ?? []), ...(world.buildings?.[this.lod]?.tiles ?? [])];
     // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
     const valid =
       tiles.length > 0 &&
       tiles.every(
         (t) =>
           typeof t.file === 'string' &&
-          Number.isInteger(t.vertices) && t.vertices > 0 &&
-          Number.isInteger(t.triangles) && t.triangles > 0 &&
+          Number.isInteger(t.vertices) &&
+          t.vertices > 0 &&
+          Number.isInteger(t.triangles) &&
+          t.triangles > 0 &&
           t.bounds &&
           [t.bounds.minX, t.bounds.maxX, t.bounds.minZ, t.bounds.maxZ].every(Number.isFinite),
       );

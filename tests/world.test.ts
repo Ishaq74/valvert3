@@ -23,6 +23,22 @@ interface WorldFile {
   frame?: { crs: string };
 }
 
+test('les arbres EZ-Tree sont cuits dans le monde', () => {
+  const parsed = JSON.parse(fs.readFileSync(worldPath, 'utf8')) as {
+    trees?: Array<{ name: string; leaves: { uv: string | null; triangles: number } }>;
+  };
+  const trees = parsed.trees;
+  assert.ok(trees && trees.length === 3, 'trois espèces générées à l authoring');
+  assert.deepEqual(
+    trees.map((t) => t.name),
+    ['aspen', 'oak', 'pine'],
+  );
+  for (const tree of trees) {
+    assert.ok(tree.leaves.uv, 'les feuilles doivent porter des UV pour la texture alpha');
+    assert.ok(tree.leaves.triangles > 0);
+  }
+});
+
 test('le pipeline produit un seul monde, sans fichier par source', () => {
   assert.ok(fs.existsSync(worldPath), 'public/data/world.json manquant — lancer npm run prepare:world');
   const legacyDir = path.join(dataDir, 'sectors');
