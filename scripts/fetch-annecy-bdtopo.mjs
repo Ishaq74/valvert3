@@ -29,7 +29,7 @@ export const LAYERS = [
   { key: 'waterways', typeName: 'BDTOPO_V3:troncon_hydrographique' },
   { key: 'landmarks', typeName: 'BDTOPO_V3:zone_d_activite_ou_d_interet' },
   { key: 'delegatedCommunes', typeName: 'BDTOPO_V3:commune_associee_ou_deleguee' },
-  { key: 'toponyms', typeName: 'BDTOPO_V3:toponymie_lieux_nommes' },
+  { key: 'toponyms', typeName: 'BDTOPO_V3:toponymie' },
 ];
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
@@ -398,6 +398,7 @@ function normalizeFeature(feature, layerKey, origin) {
     'nom_collaboratif_droite',
     'nom_voie_ban_gauche',
     'nom_voie_ban_droite',
+    'graphie_du_toponyme',
     'toponyme',
     'nom_officiel',
     'nom',
@@ -411,7 +412,15 @@ function normalizeFeature(feature, layerKey, origin) {
     id,
     layer: layerKey,
     name: name === null ? null : String(name),
-    nature: property(properties, ['nature', 'type_route', 'nature_detaillee', 'classe']),
+    nature: property(properties, [
+      'nature_de_l_objet',
+      'nature',
+      'type_route',
+      'nature_detaillee_de_l_objet',
+      'nature_detaillee',
+      'classe_de_l_objet',
+      'classe',
+    ]),
     importance: property(properties, ['importance']),
     geometry: localGeometry,
     labelAnchor: name === null ? null : localLabelAnchor(localGeometry),
