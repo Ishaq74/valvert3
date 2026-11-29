@@ -253,7 +253,7 @@ function buildTerrainTiles(terrain, tiles) {
   }
 }
 
-function buildRoadTiles(city, terrain, tiles) {
+export function buildRoadTiles(city, terrain, tiles) {
   let roadSegments = 0;
   let sidewalkSegments = 0;
   let estimatedWidths = 0;
