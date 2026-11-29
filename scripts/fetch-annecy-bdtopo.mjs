@@ -695,9 +695,7 @@ async function geocodeStoryAddress(place) {
           : Number.isFinite(Number(properties.x)) && Number.isFinite(Number(properties.y))
             ? [Number(properties.x), Number(properties.y)]
             : null);
-      const numberMatches = number === place.number || new RegExp(
-        `(^| )${place.number.replace(/[.*+?^${}()|[\]\\]/g, '\\async function fetchOsmFurniture(communeGeometry, origin, bbox) {')}( |$)`,
-      ).test(labelText);
+      const numberMatches = number === place.number || labelText.split(' ').includes(place.number);
       const streetMatches = street.includes(wantedStreet) || labelText.includes(wantedStreet);
       const cityMatches = citycode === CITY_CODE ||
         normalizeAddressText(properties.city ?? properties.municipality).includes('annecy');
