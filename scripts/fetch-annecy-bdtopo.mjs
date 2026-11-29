@@ -96,11 +96,85 @@ function pointInRing(point, ring) {
   return inside;
 }
 
-export function pointInBoundary(point, boundaryGeometry) {
-  return geometryPolygons(boundaryGeometry).some((polygon) => {
-    if (!polygon.length || !pointInRing(point, polygon[0])) return false;
-    return !polygon.slice(1).some((hole) => pointInRing(point, hole));
+const PREPARED_BOUNDARIES = new WeakMap();
+
+function ringBounds(ring) {
+  return {
+    minX: Math.min(...ring.map((point) => point[0])),
+    minY: Math.min(...ring.map((point) => point[1])),
+    maxX: Math.max(...ring.map((point) => point[0])),
+    maxY: Math.max(...ring.map((point) => point[1])),
+  };
+}
+
+function boundsOverlap(a, b) {
+  return !(
+    a.maxX < b.minX ||
+    a.minX > b.maxX ||
+    a.maxY < b.minY ||
+    a.minY > b.maxY
+  );
+}
+
+function prepareBoundary(geometry) {
+  const cached = PREPARED_BOUNDARIES.get(geometry);
+  if (cached) return cached;
+
+  const polygons = geometryPolygons(geometry)
+    .filter((polygon) => polygon?.[0]?.length >= 4)
+    .map((polygon) => ({
+      outer: polygon[0],
+      outerBounds: ringBounds(polygon[0]),
+      holes: polygon.slice(1).filter((ring) => ring.length >= 4).map((ring) => ({
+        ring,
+        bounds: ringBounds(ring),
+      })),
+    }));
+
+  const positions = allPositions(geometry.coordinates);
+  const prepared = {
+    polygons,
+    bounds: {
+      minX: Math.min(...positions.map((point) => point[0])),
+      minY: Math.min(...positions.map((point) => point[1])),
+      maxX: Math.max(...positions.map((point) => point[0])),
+      maxY: Math.max(...positions.map((point) => point[1])),
+    },
+  };
+  PREPARED_BOUNDARIES.set(geometry, prepared);
+  return prepared;
+}
+
+function pointInPreparedBoundary(point, prepared) {
+  if (
+    point[0] < prepared.bounds.minX ||
+    point[0] > prepared.bounds.maxX ||
+    point[1] < prepared.bounds.minY ||
+    point[1] > prepared.bounds.maxY
+  ) {
+    return false;
+  }
+
+  return prepared.polygons.some((polygon) => {
+    const bounds = polygon.outerBounds;
+    if (
+      point[0] < bounds.minX ||
+      point[0] > bounds.maxX ||
+      point[1] < bounds.minY ||
+      point[1] > bounds.maxY ||
+      !pointInRing(point, polygon.outer)
+    ) {
+      return false;
+    }
+    return !polygon.holes.some(
+      (hole) => boundsOverlap(hole.bounds, { minX: point[0], maxX: point[0], minY: point[1], maxY: point[1] }) &&
+        pointInRing(point, hole.ring),
+    );
   });
+}
+
+export function pointInBoundary(point, boundaryGeometry) {
+  return pointInPreparedBoundary(point, prepareBoundary(boundaryGeometry));
 }
 
 function geometryPaths(geometry) {
@@ -123,14 +197,36 @@ function geometryPaths(geometry) {
   }
 }
 
-/** Retain lines crossing the commune even when both segment endpoints are outside. */
+function geometryPositions(geometry, out = []) {
+  if (!geometry) return out;
+  if (geometry.type === 'GeometryCollection') {
+    for (const child of geometry.geometries) geometryPositions(child, out);
+  } else {
+    allPositions(geometry.coordinates, out);
+  }
+  return out;
+}
+
+/** Retain geometries crossing the commune even when no vertex is inside. */
 export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
+  const prepared = prepareBoundary(boundaryGeometry);
+  const positions = geometryPositions(geometry);
+  if (!positions.length) return false;
+
+  const featureBounds = {
+    minX: Math.min(...positions.map((point) => point[0])),
+    minY: Math.min(...positions.map((point) => point[1])),
+    maxX: Math.max(...positions.map((point) => point[0])),
+    maxY: Math.max(...positions.map((point) => point[1])),
+  };
+  if (!boundsOverlap(featureBounds, prepared.bounds)) return false;
+
   for (const line of geometryPaths(geometry)) {
     if (!Array.isArray(line)) continue;
     for (let i = 0; i < line.length; i++) {
       const current = line[i];
-      if (!Array.isArray(current) || current.length < 2) continue;
-      if (pointInBoundary(current, boundaryGeometry)) return true;
+      if (!Array.isArray(current) || current.length < 2 || !Number.isFinite(current[0])) continue;
+      if (pointInPreparedBoundary(current, prepared)) return true;
       if (i === 0) continue;
       const previous = line[i - 1];
       if (!Array.isArray(previous) || previous.length < 2) continue;
@@ -146,7 +242,7 @@ export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
           previous[0] + (current[0] - previous[0]) * t,
           previous[1] + (current[1] - previous[1]) * t,
         ];
-        if (pointInBoundary(sample, boundaryGeometry)) return true;
+        if (pointInPreparedBoundary(sample, prepared)) return true;
       }
     }
   }
