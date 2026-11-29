@@ -332,3 +332,79 @@ export function createFreshGameState(world: WorldData): GameState {
     rngSeed: 0x2f6e2b1,
   };
 }
+
+
+/**
+ * Moves exterior actors from legacy/local coordinates into the current
+ * municipality's verified story anchors. Interior room coordinates are
+ * intentionally preserved because those rooms are separate scene spaces.
+ */
+export function migrateGameStateToWorld(state: GameState, world: WorldData): GameState {
+  const next = JSON.parse(JSON.stringify(state)) as GameState;
+  const targetWorld = world.worldId ?? 'seynod-legacy-v1';
+  const worldChanged = next.worldId !== targetWorld;
+  const anchors = world.storyAnchors;
+
+  const actorAnchors: Record<ProtagonistId, { x: number; z: number; yaw: number }> = {
+    karim: anchors?.karim ?? world.startPos,
+    pere: anchors?.pere ?? {
+      x: world.aptDoor.exitX,
+      z: world.aptDoor.exitZ,
+      yaw: world.aptDoor.exitYaw + Math.PI,
+    },
+    prof: anchors?.prof ?? {
+      x: world.schoolDoor.exitX,
+      z: world.schoolDoor.exitZ,
+      yaw: world.schoolDoor.exitYaw + Math.PI,
+    },
+  };
+
+  for (const id of ['karim', 'pere', 'prof'] as ProtagonistId[]) {
+    const pose = next.characters[id];
+    if (!pose || pose.scene !== 'exterior') continue;
+    const anchor = actorAnchors[id];
+    if (worldChanged) {
+      pose.x = anchor.x;
+      pose.z = anchor.z;
+      pose.yaw = anchor.yaw;
+      pose.pitch = 0;
+      pose.seatedId = null;
+      pose.crouched = false;
+    } else if (world.isBlocked(pose.x, pose.z)) {
+      const safe = world.findSafePosition?.(pose.x, pose.z, 0.42, 250);
+      pose.x = safe?.[0] ?? anchor.x;
+      pose.z = safe?.[1] ?? anchor.z;
+      pose.seatedId = null;
+    }
+  }
+
+  for (const [id, npc] of Object.entries(next.npcs)) {
+    if (npc.scene !== 'exterior') continue;
+    const anchor = anchors?.[id as keyof typeof anchors];
+    const patrolStart = world.npcPatrols?.[id]?.[0];
+    if (worldChanged && anchor) {
+      npc.x = anchor.x;
+      npc.z = anchor.z;
+      npc.yaw = anchor.yaw;
+    } else if (worldChanged && patrolStart) {
+      npc.x = patrolStart[0];
+      npc.z = patrolStart[1];
+    } else if (world.isBlocked(npc.x, npc.z)) {
+      const safe = world.findSafePosition?.(npc.x, npc.z, 0.42, 300);
+      if (safe) {
+        npc.x = safe[0];
+        npc.z = safe[1];
+      } else if (anchor) {
+        npc.x = anchor.x;
+        npc.z = anchor.z;
+      }
+    }
+    npc.wpIdx = world.nearestWaypoint?.(npc.x, npc.z) ?? 0;
+    npc.talking = false;
+    npc.wait = Math.max(1, npc.wait);
+  }
+
+  next.version = SAVE_VERSION;
+  next.worldId = targetWorld;
+  return next;
+}
