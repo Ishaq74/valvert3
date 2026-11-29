@@ -104,16 +104,14 @@ function packTiled(prefix, geo, tileSize) {
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (const t of list) {
       const base = idx.length / 3;
-      for (let k = 0; k < 9; k++) {
+      for (let k = 0; k < 9; k += 3) {
         const p = t * 9 + k;
         const x = geo.pos[p], y = geo.pos[p + 1], z = geo.pos[p + 2];
         pos.push(x, y, z);
         col.push(geo.col[p], geo.col[p + 1], geo.col[p + 2]);
-        const axis = k % 3;
         if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
         if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
         if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
-        void axis;
       }
       idx.push(base, base + 1, base + 2);
     }
@@ -124,7 +122,12 @@ function packTiled(prefix, geo, tileSize) {
     };
     const file = `${prefix}-tile-${tx}-${tz}.bin`;
     pack(path.join(outDir, file), sub);
-    tiles.push({ file, bounds: { minX: lo[0], maxX: hi[0], minZ: lo[2], maxZ: hi[2] }, triangles: list.length });
+    tiles.push({
+      file,
+      vertices: sub.pos.length / 3,
+      bounds: { minX: lo[0], maxX: hi[0], minZ: lo[2], maxZ: hi[2] },
+      triangles: list.length,
+    });
   }
   return tiles;
 }
@@ -223,21 +226,36 @@ function bakeBuildings(surveyFile, offsetX, lod) {
         if (n >= 0 && mask[n] && !seen[n]) { seen[n] = 1; stack[sp++] = n; }
       }
     }
-    if (count < minCount || maxI - minI > 200 || maxJ - minJ > 200) continue;
-    const x0 = -CENTER + (minI + 0.5) * CELL, x1 = -CENTER + (maxI + 0.5) * CELL;
-    const z0 = -CENTER + (minJ + 0.5) * CELL, z1 = -CENTER + (maxJ + 0.5) * CELL;
-    if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
-    const g00 = ground(x0, z0), g10 = ground(x1, z0), g11 = ground(x1, z1), g01 = ground(x0, z1);
-    const top = Math.max(g00, g10, g11, g01) + Math.max(5, Math.min(18, 5 + Math.sqrt(count) * 0.16));
-    const shade = (g) => Math.max(0.72, Math.min(1, 0.78 + g * 0.04));
-    const a = [x0, g00, z0, shade(g00)], b = [x1, g10, z0, shade(g10)];
-    const c = [x1, g11, z1, shade(g11)], d = [x0, g01, z1, shade(g01)];
-    const at = [x0, top, z0, 1], bt = [x1, top, z0, 1], ct = [x1, top, z1, 1], dt = [x0, top, z1, 1];
-    pushTri(a, b, bt); pushTri(a, bt, at);
-    pushTri(b, c, ct); pushTri(b, ct, bt);
-    pushTri(c, d, dt); pushTri(c, dt, ct);
-    pushTri(d, a, at); pushTri(d, at, dt);
-    pushTri(at, bt, ct); pushTri(at, ct, dt);
+    if (count < minCount) continue;
+    // Un composant peut fusionner plusieurs îlots : on le découpe en blocs de 10 cellules.
+    for (let j0 = minJ; j0 <= maxJ; j0 += 10) {
+      for (let i0 = minI; i0 <= maxI; i0 += 10) {
+        let cells = 0, ci0 = RR, ci1 = 0, cj0 = RR, cj1 = 0;
+        for (let j = j0; j < Math.min(maxJ + 1, j0 + 10); j++) {
+          for (let i = i0; i < Math.min(maxI + 1, i0 + 10); i++) {
+            if (!mask[j * RR + i]) continue;
+            cells++;
+            if (i < ci0) ci0 = i; if (i > ci1) ci1 = i;
+            if (j < cj0) cj0 = j; if (j > cj1) cj1 = j;
+          }
+        }
+        if (cells < minCount) continue;
+        const x0 = -CENTER + (ci0 + 0.5) * CELL, x1 = -CENTER + (ci1 + 0.5) * CELL;
+        const z0 = -CENTER + (cj0 + 0.5) * CELL, z1 = -CENTER + (cj1 + 0.5) * CELL;
+        if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
+        const g00 = ground(x0, z0), g10 = ground(x1, z0), g11 = ground(x1, z1), g01 = ground(x0, z1);
+        const top = Math.max(g00, g10, g11, g01) + Math.max(5, Math.min(18, 5 + Math.sqrt(cells) * 0.16));
+        const shade = (g) => Math.max(0.72, Math.min(1, 0.78 + g * 0.04));
+        const a = [x0, g00, z0, shade(g00)], b = [x1, g10, z0, shade(g10)];
+        const c = [x1, g11, z1, shade(g11)], d = [x0, g01, z1, shade(g01)];
+        const at = [x0, top, z0, 1], bt = [x1, top, z0, 1], ct = [x1, top, z1, 1], dt = [x0, top, z1, 1];
+        pushTri(a, b, bt); pushTri(a, bt, at);
+        pushTri(b, c, ct); pushTri(b, ct, bt);
+        pushTri(c, d, dt); pushTri(c, dt, ct);
+        pushTri(d, a, at); pushTri(d, at, dt);
+        pushTri(at, bt, ct); pushTri(at, ct, dt);
+      }
+    }
   }
   return { pos: Float32Array.from(pos), col: Uint8Array.from(col.map((v) => Math.round(v * 255))), idx: Uint32Array.from(idx) };
 }

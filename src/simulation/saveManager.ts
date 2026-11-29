@@ -24,10 +24,30 @@ export function loadComfortSettings(): ComfortSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_COMFORT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<ComfortSettings>;
-    return { ...DEFAULT_COMFORT_SETTINGS, ...parsed };
+    return sanitizeComfortSettings(parsed);
   } catch {
     return { ...DEFAULT_COMFORT_SETTINGS };
   }
+}
+
+function sanitizeComfortSettings(value: Partial<ComfortSettings>): ComfortSettings {
+  const d = DEFAULT_COMFORT_SETTINGS;
+  const number = (v: unknown, min: number, max: number, fallback: number) =>
+    typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+  const bool = (v: unknown, fallback: boolean) => (typeof v === 'boolean' ? v : fallback);
+  return {
+    sensitivity: number(value.sensitivity, 0.1, 3, d.sensitivity),
+    invertY: bool(value.invertY, d.invertY),
+    fov: number(value.fov, 40, 110, d.fov),
+    reducedMotion: bool(value.reducedMotion, d.reducedMotion),
+    subtitles: bool(value.subtitles, d.subtitles),
+    subtitleScale: value.subtitleScale === 'large' ? 'large' : 'normal',
+    masterVolume: number(value.masterVolume, 0, 1, d.masterVolume),
+    ambienceVolume: number(value.ambienceVolume, 0, 1, d.ambienceVolume),
+    phoneVolume: number(value.phoneVolume, 0, 1, d.phoneVolume),
+    quality: value.quality === 'low' || value.quality === 'high' ? value.quality : 'medium',
+    thirdPerson: bool(value.thirdPerson, d.thirdPerson),
+  };
 }
 
 export function saveComfortSettings(settings: ComfortSettings): void {
@@ -108,6 +128,9 @@ export function exportStateAsJson(state: GameState, label: string): string {
 }
 
 export function parseImportedSaveJson(rawText: string): { ok: true; envelope: SaveEnvelope } | { ok: false; error: string } {
+  if (rawText.length > 4_000_000) {
+    return { ok: false, error: 'Fichier trop volumineux (4 Mo maximum).' };
+  }
   try {
     const parsed = JSON.parse(rawText) as unknown;
     if (!isValidSaveEnvelope(parsed)) {
@@ -133,18 +156,88 @@ function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
   };
 }
 
+const isNum = (v: unknown, min = -Infinity, max = Infinity): boolean =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isScene = (v: unknown): boolean => v === 'exterior' || v === 'apartment' || v === 'classroom';
+const isBoolRecord = (v: unknown): boolean =>
+  isRecord(v) && Object.values(v).every((entry) => typeof entry === 'boolean');
+const isValidFacts = (v: unknown): boolean =>
+  isRecord(v) &&
+  Object.entries(v).every(([key, entry]) =>
+    key === 'karimCallStatus' || key === 'karimPromise'
+      ? entry === null || ['answered', 'missed', 'refused', 'soon', 'later'].includes(String(entry))
+      : typeof entry === 'boolean',
+  );
+
+const PROTAGONISTS_IDS = ['karim', 'prof', 'pere'];
+const REPLY_KINDS = [
+  'karim_maman_missed', 'karim_papa_check', 'karim_yanis_hangout',
+  'claire_marc_keys', 'rachid_nadia_dinner',
+];
+
+function isValidCharacter(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  return (
+    isScene(v.scene) &&
+    isNum(v.x, -5000, 5000) && isNum(v.z, -5000, 5000) &&
+    isNum(v.yaw, -1000, 1000) && isNum(v.pitch, -100, 100) &&
+    (v.seatedId === null || typeof v.seatedId === 'string') &&
+    typeof v.crouched === 'boolean'
+  );
+}
+
+function isValidPhone(v: unknown): boolean {
+  if (!isRecord(v)) return false;
+  if (!isNum(v.battery, 0, 100) || typeof v.silentMode !== 'boolean' || !isNum(v.unreadCount, 0, 10000)) return false;
+  const messages = v.messages, calls = v.calls, agenda = v.agenda, notes = v.notes;
+  if (!Array.isArray(messages) || !Array.isArray(calls) || !Array.isArray(agenda) || !Array.isArray(notes)) return false;
+  if (messages.length > 2000 || calls.length > 2000 || agenda.length > 200 || notes.length > 200) return false;
+  for (const m of messages) {
+    if (!isRecord(m)) return false;
+    if (typeof m.id !== 'string' || typeof m.from !== 'string' || typeof m.contactId !== 'string' ||
+        typeof m.time !== 'string' || typeof m.text !== 'string' || typeof m.incoming !== 'boolean') return false;
+    if (m.replyKind != null && (typeof m.replyKind !== 'string' || !REPLY_KINDS.includes(m.replyKind))) return false;
+    if (m.repliedText != null && typeof m.repliedText !== 'string') return false;
+  }
+  for (const c of calls) {
+    if (!isRecord(c) || typeof c.id !== 'string' || typeof c.contactName !== 'string' ||
+        typeof c.time !== 'string' || !['incoming', 'outgoing'].includes(String(c.direction)) ||
+        !['answered', 'missed', 'refused'].includes(String(c.status))) return false;
+  }
+  for (const a of agenda) {
+    if (!isRecord(a) || typeof a.id !== 'string' || typeof a.time !== 'string' || typeof a.title !== 'string' ||
+        typeof a.place !== 'string' || typeof a.done !== 'boolean') return false;
+  }
+  for (const n of notes) {
+    if (!isRecord(n) || typeof n.id !== 'string' || typeof n.title !== 'string' ||
+        typeof n.body !== 'string' || typeof n.time !== 'string') return false;
+  }
+  return true;
+}
+
 function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
-  if (!value || typeof value !== 'object') return false;
-  const obj = value as Partial<SaveEnvelope>;
-  if (obj.app !== 'val-vert-ii' || obj.version !== SAVE_VERSION) return false;
-  const st = obj.state as Partial<GameState> | undefined;
-  if (!st || typeof st.worldTimeSec !== 'number' || !Number.isFinite(st.worldTimeSec)) return false;
-  if (!st.activeProtagonist || !['karim', 'prof', 'pere'].includes(st.activeProtagonist)) return false;
-  if (!st.characters || !st.characters.karim || !st.characters.prof || !st.characters.pere) return false;
-  if (!st.doneEvents || typeof st.doneEvents !== 'object') return false;
-  if (!st.npcs || typeof st.npcs !== 'object') return false;
-  if (!st.facts || typeof st.facts !== 'object') return false;
-  if (!st.phones || !st.phones.karim || !st.phones.prof || !st.phones.pere) return false;
+  if (!isRecord(value)) return false;
+  if (value.app !== 'val-vert-ii' || value.version !== SAVE_VERSION) return false;
+  if (typeof value.label !== 'string' || typeof value.savedAt !== 'string') return false;
+  const st = value.state;
+  if (!isRecord(st)) return false;
+  if (!isNum(st.worldTimeSec, 0, 86399)) return false;
+  if (typeof st.activeProtagonist !== 'string' || !PROTAGONISTS_IDS.includes(st.activeProtagonist)) return false;
+  if (st.season != null && !['spring', 'summer', 'autumn', 'winter'].includes(String(st.season))) return false;
+  const characters = st.characters;
+  if (!isRecord(characters) || !PROTAGONISTS_IDS.every((id) => isValidCharacter(characters[id]))) return false;
+  if (!isRecord(st.npcs) || Object.values(st.npcs).length === 0) return false;
+  for (const npc of Object.values(st.npcs)) {
+    if (!isRecord(npc) || typeof npc.id !== 'string' || typeof npc.name !== 'string' ||
+        typeof npc.role !== 'string' || !isScene(npc.scene) ||
+        !isNum(npc.x, -5000, 5000) || !isNum(npc.z, -5000, 5000) || !isNum(npc.yaw, -1000, 1000) ||
+        !isNum(npc.wpIdx, 0, 10000) || !isNum(npc.wait, 0, 1e6) || typeof npc.talking !== 'boolean' ||
+        !isNum(npc.outfitColor, 0, 0xffffff) || !isNum(npc.hairColor, 0, 0xffffff)) return false;
+  }
+  if (!isValidFacts(st.facts) || !isBoolRecord(st.doneEvents)) return false;
+  const phones = st.phones;
+  if (!isRecord(phones) || !PROTAGONISTS_IDS.every((id) => isValidPhone(phones[id]))) return false;
   if (st.incomingCall != null && !isValidIncomingCall(st.incomingCall)) return false;
   return true;
 }

@@ -37,6 +37,7 @@ async function decodeChunk(info: BakedInfo): Promise<{
   const response = await fetch(`/data/baked/${info.file}`);
   if (!response.ok) return null;
   const buffer = await response.arrayBuffer();
+  if (buffer.byteLength < 32) return null;
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== 1) return null;
 
@@ -45,6 +46,8 @@ async function decodeChunk(info: BakedInfo): Promise<{
   const min = [view.getFloat32(16, true), view.getFloat32(20, true), view.getFloat32(24, true)];
   const scale = view.getFloat32(28, true);
   if (!(scale > 0) || vertexCount !== info.vertices || indexCount / 3 !== info.triangles) return null;
+  const expectedBytes = 32 + vertexCount * 9 + indexCount * 4;
+  if (buffer.byteLength < expectedBytes) return null;
 
   const quantized = new Int16Array(buffer, 32, vertexCount * 3);
   const colors = new Uint8Array(buffer, 32 + vertexCount * 6, vertexCount * 3);
@@ -178,6 +181,9 @@ export class BakedStreamer {
   private manifest: BakedManifest | null = null;
   private active = new Map<string, { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material }>();
   private pending = new Set<string>();
+  private requested = new Map<string, number>();
+  private generation = 0;
+  private disposed = false;
 
   constructor(
     private readonly id: string,
@@ -188,10 +194,25 @@ export class BakedStreamer {
 
   async init(): Promise<boolean> {
     this.manifest = await readManifest();
-    return !!this.manifest?.sectors[this.id];
+    const sector = this.manifest?.sectors[this.id];
+    if (!sector) return false;
+    const tiles = [
+      ...(sector.lods[this.lod]?.tiles ?? []),
+      ...(sector.buildings?.[this.lod]?.tiles ?? []),
+    ];
+    // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
+    return tiles.length > 0 && tiles.every(
+      (t) =>
+        typeof t.file === 'string' &&
+        Number.isInteger(t.vertices) && t.vertices > 0 &&
+        Number.isInteger(t.triangles) && t.triangles > 0 &&
+        t.bounds &&
+        [t.bounds.minX, t.bounds.maxX, t.bounds.minZ, t.bounds.maxZ].every(Number.isFinite),
+    );
   }
 
   update(position: THREE.Vector3): void {
+    if (this.disposed) return;
     const sector = this.manifest?.sectors[this.id];
     if (!sector) return;
     const entries = [
@@ -206,35 +227,50 @@ export class BakedStreamer {
       if (near) {
         if (!this.active.has(tile.file) && !this.pending.has(tile.file) && this.pending.size < 4) {
           this.pending.add(tile.file);
-          void this.loadTile(tile, building);
+          const token = ++this.generation;
+          this.requested.set(tile.file, token);
+          void this.loadTile(tile, building, token);
         }
-      } else if (this.active.has(tile.file)) {
-        const item = this.active.get(tile.file)!;
-        this.group.remove(item.mesh);
-        item.geometry.dispose();
-        item.material.dispose();
-        this.active.delete(tile.file);
+      } else {
+        this.requested.delete(tile.file); // invalide un chargement en vol
+        if (this.active.has(tile.file)) {
+          const item = this.active.get(tile.file)!;
+          this.group.remove(item.mesh);
+          item.geometry.dispose();
+          item.material.dispose();
+          this.active.delete(tile.file);
+        }
       }
     }
   }
 
-  private async loadTile(tile: BakedTile, building: boolean): Promise<void> {
-    this.pending.delete(tile.file);
-    if (this.active.has(tile.file)) return;
-    const decoded = await decodeChunk(tile);
-    if (!decoded) return;
-    if (building) addFacadeUvs(decoded.geometry);
-    const material =
-      building && this.facadeTexture
-        ? buildingMaterial(this.facadeTexture)
-        : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-    const mesh = new THREE.Mesh(decoded.geometry, material);
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
-    this.active.set(tile.file, { mesh, geometry: decoded.geometry, material });
+  private async loadTile(tile: BakedTile, building: boolean, token: number): Promise<void> {
+    try {
+      if (this.disposed || this.active.has(tile.file)) return;
+      const decoded = await decodeChunk(tile);
+      // La tuile peut avoir quitté la zone pendant la requête : on ne l'ajoute pas.
+      if (!decoded || this.disposed || this.requested.get(tile.file) !== token) {
+        decoded?.geometry.dispose();
+        return;
+      }
+      if (building) addFacadeUvs(decoded.geometry);
+      const material =
+        building && this.facadeTexture
+          ? buildingMaterial(this.facadeTexture)
+          : new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(decoded.geometry, material);
+      mesh.frustumCulled = false;
+      this.group.add(mesh);
+      this.active.set(tile.file, { mesh, geometry: decoded.geometry, material });
+    } finally {
+      this.pending.delete(tile.file);
+    }
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.requested.clear();
+    this.pending.clear();
     for (const item of this.active.values()) {
       item.geometry.dispose();
       item.material.dispose();

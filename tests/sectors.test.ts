@@ -45,10 +45,33 @@ test('les deux secteurs importés (Vieille ville / Val Vert) sont décodables', 
       const blocked = (gx: number, gy: number) => {
         const i = Math.floor((gx + half) / cell);
         const j = Math.floor((gy + half) / cell);
-        return (mask[j * rr + (i >> 3)] >> (7 - (i & 7))) & 1;
+        const bit = j * rr + i;
+        return (mask[bit >> 3] >> (7 - (bit & 7))) & 1;
       };
       assert.equal(blocked(0, 12), 0, 'la Rue de Loverchy doit rester traversable à la jointure');
       assert.equal(blocked(-30, 46), 0, 'la rue doit être continue côté vieille ville');
+    }
+  }
+});
+
+test('tous les chunks binaires sont complets et décodables', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(sectorDir, '..', 'baked', 'manifest.json'), 'utf8')) as {
+    sectors: Record<string, { lods: Record<string, { tiles: Array<{ file: string; vertices: number; triangles: number }> }>; buildings?: Record<string, { tiles: Array<{ file: string; vertices: number; triangles: number }> }> }>;
+  };
+  const bakedDir = path.resolve(sectorDir, '..', 'baked');
+  for (const sector of Object.values(manifest.sectors)) {
+    const groups = [sector.lods.lod1, sector.buildings?.lod1].filter(Boolean);
+    for (const group of groups) {
+      for (const tile of group!.tiles) {
+        const buffer = fs.readFileSync(path.join(bakedDir, tile.file));
+        assert.ok(buffer.length >= 32, `${tile.file} trop court`);
+        assert.equal(buffer.readUInt32LE(0), 0x56564231, `${tile.file} magic invalide`);
+        const vertices = buffer.readUInt32LE(8);
+        const indices = buffer.readUInt32LE(12);
+        assert.equal(vertices, tile.vertices, `${tile.file} compteur de sommets`);
+        assert.equal(indices / 3, tile.triangles, `${tile.file} compteur de triangles`);
+        assert.equal(buffer.length, 32 + vertices * 9 + indices * 4, `${tile.file} tronqué`);
+      }
     }
   }
 });

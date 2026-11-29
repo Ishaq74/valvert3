@@ -188,3 +188,38 @@ test('une sauvegarde incompatible est refusée', () => {
   delete envelope.state.doneEvents;
   assert.equal(parseImportedSaveJson(JSON.stringify(envelope)).ok, false);
 });
+
+test('les sauvegardes malformées sont refusées champ par champ', () => {
+  const world = makeWorld();
+  const base = JSON.parse(exportStateAsJson(createFreshGameState(world), 'test'));
+  const mutate = (fn: (s: any) => void) => {
+    const copy = JSON.parse(JSON.stringify(base));
+    fn(copy.state);
+    return parseImportedSaveJson(JSON.stringify(copy));
+  };
+  assert.equal(mutate((s) => { s.worldTimeSec = 86400; }).ok, false, 'horloge hors bornes');
+  assert.equal(mutate((s) => { s.characters.karim.scene = 'lune'; }).ok, false, 'scène invalide');
+  assert.equal(mutate((s) => { s.characters.karim.x = Number.NaN; }).ok, false, 'coordonnée NaN');
+  assert.equal(mutate((s) => { s.phones.karim.battery = 140; }).ok, false, 'batterie hors bornes');
+  assert.equal(mutate((s) => { s.phones.karim.messages[0].id = 42; }).ok, false, 'id de message invalide');
+  assert.equal(mutate((s) => { s.phones.prof.messages[0].replyKind = 'inconnu'; }).ok, false, 'replyKind inconnu');
+  assert.equal(mutate((s) => { s.npcs.garnier.talking = 'oui'; }).ok, false, 'PNJ invalide');
+  assert.equal(parseImportedSaveJson('x'.repeat(4_000_001)).ok, false, 'fichier trop volumineux');
+});
+
+test('les changements rapides de protagoniste restent cohérents', () => {
+  const world = makeWorld();
+  let applied = 0;
+  const callbacks: EngineCallbacks = {
+    onSubtitle: () => {},
+    onDialogue: () => {},
+    onModeChange: () => {},
+    onSceneTransition: (_scene, apply) => { apply(); },
+    onSectorLink: () => {},
+  };
+  const engine = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
+  engine.switchProtagonist('prof', () => { applied++; });
+  engine.switchProtagonist('pere', () => { applied++; });
+  assert.equal(engine.state.activeProtagonist, 'pere');
+  assert.equal(applied, 2);
+});

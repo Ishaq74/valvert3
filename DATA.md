@@ -16,7 +16,7 @@ data_sources/
 
 Supprimés comme inutiles au jeu : l'archive ZIP redondante (`export_archive.zip`) et les 11 STL d'impression 3D (`print_stl/`). Les attribution ODbL ont été conservées à la racine de `valvert_loverchy/` et recopiées dans `public/data/sectors/`.
 
-`public/data/baked/*.bin` sont les **chunks binaires LOD** cuits hors ligne depuis les OBJ : routes, parcs, eau, sols, **et bâtiments extrudés avec UV de façade + AO**. Le jeu charge uniquement ces fichiers (manifeste + `.bin` quantifié), jamais les OBJ. Chaque LOD est découpé en **tuiles de 320 m** (15 tuiles de décor + 11 de bâtiments pour `merged` en `lod1`) ; `BakedStreamer` charge/décharge les tuiles selon la distance à la caméra (rayon 280 m, 4 chargements simultanés max). `?lod=lod0|lod1|lod2` choisit le niveau. Les bâtiments utilisent un matériau `MeshStandardMaterial` avec normal map dérivée de la texture de façade (roughness 0,92, metalness 0).
+`public/data/baked/*.bin` sont les **chunks binaires LOD** cuits hors ligne depuis les OBJ : routes, parcs, eau, sols, **et bâtiments extrudés avec UV de façade + AO**. Le jeu charge uniquement ces fichiers (manifeste + `.bin` quantifié), jamais les OBJ. Chaque LOD est découpé en **tuiles de 320 m** (15 tuiles de décor + 32 de bâtiments pour `merged` en `lod1`) ; `BakedStreamer` charge/décharge les tuiles selon la distance à la caméra (rayon 280 m, 4 chargements simultanés max). `?lod=lod0|lod1|lod2` choisit le niveau. Les bâtiments utilisent un matériau `MeshStandardMaterial` avec normal map dérivée de la texture de façade (roughness 0,92, metalness 0).
 
 `public/data/sectors/*.json` sont les **secteurs générés**, prêts pour le moteur :
 - `oldtown.json` (Vieille ville seule) ;
