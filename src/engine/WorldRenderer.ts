@@ -423,18 +423,52 @@ export class WorldRenderer {
             : ['#315b3b', '#264c34', '#3d6c48'];
       ctx.fillStyle = '#4b3b2c';
       ctx.fillRect(58, 168, 12, 72);
-      const blobs: Array<[number, number, number]> = [
-        [64, 92, 44],
-        [42, 122, 35],
-        [88, 118, 34],
-        [64, 142, 40],
-      ];
-      blobs.forEach(([x, y, r], i) => {
-        ctx.beginPath();
-        ctx.ellipse(x, y, r * 0.9, r * 0.75, 0, 0, Math.PI * 2);
-        ctx.fillStyle = palette[i % palette.length];
-        ctx.fill();
-      });
+      if (kind === 0) {
+        // Tremble : houppier élancé, en colonne légère.
+        const crown: Array<[number, number, number, number]> = [
+          [64, 78, 24, 42],
+          [64, 119, 29, 48],
+          [64, 162, 25, 43],
+        ];
+        crown.forEach(([x, y, rx, ry], i) => {
+          ctx.beginPath();
+          ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      } else if (kind === 2) {
+        // Pin : étages coniques superposés, silhouette persistante en hiver.
+        const tiers: Array<[number, number, number, number]> = [
+          [64, 62, 22, 56],
+          [64, 105, 31, 59],
+          [64, 151, 40, 62],
+          [64, 190, 33, 39],
+        ];
+        tiers.forEach(([x, y, halfWidth, height], i) => {
+          ctx.beginPath();
+          ctx.moveTo(x, y - height * 0.55);
+          ctx.quadraticCurveTo(x + halfWidth * 0.35, y - height * 0.15, x + halfWidth, y + height * 0.45);
+          ctx.lineTo(x - halfWidth, y + height * 0.45);
+          ctx.quadraticCurveTo(x - halfWidth * 0.35, y - height * 0.15, x, y - height * 0.55);
+          ctx.closePath();
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      } else {
+        // Chêne : houppier large et irrégulier.
+        const blobs: Array<[number, number, number]> = [
+          [64, 92, 44],
+          [42, 122, 35],
+          [88, 118, 34],
+          [64, 142, 40],
+        ];
+        blobs.forEach(([x, y, radius], i) => {
+          ctx.beginPath();
+          ctx.ellipse(x, y, radius * 0.9, radius * 0.75, 0, 0, Math.PI * 2);
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      }
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshLambertMaterial({
