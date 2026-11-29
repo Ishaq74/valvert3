@@ -58,11 +58,12 @@ annecy-terrain.bin commence par le magic VVTERRA1, suivi de la longueur et du JS
 
 ## Inspection en mode développeur
 
-Le panneau développeur comporte désormais « Inspecter la carte complète d’Annecy ». Il charge le paquet local `/data/annecy-city.json` et dessine le contour administratif, le réseau viaire, l’eau, les zones végétalisées, ainsi que deux couches indépendantes :
-- **Noms des rues** : labels issus de la BAN/BD TOPO ;
-- **Secteurs et lieux-dits** : labels issus de la classe Toponymie, des lieux-dits et des communes déléguées.
+Le panneau développeur comporte « Inspecter la carte complète d’Annecy » et deux présentations :
 
-Cette vue est une carte de contrôle 2D de l’emprise entière. Elle sert à vérifier l’extraction et les labels avant l’intégration des mêmes couches comme sprites/labels 3D géoréférencés dans le monde jouable. Le fichier cartographique est local et ignoré par git ; exécuter `pnpm fetch:annecy` après checkout de la branche pour l’obtenir.
+- **Plan 2D** : contour administratif, routes, eau, végétation, grille métrique et couches indépendantes de noms de rues / secteurs.
+- **Vue 3D** : relief communal global simplifié à 50 m, réseau routier et contours de bâtiments globalement regroupés, limite administrative, labels 3D géoréférencés. Les meshes détaillés terrain/routes/trottoirs/bâtiments des tuiles de 500 m sont chargés autour du point visé par la caméra et libérés quand on s’en éloigne.
+
+La vue 3D utilise OrbitControls (orbite, zoom, déplacement). Les sprites de rue/secteur sont positionnés avec l’altitude du MNT, et les deux couches de labels sont activables indépendamment. Les données cartographiques et binaires sont locales et ignorées par git ; exécuter les trois commandes de génération après checkout de la branche pour obtenir les vues complètes.
 
 ## Automatisation
 
@@ -94,6 +95,6 @@ La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel atten
 
 - La disponibilité complète des classes et de l’altimétrie doit être mesurée par une extraction réelle ; le code seul ne prouve pas la couverture.
 - Le filtrage d’intersection utilise un échantillonnage des segments ; le clipping précis de chaque objet viendra avec le tuilage.
-- Les labels sont visibles dans la carte de contrôle 2D du mode développeur ; leur projection en labels 3D dans la scène jouable reste à intégrer après le basculement du repère mondial.
+- Les labels existent en 2D et en sprites 3D dans l’inspecteur du mode développeur. Ils ne sont pas encore des panneaux intégrés à la scène narrative existante : celle-ci conserve volontairement l’ancien repère de Seynod tant que les ancres de départ, d’interaction et de PNJ n’ont pas été recalées sur des données vérifiées.
 - La géométrie est projetée métriquement mais reste une représentation de données, pas encore les meshes optimisés finaux.
 - Le monde jouable world.json reste inchangé tant que terrain, routes, bâtiments et gameplay ne sont pas validés ensemble.
