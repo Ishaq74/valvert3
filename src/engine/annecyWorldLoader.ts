@@ -532,12 +532,22 @@ function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof c
   };
 }
 
-function addWorldFurniture(city: City, terrain: Terrain, group: THREE.Group): {
+function addWorldFurniture(
+  city: City,
+  terrain: Terrain,
+  group: THREE.Group,
+  collision: ReturnType<typeof createCityCollisionIndex>,
+): {
   benches: BenchSpot[]; lamps: Array<{ x: number; y: number; z: number }>; furniture: WorldFurniture[]; dispose: () => void;
 } {
   const extras = city.osmExtras ?? [];
   const benches = extras.filter((x) => x.kind === 'bench').map((x) => ({
-    id: x.id, x: x.x, z: x.z, ry: 0, estimated: false, name: x.name ?? undefined,
+    id: x.id,
+    x: x.x,
+    z: x.z,
+    ry: Number.isFinite(Number(x.tags?.direction)) ? (Number(x.tags?.direction) * Math.PI) / 180 : 0,
+    estimated: false,
+    name: x.name ?? undefined,
   }));
   const park = city.features.landmarks.find((x) => /parc du val vert/i.test(x.name ?? ''));
   if (park && benches.length < 5) {
@@ -557,9 +567,18 @@ function addWorldFurniture(city: City, terrain: Terrain, group: THREE.Group): {
         const a = path[i - 1], b = path[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
         const steps = Math.floor(length / 65);
         for (let j = 1; j <= steps && lamps.length < 1800; j++) {
-          const t = j / (steps + 1), x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t;
+          const t = j / (steps + 1);
+          const dx = b[0] - a[0], dz = b[1] - a[1];
+          const length = Math.hypot(dx, dz) || 1;
+          // Place estimated lamps along one sidewalk edge, never on the road
+          // centreline. Their position remains explicitly estimated.
+          const side = 1;
+          const x = a[0] + dx * t - (dz / length) * 4.2 * side;
+          const z = a[1] + dz * t + (dx / length) * 4.2 * side;
+          if (isCityPositionBlocked(collision, x, z, .2)) continue;
           const key = `${Math.round(x / 25)}:${Math.round(z / 25)}`;
-          if (seen.has(key)) continue; seen.add(key);
+          if (seen.has(key)) continue;
+          seen.add(key);
           lamps.push({ x, z, y: sampleHeight(terrain, x, z) });
         }
       }
@@ -757,7 +776,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   }
   forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
   forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
-  const street = addWorldFurniture(city, terrain, exteriorGroup);
+  const street = addWorldFurniture(city, terrain, exteriorGroup, collision);
   addDoor(exteriorGroup, terrain, aptDoor, 1.5, 0x6f4a32);
   addDoor(exteriorGroup, terrain, schoolDoor, 2, 0x36536b);
 
