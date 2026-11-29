@@ -119,6 +119,36 @@ test('BD TOPO BAN fields produce named streets and measured road widths', () => 
   assert.ok(city.labels.streets.some((label) => label.text === 'Avenue du Test'));
 });
 
+test('BD TOPO 3.5 toponymy graphies become sector labels', () => {
+  const fixture = {
+    roads: [{
+      properties: { cleabs: 'road-2', nom_collaboratif_gauche: 'Rue des Aravis' },
+      geometry: { type: 'LineString', coordinates: [[3.01, 46.51], [3.02, 46.52]] },
+    }],
+    buildings: [{
+      properties: { cleabs: 'building-2', hauteur: 8 },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[3.03, 46.53], [3.031, 46.53], [3.031, 46.531], [3.03, 46.531], [3.03, 46.53]]],
+      },
+    }],
+    toponyms: [{
+      properties: {
+        cleabs: 'toponym-1',
+        graphie_du_toponyme: 'Bois des Prés',
+        nature_de_l_objet: 'Lieu-dit',
+        nature_detaillee_de_l_objet: 'Espace boisé',
+        classe_de_l_objet: 'Toponymie',
+      },
+      geometry: { type: 'Point', coordinates: [3.04, 46.54] },
+    }],
+  };
+  const city = buildAnnecyCityPackage(annecyFixtureBoundary, fixture) as unknown as {
+    labels: { sectors: Array<{ text: string }> };
+  };
+  assert.ok(city.labels.sectors.some((label) => label.text === 'Bois des Prés'));
+});
+
 test('terrain grid marks only in-boundary cells for altitude sampling', () => {
   const city = {
     frame: {
@@ -148,7 +178,8 @@ test('building baker extrudes the real footprint and keeps roof faces upward', (
     features: {
       buildings: [{
         id: 'building-square',
-        heightM: 10,
+        groundElevationM: 100,
+        roofElevationM: 110,
         floorCount: 3,
         geometry: {
           type: 'Polygon',
