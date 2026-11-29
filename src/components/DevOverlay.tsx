@@ -85,7 +85,7 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
         </button>
       </div>
 
-      <div className="mb-3 border-b border-[#e9eadf]/10 pb-3">
+      <div className="mb-3 space-y-2 border-b border-[#e9eadf]/10 pb-3">
         <button
           type="button"
           onClick={() => setCityMapOpen(true)}
@@ -94,6 +94,22 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
           <MapPinned className="h-3.5 w-3.5" />
           Inspecter la carte complète d’Annecy
         </button>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => onChangeDev({ ...devState, showStreetNames: !devState.showStreetNames })}
+            className={`rounded border px-2 py-1 text-[10px] transition-colors ${devState.showStreetNames ? 'border-[#7cc4ff]/65 bg-[#162b40] text-[#b9e1ff]' : 'border-[#e9eadf]/15 bg-[#151c27] text-[#9baab5]'}`}
+          >
+            {devState.showStreetNames ? '✓ ' : ''}Noms des rues
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeDev({ ...devState, showSectorNames: !devState.showSectorNames })}
+            className={`rounded border px-2 py-1 text-[10px] transition-colors ${devState.showSectorNames ? 'border-[#e5c78f]/65 bg-[#2b261d] text-[#f0d7a2]' : 'border-[#e9eadf]/15 bg-[#151c27] text-[#9baab5]'}`}
+          >
+            {devState.showSectorNames ? '✓ ' : ''}Secteurs et lieux-dits
+          </button>
+        </div>
       </div>
 
       {/* Section Vol Libre */}
