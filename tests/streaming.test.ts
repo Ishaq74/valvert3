@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { Vector3 } from 'three';
-import { BakedStreamer, decodeChunkBuffer } from '../src/engine/bakedSector';
+import { BufferAttribute, BufferGeometry, Vector3 } from 'three';
+import { BakedStreamer, decodeChunkBuffer, harmonizeOverlayPalette } from '../src/engine/bakedSector';
 
 const bakedDir = path.resolve('public/data/baked');
 const manifest = JSON.parse(fs.readFileSync(path.join(bakedDir, 'manifest.json'), 'utf8'));
@@ -133,4 +133,37 @@ test('un chunk tronqué ou corrompu est rejeté', () => {
   corrupt[0] = 0xff;
   assert.equal(decodeChunkBuffer(corrupt.buffer, tile), null, 'magic invalide');
   assert.equal(decodeChunkBuffer(good.slice(0, good.byteLength - 4), tile), null, 'triangle manquant');
+});
+
+
+test('le mode bâtiments détaillés ne charge pas les proxies baked', async () => {
+  const requested: string[] = [];
+  const restore = useFetch(async (url) => {
+    if (url.endsWith('manifest.json')) return { ok: true, json: async () => manifest } as Response;
+    const file = url.split('/').pop()!;
+    requested.push(file);
+    return fileResponse(file);
+  });
+  try {
+    const streamer = new BakedStreamer('lod1', null, 280, -1);
+    assert.equal(await streamer.init(), true);
+    for (let i = 0; i < 12; i++) {
+      streamer.update(new Vector3(0, 10, 0));
+      await flush();
+    }
+    assert.ok(requested.some((file) => file.startsWith('world-lod1-tile-')), 'les overlays de sol restent streamés');
+    assert.equal(requested.some((file) => file.startsWith('world-buildings-')), false, 'aucune tuile proxy de bâtiment');
+    streamer.dispose();
+  } finally {
+    restore();
+  }
+});
+
+test('la palette des overlays est adoucie même avec les anciens chunks', () => {
+  const geometry = new BufferGeometry();
+  const colors = new Uint8Array([0, 100, 255, 78, 164, 91, 30, 30, 30]);
+  geometry.setAttribute('color', new BufferAttribute(colors, 3, true));
+  harmonizeOverlayPalette(geometry);
+  assert.deepEqual([...colors], [70, 127, 176, 92, 146, 88, 69, 70, 76]);
+  geometry.dispose();
 });
