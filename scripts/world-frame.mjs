@@ -7,22 +7,24 @@ const sectorsDir = path.resolve('public/data/sectors');
 
 const VALVERT_BBOX = [6.120223849943272, 45.89341436364172, 6.128574787809157, 45.899226577432415];
 
-/** Décode la grille de hauteur encodée en base64 d'un secteur généré. */
-export function decodeHeightGrid(D) {
+/** Échantillonneur en double précision, sans arrondi Float32. */
+export function readHeightSampler(D) {
   const hw = D.hw ?? 161;
   const bytes = Buffer.from(D.H, 'base64');
+  return { hw, h: (i, j) => (bytes[j * hw + i] / 15) * D.kv };
+}
+
+/** Décode la grille de hauteur encodée en base64 d'un secteur généré. */
+export function decodeHeightGrid(D) {
+  const { hw, h } = readHeightSampler(D);
   const heights = new Float32Array(hw * hw);
-  for (let i = 0; i < heights.length; i++) heights[i] = (bytes[i] / 15) * D.kv;
+  for (let j = 0; j < hw; j++) for (let i = 0; i < hw; i++) heights[j * hw + i] = h(i, j);
   return { hw, heights };
 }
 
 /** Écart altimétrique médian entre les deux relevés le long de la couture locale. */
 export function computeSeamShift() {
-  const readH = (file) => {
-    const D = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const { hw, heights } = decodeHeightGrid(D);
-    return { hw, h: (i, j) => heights[j * hw + i] };
-  };
+  const readH = (file) => readHeightSampler(JSON.parse(fs.readFileSync(file, 'utf8')));
   const oldtown = readH(path.join(sectorsDir, 'oldtown.json'));
   const valvert = readH(path.join(sectorsDir, 'valvert.json'));
   const deltas = [];
