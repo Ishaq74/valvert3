@@ -1,37 +1,36 @@
 #!/usr/bin/env node
 /**
- * Build a georeferenced, city-wide cartography package for Annecy (INSEE 74010).
+ * Extract the full Annecy municipality from the IGN BD TOPO FeatureServer.
  *
- * Source: IGN Géoplateforme WFS / BD TOPO V3. Run with:
- *   pnpm fetch:annecy
+ * Run: pnpm fetch:annecy
  *
- * The generated public/data/annecy-city.json is a build artifact and is not
- * committed automatically. It is intentionally kept separate from world.json:
- * the runtime migration to the city-wide coordinate frame is a later step.
+ * The generated JSON is ignored by git and never replaces the legacy world.json.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-export const WFS_URL = 'https://data.geopf.fr/wfs/ows';
 export const CITY_CODE = '74010';
-export const INITIAL_BBOX = [5.9, 45.75, 6.45, 46.05];
 export const PAGE_SIZE = 1000;
+export const FEATURE_SERVER =
+  'https://services.esrifrance.fr/arcgis/rest/services/IGN/France_BDTopo/FeatureServer';
+const COMMUNE_LAYER = 50;
 const REQUEST_TIMEOUT_MS = 60_000;
-const MAX_FEATURES_PER_LAYER = 200_000;
+const MAX_FEATURES_PER_LAYER = 250_000;
 const MAX_RETRIES = 4;
+const INTERSECTION_SAMPLE_METRES = 8;
 
-const LAYERS = [
-  { key: 'roads', name: 'BDTOPO_V3:troncon_de_route', required: true },
-  { key: 'namedRoads', name: 'BDTOPO_V3:voie_nommee' },
-  { key: 'buildings', name: 'BDTOPO_V3:batiment', required: true },
-  { key: 'vegetation', name: 'BDTOPO_V3:zone_de_vegetation' },
-  { key: 'waterAreas', name: 'BDTOPO_V3:surface_hydrographique' },
-  { key: 'waterways', name: 'BDTOPO_V3:troncon_hydrographique' },
-  { key: 'places', name: 'BDTOPO_V3:toponymie_lieux_nommes' },
-  { key: 'landmarks', name: 'BDTOPO_V3:zone_d_activite_ou_d_interet' },
-  { key: 'localities', name: 'BDTOPO_V3:lieu_dit_non_habite' },
-  { key: 'delegatedCommunes', name: 'BDTOPO_V3:commune_associee_ou_deleguee' },
+export const LAYERS = [
+  { key: 'roads', id: 2, required: true },
+  { key: 'namedRoads', id: 3 },
+  { key: 'buildings', id: 0, required: true },
+  { key: 'vegetation', id: 46 },
+  { key: 'waterAreas', id: 26 },
+  { key: 'waterways', id: 23 },
+  { key: 'localities', id: 32 },
+  { key: 'landmarks', id: 39 },
+  { key: 'delegatedCommunes', id: 59 },
+  { key: 'toponyms', id: 63 },
 ];
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
@@ -52,7 +51,7 @@ export function toLambert93(lon, lat) {
     ((1 - e * Math.sin(phi)) / (1 + e * Math.sin(phi))) ** (e / 2);
   const n = (Math.log(m(phi1)) - Math.log(m(phi2))) / (Math.log(t(phi1)) - Math.log(t(phi2)));
   const f = m(phi1) / (n * t(phi1) ** n);
-  const rho = (phi) => (a * f * t(phi) ** n);
+  const rho = (phi) => a * f * t(phi) ** n;
   const rho0 = rho(phi0);
   const pointRho = rho(radians(lat));
   const theta = n * (radians(lon) - lambda0);
@@ -61,6 +60,20 @@ export function toLambert93(lon, lat) {
     700_000 + pointRho * Math.sin(theta),
     6_600_000 + rho0 - pointRho * Math.cos(theta),
   ];
+}
+
+function allPositions(coordinates, out = []) {
+  if (!Array.isArray(coordinates)) return out;
+  if (
+    coordinates.length >= 2 &&
+    typeof coordinates[0] === 'number' &&
+    typeof coordinates[1] === 'number'
+  ) {
+    out.push(coordinates);
+  } else {
+    for (const child of coordinates) allPositions(child, out);
+  }
+  return out;
 }
 
 function geometryPolygons(geometry) {
@@ -111,7 +124,7 @@ function geometryPaths(geometry) {
   }
 }
 
-/** Includes line segments crossing the administrative boundary, even if both endpoints are outside. */
+/** Retain lines crossing the commune even when both segment endpoints are outside. */
 export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
   for (const path of geometryPaths(geometry)) {
     if (!Array.isArray(path)) continue;
@@ -123,9 +136,11 @@ export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
       const previous = path[i - 1];
       if (!Array.isArray(previous) || previous.length < 2) continue;
 
-      const dx = (current[0] - previous[0]) * Math.cos(radians((current[1] + previous[1]) / 2));
+      const meanLat = radians((current[1] + previous[1]) / 2);
+      const dx = (current[0] - previous[0]) * Math.cos(meanLat);
       const dy = current[1] - previous[1];
-      const steps = Math.min(256, Math.max(1, Math.ceil(Math.hypot(dx, dy) * 111_000 / 60)));
+      const metres = Math.hypot(dx, dy) * 111_000;
+      const steps = Math.min(4096, Math.max(1, Math.ceil(metres / INTERSECTION_SAMPLE_METRES)));
       for (let step = 1; step < steps; step++) {
         const t = step / steps;
         const sample = [
@@ -137,16 +152,6 @@ export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
     }
   }
   return false;
-}
-
-function allPositions(coordinates, out = []) {
-  if (!Array.isArray(coordinates)) return out;
-  if (coordinates.length >= 2 && typeof coordinates[0] === 'number' && typeof coordinates[1] === 'number') {
-    out.push(coordinates);
-  } else {
-    for (const child of coordinates) allPositions(child, out);
-  }
-  return out;
 }
 
 function geographicBounds(geometry) {
@@ -171,7 +176,9 @@ function polygonArea(geometry) {
     return Math.abs(area) / 2;
   };
   return geometryPolygons(geometry).reduce(
-    (total, polygon) => total + (polygon[0] ? ringArea(polygon[0]) : 0) -
+    (total, polygon) =>
+      total +
+      (polygon[0] ? ringArea(polygon[0]) : 0) -
       polygon.slice(1).reduce((holes, ring) => holes + ringArea(ring), 0),
     0,
   );
@@ -192,7 +199,10 @@ function projectGeometry(geometry, origin) {
     return coordinates.map(project);
   };
   if (geometry.type === 'GeometryCollection') {
-    return { type: geometry.type, geometries: geometry.geometries.map((item) => projectGeometry(item, origin)) };
+    return {
+      type: geometry.type,
+      geometries: geometry.geometries.map((item) => projectGeometry(item, origin)),
+    };
   }
   return { type: geometry.type, coordinates: project(geometry.coordinates) };
 }
@@ -207,17 +217,17 @@ function property(properties, keys) {
 }
 
 function featureId(feature, properties) {
-  return String(feature.id ?? properties.cleabs ?? properties.id ?? properties.gid ?? '');
+  return String(properties.id ?? properties.objectid ?? feature.id ?? '');
 }
 
 function localLabelAnchor(geometry) {
   const paths = geometryPaths(geometry).filter((path) => path?.length >= 2);
   let best = null;
   let bestLength = -1;
-  for (const path of paths) {
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1];
-      const b = path[i];
+  for (const line of paths) {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1];
+      const b = line[i];
       if (!a || !b || !Number.isFinite(a[0]) || !Number.isFinite(b[0])) continue;
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (length > bestLength) {
@@ -234,8 +244,8 @@ function localLabelAnchor(geometry) {
   const positions = allPositions(geometry.coordinates);
   if (!positions.length) return null;
   return {
-    x: positions.reduce((sum, p) => sum + p[0], 0) / positions.length,
-    z: positions.reduce((sum, p) => sum + p[1], 0) / positions.length,
+    x: positions.reduce((sum, point) => sum + point[0], 0) / positions.length,
+    z: positions.reduce((sum, point) => sum + point[1], 0) / positions.length,
     angle: 0,
   };
 }
@@ -243,61 +253,55 @@ function localLabelAnchor(geometry) {
 function normalizeFeature(feature, layerKey, origin) {
   const properties = feature.properties ?? {};
   const name = property(properties, [
-    'toponyme', 'nom_voie', 'nom_officiel', 'nom', 'libelle', 'name', 'appellation',
+    'toponyme',
+    'nom',
+    'graphie',
+    'nom_coll_g',
+    'nom_coll_d',
+    'nom_ban_g',
+    'nom_ban_d',
+    'ld_ban_g',
+    'ld_ban_d',
+    'alias_g',
+    'alias_d',
   ]);
-  const [east, north] = allPositions(feature.geometry?.coordinates)[0] ?? [0, 0];
   const localGeometry = projectGeometry(feature.geometry, origin);
-  const labelAnchor = localLabelAnchor(localGeometry);
+  const id = featureId(feature, properties) || layerKey + ':' + JSON.stringify(feature.geometry);
   const result = {
-    id: featureId(feature, properties),
+    id,
     layer: layerKey,
     name: name === null ? null : String(name),
-    nature: property(properties, ['nature', 'nature_detaillee', 'categorie']),
+    nature: property(properties, ['nature', 'type_route', 'classe']),
     importance: property(properties, ['importance']),
     geometry: localGeometry,
   };
 
   if (layerKey === 'roads') {
-    result.widthM = property(properties, ['largeur_de_chaussee', 'largeur']);
+    result.widthM = property(properties, ['largeur']);
+    result.lanes = property(properties, ['nb_voies']);
     result.roadNumber = property(properties, ['numero']);
-    result.oneWay = property(properties, ['sens_de_circulation']);
+    result.surfacePosition = property(properties, ['pos_sol']);
+    result.pedestrianAccess = property(properties, ['acces_ped']);
   } else if (layerKey === 'buildings') {
-    result.heightM = property(properties, ['hauteur']);
-    result.floors = property(properties, ['nombre_d_etages']);
-    result.usage = property(properties, ['usage_1', 'usage']);
+    result.heightM = property(properties, ['hauteur', 'z_max_toit']);
+    result.floorCount = property(properties, ['nb_etages']);
+    result.usage = property(properties, ['usage1', 'usage2']);
+    result.roofBaseM = property(properties, ['z_min_sol']);
+    result.roofTopM = property(properties, ['z_max_toit']);
   }
-
-  // Keep the source position only for a safe fallback anchor; all runtime geometry is local metres.
-  if (!result.id) {
-    const [x, y] = toLambert93(east, north);
-    result.id = layerKey + ':' + round(x) + ':' + round(y);
-  }
-  result.labelAnchor = name === null ? null : labelAnchor;
+  const labelAnchor = name === null ? null : localLabelAnchor(localGeometry);
+  result.labelAnchor = labelAnchor;
   return result;
 }
 
 function findAnnecyFeature(collection) {
   return collection.features.find((feature) => {
-    const values = Object.values(feature.properties ?? {}).map((value) => String(value).trim().toLowerCase());
-    return values.includes(CITY_CODE) || values.includes('annecy');
+    const properties = feature.properties ?? {};
+    return String(properties.insee_com ?? properties.INSEE_COM ?? '') === CITY_CODE;
   });
 }
 
-async function fetchWfsPage(typeName, bbox, startIndex = 0, count = PAGE_SIZE) {
-  const url = new URL(WFS_URL);
-  const params = {
-    SERVICE: 'WFS',
-    VERSION: '2.0.0',
-    REQUEST: 'GetFeature',
-    TYPENAMES: typeName,
-    SRSNAME: 'CRS:84',
-    BBOX: bbox.join(',') + ',CRS:84',
-    COUNT: String(count),
-    STARTINDEX: String(startIndex),
-    OUTPUTFORMAT: 'application/json',
-  };
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-
+async function fetchJson(url, label) {
   let lastError;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const controller = new AbortController();
@@ -308,22 +312,17 @@ async function fetchWfsPage(typeName, bbox, startIndex = 0, count = PAGE_SIZE) {
         headers: { Accept: 'application/geo+json, application/json' },
       });
       const body = await response.text();
-      if (!response.ok) throw new Error(`WFS ${typeName}: HTTP ${response.status} — ${body.slice(0, 240)}`);
-      let parsed;
-      try {
-        parsed = JSON.parse(body);
-      } catch {
-        throw new Error(`WFS ${typeName}: réponse non-JSON — ${body.slice(0, 240)}`);
+      if (!response.ok) {
+        throw new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
       }
-      if (!Array.isArray(parsed.features)) {
-        throw new Error(`WFS ${typeName}: FeatureCollection sans tableau features.`);
+      const parsed = JSON.parse(body);
+      if (parsed.error) {
+        throw new Error(`${label}: ${parsed.error.message ?? JSON.stringify(parsed.error)}`);
       }
       return parsed;
     } catch (error) {
       lastError = error;
-      if (attempt + 1 < MAX_RETRIES) {
-        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
-      }
+      if (attempt + 1 < MAX_RETRIES) await new Promise((resolve) => setTimeout(resolve, 600 * 2 ** attempt));
     } finally {
       clearTimeout(timeout);
     }
@@ -331,72 +330,121 @@ async function fetchWfsPage(typeName, bbox, startIndex = 0, count = PAGE_SIZE) {
   throw lastError;
 }
 
-async function fetchLayer(typeName, bbox) {
+function queryUrl(layerId, params) {
+  const url = new URL(`${FEATURE_SERVER}/${layerId}/query`);
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null) {
+      url.searchParams.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+    }
+  }
+  return url;
+}
+
+async function fetchLayerPage(layerId, params) {
+  const url = queryUrl(layerId, { ...params, f: 'geojson' });
+  const result = await fetchJson(url, `BD TOPO layer ${layerId}`);
+  if (!Array.isArray(result.features)) {
+    throw new Error(`BD TOPO layer ${layerId}: la réponse ne contient pas de FeatureCollection.`);
+  }
+  return result;
+}
+
+async function fetchLayer(layer, projectedBounds) {
+  const [minX, minZ, maxX, maxZ] = projectedBounds;
+  const envelope = {
+    xmin: minX,
+    ymin: -maxZ,
+    xmax: maxX,
+    ymax: -minZ,
+    spatialReference: { wkid: 2154 },
+  };
   const features = [];
   const seen = new Set();
-  for (let startIndex = 0; startIndex < MAX_FEATURES_PER_LAYER; startIndex += PAGE_SIZE) {
-    const page = await fetchWfsPage(typeName, bbox, startIndex, PAGE_SIZE);
-    if (!page.features.length) break;
-    let newCount = 0;
+
+  for (let offset = 0; offset < MAX_FEATURES_PER_LAYER; offset += PAGE_SIZE) {
+    const page = await fetchLayerPage(layer.id, {
+      where: '1=1',
+      outFields: '*',
+      returnGeometry: 'true',
+      outSR: '4326',
+      geometry: envelope,
+      geometryType: 'esriGeometryEnvelope',
+      inSR: '2154',
+      spatialRel: 'esriSpatialRelIntersects',
+      resultOffset: String(offset),
+      resultRecordCount: String(PAGE_SIZE),
+      orderByFields: 'OBJECTID ASC',
+    });
+    let added = 0;
     for (const feature of page.features) {
-      const properties = feature.properties ?? {};
-      const id = featureId(feature, properties);
+      const id = featureId(feature, feature.properties ?? {});
       const key = id || JSON.stringify(feature.geometry?.coordinates?.[0] ?? feature.geometry);
       if (seen.has(key)) continue;
       seen.add(key);
       features.push(feature);
-      newCount++;
+      added++;
     }
-    if (page.features.length < PAGE_SIZE || newCount === 0) break;
+    if (page.features.length < PAGE_SIZE || added === 0) break;
   }
   if (features.length >= MAX_FEATURES_PER_LAYER) {
-    throw new Error(`WFS ${typeName}: plafond de sécurité atteint (${MAX_FEATURES_PER_LAYER}).`);
+    throw new Error(`BD TOPO layer ${layer.id}: plafond de sécurité (${MAX_FEATURES_PER_LAYER}) atteint.`);
   }
   return features;
 }
 
-function featureCollection(features) {
-  return { type: 'FeatureCollection', features };
+function boundsInLambert93(geometry) {
+  const points = allPositions(geometry.coordinates).map(([lon, lat]) => toLambert93(lon, lat));
+  if (!points.length) throw new Error('Impossible de projeter la limite communale.');
+  return [
+    Math.min(...points.map((point) => point[0])),
+    Math.min(...points.map((point) => point[1])),
+    Math.max(...points.map((point) => point[0])),
+    Math.max(...points.map((point) => point[1])),
+  ];
 }
 
 export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedAt = new Date().toISOString()) {
   if (!communeFeature?.geometry) throw new Error('Géométrie de la commune d’Annecy absente.');
-  const geographicBoundsBox = geographicBounds(communeFeature.geometry);
-  const projectedBoundary = allPositions(communeFeature.geometry.coordinates).map((point) =>
-    toLambert93(point[0], point[1]),
-  );
+  const projectedBounds = boundsInLambert93(communeFeature.geometry);
   const origin = [
-    (Math.min(...projectedBoundary.map((p) => p[0])) + Math.max(...projectedBoundary.map((p) => p[0]))) / 2,
-    (Math.min(...projectedBoundary.map((p) => p[1])) + Math.max(...projectedBoundary.map((p) => p[1]))) / 2,
+    (projectedBounds[0] + projectedBounds[2]) / 2,
+    (projectedBounds[1] + projectedBounds[3]) / 2,
   ];
   const boundaryLocal = projectGeometry(communeFeature.geometry, origin);
   const areaKm2 = polygonArea(boundaryLocal) / 1_000_000;
   if (areaKm2 < 45 || areaKm2 > 90) {
     throw new Error(
-      `Emprise inattendue pour Annecy: ${areaKm2.toFixed(2)} km² (attendu environ 66,94 km²). Vérifier le code INSEE et le WFS.`,
+      `Emprise inattendue pour Annecy: ${areaKm2.toFixed(2)} km² (attendu environ 66,94 km²). Vérifier le code INSEE et le service.`,
     );
   }
 
   const features = {};
   const counts = {};
+  const rejectedOutside = {};
   for (const layer of LAYERS) {
     const source = layerFeatures[layer.key] ?? [];
-    const inside = source.filter((feature) => geometryIntersectsBoundary(feature.geometry, communeFeature.geometry));
+    const inside = source.filter((feature) =>
+      geometryIntersectsBoundary(feature.geometry, communeFeature.geometry),
+    );
     features[layer.key] = inside.map((feature) => normalizeFeature(feature, layer.key, origin));
     counts[layer.key] = features[layer.key].length;
+    rejectedOutside[layer.key] = source.length - inside.length;
+    if (layer.required && !features[layer.key].length) {
+      throw new Error(`La couche obligatoire ${layer.key} est vide dans la commune.`);
+    }
   }
 
-  const roadsForLabels = [
+  const roadLabels = [
     ...features.namedRoads,
     ...features.roads.filter((road) => road.name),
-  ];
-  const roadLabels = roadsForLabels
+  ]
     .filter((feature) => feature.name && feature.labelAnchor)
     .map((feature) => ({ id: feature.id, text: feature.name, kind: 'street', ...feature.labelAnchor }));
   const sectorLabels = [
-    ...features.places,
     ...features.localities,
+    ...features.landmarks,
     ...features.delegatedCommunes,
+    ...features.toponyms,
   ]
     .filter((feature) => feature.name && feature.labelAnchor)
     .map((feature) => ({ id: feature.id, text: feature.name, kind: 'sector', ...feature.labelAnchor }));
@@ -405,7 +453,7 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
   const xs = localBoundaryPositions.map((point) => point[0]);
   const zs = localBoundaryPositions.map((point) => point[1]);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     city: { name: 'Annecy', insee: CITY_CODE },
     frame: {
       crs: 'EPSG:2154',
@@ -424,40 +472,50 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
     features,
     labels: { streets: roadLabels, sectors: sectorLabels },
     source: {
-      provider: 'IGN — Géoplateforme / BD TOPO V3',
-      service: WFS_URL,
-      layers: LAYERS.map((layer) => layer.name),
+      provider: 'IGN — BD TOPO®, diffusion Esri France',
+      service: FEATURE_SERVER,
+      datasetVersion: 'BD TOPO® version 3 — données de mars 2026',
       retrievedAt,
-      attribution: 'Source : IGN — BD TOPO®. Données issues de la Géoplateforme.',
-      license: 'Licence Ouverte Etalab 2.0 — vérifier les mentions de chaque millésime distribué.',
+      attribution: 'Source : IGN — BD TOPO®. Diffusion du service : Esri France.',
+      license: 'Licence Ouverte / Open Licence 2.0 — IGN',
       counts,
-      note: 'Les géométries sont filtrées à l’emprise de la commune et reprojetées en EPSG:2154 local. Les labels sont des données de diagnostic, pas encore activés dans le moteur 3D.',
+      candidatesFetched: Object.fromEntries(
+        LAYERS.map((layer) => [layer.key, (layerFeatures[layer.key] ?? []).length]),
+      ),
+      candidatesRejectedOutside: rejectedOutside,
+      note: 'Les géométries sont projetées en EPSG:2154 local. Les objets intersectant la frontière sont conservés entiers ; le clipping visuel se fera au rendu sur la limite communale.',
     },
   };
 }
 
 async function run() {
   const output = path.resolve(process.cwd(), 'public/data/annecy-city.json');
-  console.log(`Recherche de la commune INSEE ${CITY_CODE} sur la Géoplateforme IGN…`);
-  const communes = await fetchWfsPage('BDTOPO_V3:commune', INITIAL_BBOX, 0, 500);
+  console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche IGN COMMUNE…`);
+  const communes = await fetchLayerPage(COMMUNE_LAYER, {
+    where: `insee_com = '${CITY_CODE}'`,
+    outFields: 'insee_com,nom,superf_cad',
+    returnGeometry: 'true',
+    outSR: '4326',
+    resultRecordCount: '5',
+  });
   const commune = findAnnecyFeature(communes);
-  if (!commune) {
-    throw new Error(
-      `La commune ${CITY_CODE} n’a pas été trouvée dans la réponse WFS. Réponse: ${communes.features.length} communes.`,
-    );
-  }
-  const bbox = geographicBounds(commune.geometry);
-  console.log(`Limite trouvée. BBOX: ${bbox.map((value) => value.toFixed(6)).join(', ')}`);
+  if (!commune) throw new Error(`La commune INSEE ${CITY_CODE} n’a pas été trouvée dans la BD TOPO.`);
+
+  const areaSourceKm2 = Number(commune.properties?.superf_cad ?? 0) / 100;
+  const projectedBounds = boundsInLambert93(commune.geometry);
+  console.log(
+    `Limite trouvée : ${commune.properties?.nom ?? 'Annecy'} ; surface cadastrale source ${areaSourceKm2 || 'non renseignée'} km².`,
+  );
 
   const layerFeatures = {};
   for (const layer of LAYERS) {
     try {
-      console.log(`Téléchargement ${layer.name}…`);
-      layerFeatures[layer.key] = await fetchLayer(layer.name, bbox);
-      console.log(`  ${layerFeatures[layer.key].length} objets reçus.`);
+      console.log(`Téléchargement de la couche ${layer.key} (ID ${layer.id})…`);
+      layerFeatures[layer.key] = await fetchLayer(layer, projectedBounds);
+      console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
     } catch (error) {
       if (layer.required) throw error;
-      console.warn(`  Couche facultative ignorée: ${error.message}`);
+      console.warn(`  Couche facultative ignorée : ${error.message}`);
       layerFeatures[layer.key] = [];
     }
   }
@@ -465,10 +523,12 @@ async function run() {
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
   await fs.mkdir(path.dirname(output), { recursive: true });
   await fs.writeFile(output, JSON.stringify(dataset));
+  const totals = Object.values(dataset.source.counts).reduce((sum, count) => sum + count, 0);
   console.log(
-    `Carte Annecy préparée: ${dataset.areaKm2} km², ${Object.values(dataset.source.counts).reduce((a, b) => a + b, 0)} objets, ${output}`,
+    `Carte Annecy préparée : ${dataset.areaKm2} km² ; ${totals} objets retenus ; ${dataset.labels.streets.length} labels de rues ; ${dataset.labels.sectors.length} labels de secteurs.`,
   );
-  console.log('Le fichier est un artefact local. Ne pas supprimer world.json avant intégration et validation du nouveau moteur.');
+  console.log(`Fichier : ${output}`);
+  console.log('Le monde jouable world.json n’a pas été modifié.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
