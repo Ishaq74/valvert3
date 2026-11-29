@@ -652,7 +652,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e131b] px-6 text-center">
           <h1 className="font-serif text-4xl font-semibold text-[#f1f0e6]">Val Vert II</h1>
           <p className="mt-2 text-sm text-[#e9eadf]/70">
-            Chargement du relevé de Seynod et du bois du Val Vert…
+            Chargement des données d’Annecy · relief, routes et bâtiments…
           </p>
         </div>
       )}
