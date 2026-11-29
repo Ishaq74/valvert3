@@ -9,6 +9,7 @@ on:
       - "scripts/fetch-annecy-terrain.mjs"
       - "scripts/bake-annecy-tiles.mjs"
       - "scripts/check-annecy-navigation.ts"
+      - "scripts/annecy-browser-smoke.mjs"
       - "src/engine/cityNavigation.ts"
       - "src/engine/annecyWorldLoader.ts"
       - "package.json"
