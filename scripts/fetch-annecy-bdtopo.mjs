@@ -350,12 +350,12 @@ async function fetchLayerPage(layerId, params) {
 }
 
 async function fetchLayer(layer, projectedBounds) {
-  const [minX, minZ, maxX, maxZ] = projectedBounds;
+  const [minEast, minNorth, maxEast, maxNorth] = projectedBounds;
   const envelope = {
-    xmin: minX,
-    ymin: -maxZ,
-    xmax: maxX,
-    ymax: -minZ,
+    xmin: minEast,
+    ymin: minNorth,
+    xmax: maxEast,
+    ymax: maxNorth,
     spatialReference: { wkid: 2154 },
   };
   const features = [];
