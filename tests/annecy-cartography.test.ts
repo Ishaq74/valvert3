@@ -11,7 +11,7 @@ import {
   fromLambert93,
   rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
-import { buildBuildingTiles } from '../scripts/bake-annecy-tiles.mjs';
+import { buildBuildingTiles, buildOverviewMeshes } from '../scripts/bake-annecy-tiles.mjs';
 
 const square = {
   type: 'Polygon',
@@ -182,6 +182,37 @@ test('scanline terrain mask preserves holes in the municipal polygon', () => {
   assert.equal(mask[0], 1);
   assert.equal(mask[4], 0);
   assert.equal(mask[8], 1);
+});
+
+test('municipal overview bakes terrain, road, building and boundary meshes', () => {
+  const terrain = {
+    header: { grid: { width: 3, height: 3, stepM: 10, originX: 0, originZ: 0 } },
+    mask: new Uint8Array(9).fill(1),
+    heights: new Float32Array(9).fill(100),
+  };
+  const city = {
+    features: {
+      roads: [{
+        geometry: { type: 'LineString', coordinates: [[0, 10], [20, 10]] },
+      }],
+      buildings: [{
+        heightM: 8,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[5, 5], [15, 5], [15, 15], [5, 15], [5, 5]]],
+        },
+      }],
+    },
+    boundary: {
+      type: 'Polygon',
+      coordinates: [[[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]]],
+    },
+  };
+  const overview = buildOverviewMeshes(city, terrain, 10);
+  assert.ok(overview.terrain.indices.length > 0);
+  assert.ok(overview.roads.indices.length >= 2);
+  assert.ok(overview.buildings.indices.length >= 8);
+  assert.ok(overview.boundary.indices.length >= 8);
 });
 
 test('building baker extrudes the real footprint and keeps roof faces upward', () => {
