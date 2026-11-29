@@ -10,10 +10,26 @@ import {
   createTerrainGrid,
   fromLambert93,
 } from '../scripts/fetch-annecy-terrain.mjs';
+import { buildBuildingTiles } from '../scripts/bake-annecy-tiles.mjs';
 
 const square = {
   type: 'Polygon',
   coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+};
+
+const annecyFixtureBoundary = {
+  type: 'Feature',
+  properties: { insee_com: '74010', nom: 'Annecy' },
+  geometry: {
+    type: 'Polygon',
+    coordinates: [[
+      [3, 46.5],
+      [3.1, 46.5],
+      [3.1, 46.579],
+      [3, 46.579],
+      [3, 46.5],
+    ]],
+  },
 };
 
 test('Lambert-93 maps its projection origin to the false origin', () => {
@@ -41,20 +57,6 @@ test('line crossing a boundary is retained even when its endpoints are outside',
 });
 
 test('city package keeps a local metric frame and a local boundary', () => {
-  const boundary = {
-    type: 'Feature',
-    properties: { insee_com: '74010', nom: 'Annecy' },
-    geometry: {
-      type: 'Polygon',
-      coordinates: [[
-        [3, 46.5],
-        [3.1, 46.5],
-        [3.1, 46.579],
-        [3, 46.579],
-        [3, 46.5],
-      ]],
-    },
-  };
   const fixture = {
     roads: [{
       properties: { id: 'road-1', toponyme: 'Rue de test', largeur: 6 },
@@ -68,12 +70,48 @@ test('city package keeps a local metric frame and a local boundary', () => {
       },
     }],
   };
-  const packageData = buildAnnecyCityPackage(boundary, fixture);
+  const packageData = buildAnnecyCityPackage(annecyFixtureBoundary, fixture);
   assert.equal(packageData.city.insee, '74010');
   assert.equal(packageData.frame.crs, 'EPSG:2154');
   assert.equal(packageData.frame.units, 'metres');
   assert.ok(packageData.areaKm2 > 45);
   assert.ok(packageData.boundary);
+});
+
+test('BD TOPO BAN fields produce named streets and measured road widths', () => {
+  const fixture = {
+    roads: [{
+      properties: {
+        cleabs: 'route-1',
+        nom_collaboratif_gauche: 'Rue des Tests',
+        largeur_de_chaussee: 5.5,
+        nombre_de_voies: 2,
+        urbain: 'Oui',
+      },
+      geometry: { type: 'LineString', coordinates: [[3.01, 46.51], [3.02, 46.52]] },
+    }],
+    namedRoads: [{
+      properties: {
+        cleabs: 'voie-1',
+        nom_voie_ban: 'Avenue du Test',
+        nom_collaboratif: 'Avenue du Test',
+      },
+      geometry: { type: 'MultiLineString', coordinates: [[[3.01, 46.51], [3.02, 46.52]]] },
+    }],
+    buildings: [{
+      properties: { id: 'building-1', hauteur: 8 },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[3.03, 46.53], [3.031, 46.53], [3.031, 46.531], [3.03, 46.531], [3.03, 46.53]]],
+      },
+    }],
+  };
+  const city = buildAnnecyCityPackage(annecyFixtureBoundary, fixture);
+  assert.equal(city.features.roads[0].name, 'Rue des Tests');
+  assert.equal(city.features.roads[0].widthM, 5.5);
+  assert.equal(city.features.roads[0].lanes, 2);
+  assert.equal(city.features.roads[0].urban, true);
+  assert.ok(city.labels.streets.some((label) => label.text === 'Avenue du Test'));
 });
 
 test('terrain grid marks only in-boundary cells for altitude sampling', () => {
@@ -93,4 +131,43 @@ test('terrain grid marks only in-boundary cells for altitude sampling', () => {
   assert.ok(grid.samplePoints.length > 0);
   assert.equal(grid.validMask.length, 9);
   assert.ok(grid.samplePoints.every((point) => point.index >= 0 && point.index < 9));
+});
+
+test('building baker extrudes the real footprint and keeps roof faces upward', () => {
+  const terrain = {
+    header: { grid: { width: 3, height: 3, stepM: 10, originX: 0, originZ: 0 } },
+    mask: new Uint8Array(9).fill(1),
+    heights: new Float32Array(9).fill(100),
+  };
+  const city = {
+    features: {
+      buildings: [{
+        id: 'building-square',
+        heightM: 10,
+        floorCount: 3,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[10, 10], [20, 10], [20, 20], [10, 20], [10, 10]]],
+        },
+      }],
+    },
+  };
+  const tiles = new Map();
+  const stats = buildBuildingTiles(city, terrain, tiles);
+  const tile = tiles.get('0_0');
+  assert.equal(stats.buildingParts, 1);
+  assert.equal(stats.measuredHeights, 1);
+  assert.ok(tile);
+  assert.equal(tile.buildingFeatures.size, 1);
+  assert.equal(tile.buildings.indices.length / 3, 10);
+
+  const mesh = tile.buildings;
+  const [ia, ib, ic] = mesh.indices;
+  const a = mesh.positions.slice(ia * 3, ia * 3 + 3);
+  const b = mesh.positions.slice(ib * 3, ib * 3 + 3);
+  const c = mesh.positions.slice(ic * 3, ic * 3 + 3);
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  const normalY = ab[2] * ac[0] - ab[0] * ac[2];
+  assert.ok(normalY > 0, 'roof triangle winding must face upward');
 });
