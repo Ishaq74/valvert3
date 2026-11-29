@@ -12,6 +12,7 @@ import type {
   UiMode,
 } from '../types/game';
 import { formatPhoneClock, PHONE_REPLY_OPTIONS, PROTAGONISTS } from './storyData';
+import { advanceWorldTime } from './time';
 
 export interface EngineCallbacks {
   onSubtitle: (text: string, durationMs?: number) => void;
@@ -26,6 +27,8 @@ export class NarrativeWorldEngine {
   private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
   private cb: EngineCallbacks;
   private nextRingBeepAt = 0;
+  private callElapsedMs = 0;
+  private lastCallId: string | null = null;
   private lastNotifiedMinute = -1;
   private lastUiNotifyMs = 0;
   private rngState = 1;
@@ -142,11 +145,9 @@ export class NarrativeWorldEngine {
     return this.state.incomingCall ?? null;
   }
 
-  /** Temps écoulé depuis le début de la sonnerie, résistant au passage à minuit. */
+  /** Temps écoulé depuis le début de la sonnerie, même quand l'horloge est bloquée. */
   private callElapsed(): number {
-    const call = this.state.incomingCall;
-    if (!call) return 0;
-    return (this.state.worldTimeSec - call.startedAtWorldSec + 86400) % 86400;
+    return this.callElapsedMs / 1000;
   }
 
   private updateGarnierHeardCall(call: IncomingCallState): void {
@@ -164,7 +165,7 @@ export class NarrativeWorldEngine {
     if (!timePaused) {
       // Le récit se déroule sur une soirée : on s'arrête à 23 h 59 plutôt que de
       // reboucler minuit en laissant les événements journaliers désactivés.
-      this.state.worldTimeSec = Math.min(86399, this.state.worldTimeSec + dt * timeScale);
+      this.state.worldTimeSec = advanceWorldTime(this.state.worldTimeSec, dt * timeScale);
       const currentMinute = Math.floor(this.state.worldTimeSec / 60);
       if (currentMinute !== this.lastNotifiedMinute) {
         const nowMs = performance.now();
@@ -179,7 +180,16 @@ export class NarrativeWorldEngine {
     this.evaluateWorldEvents();
 
     const call = this.state.incomingCall;
+    if (call?.id !== this.lastCallId) {
+      this.lastCallId = call?.id ?? null;
+      this.callElapsedMs = call
+        ? ((this.state.worldTimeSec - call.startedAtWorldSec + 86400) % 86400) * 1000
+        : 0;
+    }
     if (call) {
+      const worldElapsedMs = ((this.state.worldTimeSec - call.startedAtWorldSec + 86400) % 86400) * 1000;
+      if (worldElapsedMs > this.callElapsedMs + 1500) this.callElapsedMs = worldElapsedMs;
+      this.callElapsedMs += dt * (timePaused ? 0 : timeScale) * 1000;
       this.updateGarnierHeardCall(call);
       const now = performance.now();
       if (this.callElapsed() >= call.durationSec) {
@@ -801,7 +811,7 @@ export class NarrativeWorldEngine {
             {
               label: 'Terminer les trois dernières annotations',
               action: () => {
-                this.state.worldTimeSec += 10 * 60;
+                this.state.worldTimeSec = advanceWorldTime(this.state.worldTimeSec, 10 * 60);
                 this.openDialogue({
                   speaker: 'Bureau professoral',
                   text: 'Le paquet est bouclé et glissé dans le cartable. Tu peux enfin souffler ou quitter l’établissement.',

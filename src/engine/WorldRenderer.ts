@@ -368,6 +368,7 @@ export class WorldRenderer {
     this.lastMiniScene = null;
     const isExt = sceneId === 'exterior';
     this.sky.group.visible = isExt;
+    this.horizon.visible = isExt;
     this.world.exteriorGroup.visible = isExt;
     this.interiors.apartment.group.visible = sceneId === 'apartment';
     this.interiors.classroom.group.visible = sceneId === 'classroom';
@@ -948,6 +949,7 @@ export class WorldRenderer {
 
     const hour = (this.engine.state.worldTimeSec / 3600) % 24;
     const atmo = this.sky.update(hour, season, px, pz);
+    this.horizon.position.set(px, 0, pz);
 
     this.scene.background = atmo.horizonColor;
     if (this.scene.fog instanceof THREE.FogExp2) {

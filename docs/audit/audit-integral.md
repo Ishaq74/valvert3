@@ -60,6 +60,16 @@ Gate non franchi (floor = 3/5 sur les six axes). À rejouer après capture des c
 
 ## Plan de remédiation
 
+### État P0 (2026-11-29)
+
+- P0.2 ✅ `advanceWorldTime` clamp partout ; appel entrant résolu même à 23:59 (`tests/narrative.test.ts`, `tests/time.test.ts`).
+- P0.3 ✅ `validateSurveyData` exige maintenant `H === hw²` (`tests/survey-validation.test.ts`).
+- P0.4 ✅ anneau d'horizon recentré sur la caméra et masqué en intérieur.
+- P0.5 ✅ `THIRD_PARTY_NOTICES.md` corrigé et lacune oldtown documentée ; chemins morts de `oldtown-georeferencing.md` remplacés.
+- P0.1 ⏳ benchmark cible non exécuté : grille de relevé vide ajoutée à `docs/benchmark.md`, réserve maintenue.
+
+La suite est passée de 47 à 52 tests après ces correctifs.
+
 ### P0 — Bloquant (avant toute nouvelle feature)
 
 | #    | Action                                                                                            | Critère de fin                                                                                    |

@@ -49,7 +49,7 @@ export interface LampSpot {
 export type SeynodWorldData = WorldData;
 
 /** Le relevé est binaire encodé : une troncature silencieure donne du NaN partout. */
-function validateSurveyData(D: RawSurveyData): void {
+export function validateSurveyData(D: RawSurveyData): void {
   const fail = (detail: string): never => {
     throw new Error(`Relevé de Seynod invalide : ${detail}`);
   };
@@ -67,7 +67,8 @@ function validateSurveyData(D: RawSurveyData): void {
       return fail(`${key} n’est pas du base64`);
     }
   };
-  if (decodedLength('H') < 161 * 161) fail('carte de hauteur H trop courte (161×161 attendu)');
+  const hw = D.hw ?? 161;
+  if (decodedLength('H') !== hw * hw) fail(`carte de hauteur H : ${hw}×${hw} octets attendus`);
   if (decodedLength('M') < Math.ceil((D.R * D.R) / 8)) fail('masque M trop court');
   if (decodedLength('B') % 6 !== 0) fail('géométrie B tronquée');
   if (decodedLength('TR') % 6 !== 0) fail('arbres TR tronqués');

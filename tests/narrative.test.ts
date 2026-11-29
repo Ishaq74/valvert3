@@ -88,6 +88,28 @@ test('19h00 : la sonnerie survit à une sauvegarde et déclenche les SMS suivant
   );
 });
 
+test('un appel entrant se résout même quand l horloge est bloquée à 23:59', () => {
+  const world = makeWorld();
+  const state = createFreshGameState(world);
+  state.worldTimeSec = 23 * 3600 + 59 * 60;
+  state.doneEvents.karimCall1900 = true;
+  state.incomingCall = {
+    id: 'test-fin-de-journee',
+    targetProtagonist: 'karim',
+    callerName: 'Test',
+    callerLabel: 'Test',
+    startedAtWorldSec: state.worldTimeSec,
+    durationSec: 180,
+  } as never;
+  const engine = makeEngine(state, world);
+
+  for (let i = 0; i < 400 && engine.getIncomingCall(); i++) engine.stepSimulation(0.05, false, 12);
+
+  assert.equal(engine.getIncomingCall(), null, 'la sonnerie ne doit pas rester bloquée à 23:59');
+  assert.equal(engine.state.facts.karimCallStatus, 'missed');
+  assert.ok(engine.state.worldTimeSec <= 86399);
+});
+
 test('19h15 : le SMS de Marc réessaie si Claire n’est plus en classe', () => {
   const world = makeWorld();
   const state = createFreshGameState(world);

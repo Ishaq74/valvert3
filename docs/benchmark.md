@@ -29,3 +29,18 @@ Le temps affiché est l'intervalle entre deux images affichées, attente de sync
 Refaire les deux phases **trois fois** et consigner le **pire p95** des trois passages pour chaque phase. Le budget est tenu seulement si les deux pires valeurs sont ≤ 16,7 ms. Noter aussi les appels de rendu, les triangles et le nombre maximal de tuiles en attente afin de pouvoir expliquer un écart.
 
 Le panneau `F3` sert uniquement à préparer le point de départ ; la mesure elle-même se lit dans le HUD `F4`.
+
+## Relevé à remplir sur la machine cible
+
+| Passage | Phase              | p95 (ms) | Moyenne (ms) | Appels de rendu | Triangles | Tuiles en attente max | Palier actif |
+| ------- | ------------------ | -------- | ------------ | --------------- | --------- | --------------------- | ------------ |
+| 1       | Extérieur dense    | —        | —            | —               | —         | —                     | —            |
+| 1       | Intérieur statique | —        | —            | —               | —         | —                     | —            |
+| 2       | Extérieur dense    | —        | —            | —               | —         | —                     | —            |
+| 2       | Intérieur statique | —        | —            | —               | —         | —                     | —            |
+| 3       | Extérieur dense    | —        | —            | —               | —         | —                     | —            |
+| 3       | Intérieur statique | —        | —            | —               | —         | —                     | —            |
+
+Pire p95 extérieur : **non mesuré**. Pire p95 intérieur : **non mesuré**. Benchmark cible : **non exécuté**.
+
+Tant que ces deux valeurs ne sont pas renseignées, le critère `p95 ≤ 16,7 ms` de l'issue #11 et de l'ADR-0001 reste une réserve explicite, pas une réussite.

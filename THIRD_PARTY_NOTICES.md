@@ -11,8 +11,17 @@ Les modèles sources dans `data_sources/` ont été générés avec **Mini Skyli
 
 Les fichiers `data_sources/valvert_loverchy/miniskylines_attribution.txt` et
 `miniskylines_sources.json` contiennent les déclarations de provenance complètes
-et doivent accompagner toute redistribution des données dérivées
-(`public/data/sectors/*.json`, `public/data/baked/*.bin`).
+et sont copiés dans `public/data/` par `npm run prepare:world`. Ils doivent
+accompagner toute redistribution des données dérivées (`public/data/world.json`,
+`public/data/baked/*.bin`).
+
+Pour la vieille ville d'Annecy, l'export `data_sources/oldtown_annecy/model.obj`
+ne contient **aucun** fichier d'attribution ni manifeste (voir
+`docs/research/oldtown-georeferencing.md`). Son en-tête (`model.obj:1-5`) déclare
+uniquement les sources Mini Skyline — OpenStreetMap/ODbL, Overture, Mapterhorn,
+IGN BD TOPO — sans identifiant d'export permettant de retrouver le manifeste.
+La redistribution publique de ces données doit donc soit récupérer ce manifeste
+auprès du fournisseur, soit signaler explicitement cette lacune.
 
 Les attributions doivent rester visibles dans le jeu avant toute distribution publique.
 
