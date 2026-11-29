@@ -207,6 +207,27 @@ test('les sauvegardes malformées sont refusées champ par champ', () => {
   assert.equal(parseImportedSaveJson('x'.repeat(4_000_001)).ok, false, 'fichier trop volumineux');
 });
 
+test('la simulation est déterministe pour une même graine', () => {
+  const world = makeWorld();
+  const callbacks: EngineCallbacks = {
+    onSubtitle: () => {},
+    onDialogue: () => {},
+    onModeChange: () => {},
+    onSceneTransition: (_scene, apply) => apply(),
+    onSectorLink: () => {},
+  };
+  const a = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
+  const b = new NarrativeWorldEngine(createFreshGameState(world), world, {} as never, callbacks);
+  for (let i = 0; i < 200; i++) {
+    a.stepSimulation(0.05, false, 12);
+    b.stepSimulation(0.05, false, 12);
+  }
+  assert.deepEqual(
+    Object.values(a.state.npcs).map((n) => [n.x, n.z, n.wpIdx, n.wait]),
+    Object.values(b.state.npcs).map((n) => [n.x, n.z, n.wpIdx, n.wait]),
+  );
+});
+
 test('les changements rapides de protagoniste restent cohérents', () => {
   const world = makeWorld();
   let applied = 0;

@@ -321,5 +321,6 @@ export function createFreshGameState(world: SeynodWorldData): GameState {
     },
     doneEvents: {},
     incomingCall: null,
+    rngSeed: 0x2f6e2b1,
   };
 }

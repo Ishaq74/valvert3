@@ -1,4 +1,5 @@
 import React from 'react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import type { ActiveDialogue } from '../types/game';
 
 interface DialogueBoxProps {
@@ -7,8 +8,9 @@ interface DialogueBoxProps {
 }
 
 export const DialogueBox: React.FC<DialogueBoxProps> = ({ dialogue, onSelectChoice }) => {
+  const ref = useModalA11y<HTMLDivElement>();
   return (
-    <div className="fixed bottom-6 left-1/2 z-20 w-[min(640px,92vw)] -translate-x-1/2 rounded-md border border-[#e9eadf]/20 bg-[#10161f]/95 p-5 shadow-2xl">
+    <div ref={ref} role="dialog" aria-modal="true" aria-label={`Dialogue avec ${dialogue.speaker}`} className="fixed bottom-6 left-1/2 z-20 w-[min(640px,92vw)] -translate-x-1/2 rounded-md border border-[#e9eadf]/20 bg-[#10161f]/95 p-5 shadow-2xl">
       <div className="mb-2 flex items-baseline gap-2 text-xs tracking-wide">
         <span className="font-semibold text-[#e9a46b]">{dialogue.speaker}</span>
         {dialogue.speakerRole && (

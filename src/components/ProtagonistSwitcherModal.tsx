@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import { getSceneLabel, PROTAGONISTS } from '../simulation/storyData';
 import type { CharacterPose, ProtagonistId } from '../types/game';
 
@@ -16,9 +17,10 @@ export const ProtagonistSwitcherModal: React.FC<ProtagonistSwitcherModalProps> =
   onSelect,
   onClose,
 }) => {
+  const ref = useModalA11y<HTMLDivElement>();
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/88 p-4">
-      <div className="w-[min(620px,94vw)] rounded-lg border border-[#e9eadf]/20 bg-[#121822] p-6 shadow-2xl">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="Changer de protagoniste" className="w-[min(620px,94vw)] rounded-lg border border-[#e9eadf]/20 bg-[#121822] p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between border-b border-[#e9eadf]/12 pb-3">
           <div>
             <h2 className="font-serif text-2xl font-semibold text-[#f1f0e6]">Changer de point de vue</h2>

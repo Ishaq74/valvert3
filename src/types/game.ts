@@ -1,5 +1,8 @@
 export const SAVE_VERSION = 2;
 
+export const WORLD_EVENT_IDS = ['karimCall1900', 'karimSms1910', 'karimSms1930', 'profSms1915'] as const;
+export type WorldEventId = (typeof WORLD_EVENT_IDS)[number];
+
 export type ProtagonistId = 'karim' | 'prof' | 'pere';
 
 export type SceneId = 'exterior' | 'apartment' | 'classroom';
@@ -140,8 +143,9 @@ export interface GameState {
   npcs: Record<string, NpcRuntimeState>;
   facts: WorldFacts;
   phones: Record<ProtagonistId, ProtagonistPhoneState>;
-  doneEvents: Record<string, boolean>;
+  doneEvents: Partial<Record<WorldEventId, boolean>>;
   incomingCall: IncomingCallState | null;
+  rngSeed: number;
 }
 
 export interface DialogueChoice {

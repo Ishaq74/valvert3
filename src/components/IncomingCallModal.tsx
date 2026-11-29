@@ -1,5 +1,6 @@
 import React from 'react';
 import { PhoneIncoming, PhoneOff } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import type { IncomingCallState } from '../types/game';
 
 interface IncomingCallModalProps {
@@ -8,8 +9,9 @@ interface IncomingCallModalProps {
 }
 
 export const IncomingCallModal: React.FC<IncomingCallModalProps> = ({ call, onResolve }) => {
+  const ref = useModalA11y<HTMLDivElement>();
   return (
-    <div className="fixed top-14 left-1/2 z-30 w-[min(380px,92vw)] -translate-x-1/2 rounded-lg border border-[#e9eadf]/25 bg-[#121822]/96 p-5 text-center shadow-2xl">
+    <div ref={ref} role="dialog" aria-modal="true" aria-label={`Appel de ${call.callerName}`} className="fixed top-14 left-1/2 z-30 w-[min(380px,92vw)] -translate-x-1/2 rounded-lg border border-[#e9eadf]/25 bg-[#121822]/96 p-5 text-center shadow-2xl">
       <div className="mb-1 flex items-center justify-center gap-2 text-xs text-[#a9cf8e]">
         <PhoneIncoming className="h-3.5 w-3.5" />
         <span>{call.callerLabel}</span>

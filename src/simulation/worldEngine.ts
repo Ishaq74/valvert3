@@ -29,6 +29,8 @@ export class NarrativeWorldEngine {
   private nextRingBeepAt = 0;
   private lastNotifiedMinute = -1;
   private lastUiNotifyMs = 0;
+  private rngState = 1;
+  private messageSeq = 0;
   private uiMode: UiMode = 'menu';
   private listeners = new Set<() => void>();
   private revision = 0;
@@ -41,6 +43,7 @@ export class NarrativeWorldEngine {
   ) {
     this.state = initialState;
     if (!this.state.season) this.state.season = 'autumn';
+    this.rngState = (this.state.rngSeed || 1) >>> 0;
     this.world = world;
     this.interiors = interiors;
     this.cb = callbacks;
@@ -59,7 +62,18 @@ export class NarrativeWorldEngine {
     return this.revision;
   }
 
+  /** PRNG xorshift32 : même graine + mêmes actions = même scénario. */
+  private rand(): number {
+    let x = this.rngState;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.rngState = x >>> 0;
+    return this.rngState / 4294967296;
+  }
+
   private notify(): void {
+    this.state.rngSeed = this.rngState;
     this.revision += 1;
     this.listeners.forEach((listener) => listener());
   }
@@ -72,6 +86,7 @@ export class NarrativeWorldEngine {
   public replaceState(nextState: GameState): void {
     this.state = { ...nextState, incomingCall: nextState.incomingCall ?? null };
     if (!this.state.season) this.state.season = 'autumn';
+    this.rngState = (this.state.rngSeed || 1) >>> 0;
     Object.values(this.state.npcs).forEach((npc) => {
       npc.talking = false;
     });
@@ -205,16 +220,16 @@ export class NarrativeWorldEngine {
       const dz = wp[1] - npc.z;
       const dist = Math.hypot(dx, dz);
       if (dist < 0.45) {
-        npc.wait = npc.id === 'garnier' ? 1.5 + Math.random() * 2.5 : 6 + Math.random() * 6;
+        npc.wait = npc.id === 'garnier' ? 1.5 + this.rand() * 2.5 : 6 + this.rand() * 6;
         const adj = this.world.adj[npc.wpIdx] || [];
         if (npc.id === 'garnier' && adj.length) {
-          npc.wpIdx = adj[(Math.random() * adj.length) | 0];
+          npc.wpIdx = adj[(this.rand() * adj.length) | 0];
         } else if (npc.id === 'yanis') {
           const choices = [12, 2].filter((idx) => this.world.waypoints[idx]);
-          npc.wpIdx = choices[(Math.random() * choices.length) | 0] ?? 12;
+          npc.wpIdx = choices[(this.rand() * choices.length) | 0] ?? 12;
         } else if (npc.id === 'marc') {
           const choices = [8, 1].filter((idx) => this.world.waypoints[idx]);
-          npc.wpIdx = choices[(Math.random() * choices.length) | 0] ?? 8;
+          npc.wpIdx = choices[(this.rand() * choices.length) | 0] ?? 8;
         }
       } else {
         const speed = npc.id === 'garnier' ? 1.35 : 1.15;
@@ -308,7 +323,7 @@ export class NarrativeWorldEngine {
   ): void {
     const phone = this.state.phones[protagonist];
     phone.messages.push({
-      id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `sms-${Math.floor(this.state.worldTimeSec)}-${this.messageSeq++}`,
       from,
       contactId,
       time: formatPhoneClock(this.state.worldTimeSec),
@@ -332,7 +347,7 @@ export class NarrativeWorldEngine {
   private startIncomingCall(targetProtagonist: ProtagonistId, callerName: string, callerLabel: string): void {
     const now = performance.now();
     this.state.incomingCall = {
-      id: `ring-${now}`,
+      id: `ring-${Math.floor(this.state.worldTimeSec)}-${this.messageSeq++}`,
       targetProtagonist,
       callerName,
       callerLabel,
@@ -353,7 +368,7 @@ export class NarrativeWorldEngine {
     if (target === 'karim') {
       this.state.facts.karimCallStatus = outcome;
       this.state.phones.karim.calls.unshift({
-        id: `call-${Date.now()}`,
+        id: `call-${Math.floor(this.state.worldTimeSec)}-${this.messageSeq++}`,
         contactName: callerName,
         contactId: 'maman',
         time: formatPhoneClock(this.state.worldTimeSec),
@@ -420,7 +435,7 @@ export class NarrativeWorldEngine {
 
     msg.repliedText = picked.label;
     phone.messages.push({
-      id: `sms-out-${Date.now()}`,
+      id: `sms-out-${Math.floor(this.state.worldTimeSec)}-${this.messageSeq++}`,
       from: 'Vous',
       contactId: msg.contactId,
       time: formatPhoneClock(this.state.worldTimeSec),

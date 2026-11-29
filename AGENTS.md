@@ -4,9 +4,9 @@ French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js; t
 
 ## Commands
 
-- Verify with `npm run lint` (`tsc --noEmit`) **and** `npm test` (`tsx --test tests/*.test.ts`, deterministic narrative tests with stubbed audio). Both pass on a clean checkout. There is no ESLint or formatter.
-- `npm run dev` serves on port 3000 / 0.0.0.0; `npm run build` and `npm run preview` for production. `npm run clean` uses POSIX `rm -rf dist server.js` — run it in Git Bash or delete `dist` manually on Windows.
-- `bun.lock` is the committed lockfile; `pnpm-lock.yaml` is untracked/local. Bun is not on PATH in this workspace, but `node_modules` is installed, so npm/pnpm scripts work without reinstalling.
+- Verify with `pnpm lint` (`tsc --noEmit`) **and** `pnpm test` (`tsx --test tests/*.test.ts` : narrative, sectors, streaming, saves). Both pass on a clean checkout. `pnpm format` / `pnpm format:check` use Prettier. ESLint is intentionally absent: `typescript-eslint` does not support TS 7.0 yet.
+- `pnpm dev` serves on port 3000 / 0.0.0.0; `pnpm build` and `pnpm preview` for production. `pnpm clean` uses POSIX `rm -rf dist server.js` — run it in Git Bash or delete `dist` manually on Windows.
+- **pnpm is the package manager** (`packageManager: pnpm@10.28.0`, `pnpm-lock.yaml`). Do not reintroduce `bun.lock`. CI uses `pnpm install --frozen-lockfile`.
 
 ## Architecture
 
@@ -20,7 +20,7 @@ French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js; t
 - `WorldRenderer` detects weak/integrated GPUs and caps internal resolution to 0.7 DPR regardless of the comfort preset. Don't remove this fallback on the low-end target machine.
 - The `@/` alias resolves to the **repo root**, not `src/` (tsconfig `paths` + Vite `resolve.alias`).
 - Saves/settings are localStorage only: `valvert2-slot-{auto,slot-1,slot-2,slot-3}` and `valvert2-comfort-v1`. Envelopes use `app: 'val-vert-ii', version: SAVE_VERSION (2)`; `isValidSaveEnvelope` enforces the exact version plus `doneEvents`, `npcs`, phones, facts and a valid `incomingCall`. Changing save shape requires a version bump and an update there.
-- Narrative events in `worldEngine.ts` set their `doneEvents` flag **after** the effect succeeds (e.g. the 19:15 SMS retries if Claire is outdoors). World time clamps at 23:59 instead of wrapping — a wrap would leave all daily flags latched and kill the story.
+- Narrative events in `worldEngine.ts` set their `doneEvents` flag **after** the effect succeeds (e.g. the 19:15 SMS retries if Claire is outdoors). World time clamps at 23:59 instead of wrapping — a wrap would leave all daily flags latched and kill the story. `rngSeed` is part of `GameState`; NPC randomness uses a xorshift32 PRNG so saves replay identically. Message/call IDs use a monotonic counter, not `Date.now()`. Modals use `useModalA11y` (focus trap + focus restore).
 
 ## Do not break
 

@@ -54,6 +54,24 @@ test('les deux secteurs importés (Vieille ville / Val Vert) sont décodables', 
   }
 });
 
+test('continuité des hauteurs entre la Vieille ville et le Val Vert', () => {
+  const D = JSON.parse(fs.readFileSync(path.join(sectorDir, 'merged.json'), 'utf8')) as {
+    hw: number; kv: number; H: string;
+  };
+  const bytes = Buffer.from(D.H, 'base64');
+  const height = (i: number, j: number) => (bytes[j * D.hw + i] / 15) * D.kv;
+  let max = 0, sum = 0, n = 0;
+  // Zone où les deux relevés ont des données (les bords du Val Vert sont vides).
+  for (let j = 110; j <= 210; j++) {
+    const delta = Math.abs(height(159, j) - height(161, j));
+    max = Math.max(max, delta);
+    sum += delta;
+    n++;
+  }
+  assert.ok(sum / n < 8, `saut moyen de ${(sum / n).toFixed(1)} m à la couture`);
+  assert.ok(max < 25, `saut maximal de ${max.toFixed(1)} m à la couture`);
+});
+
 test('tous les chunks binaires sont complets et décodables', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(sectorDir, '..', 'baked', 'manifest.json'), 'utf8')) as {
     sectors: Record<string, { lods: Record<string, { tiles: Array<{ file: string; vertices: number; triangles: number }> }>; buildings?: Record<string, { tiles: Array<{ file: string; vertices: number; triangles: number }> }> }>;

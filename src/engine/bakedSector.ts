@@ -30,13 +30,10 @@ const MAGIC = 0x56564231; // 'VVB1'
  * uniquement un manifeste + un fichier .bin quantifié (positions Int16,
  * couleurs Uint8, indices Uint32).
  */
-async function decodeChunk(info: BakedInfo): Promise<{
+export function decodeChunkBuffer(buffer: ArrayBuffer, info: BakedInfo): {
   geometry: THREE.BufferGeometry;
   triangles: number;
-} | null> {
-  const response = await fetch(`/data/baked/${info.file}`);
-  if (!response.ok) return null;
-  const buffer = await response.arrayBuffer();
+} | null {
   if (buffer.byteLength < 32) return null;
   const view = new DataView(buffer);
   if (view.getUint32(0, true) !== MAGIC || view.getUint32(4, true) !== 1) return null;
@@ -65,6 +62,15 @@ async function decodeChunk(info: BakedInfo): Promise<{
   geometry.setIndex(new THREE.BufferAttribute(indices, 1));
   geometry.computeVertexNormals();
   return { geometry, triangles: indexCount / 3 };
+}
+
+async function decodeChunk(info: BakedInfo): Promise<{
+  geometry: THREE.BufferGeometry;
+  triangles: number;
+} | null> {
+  const response = await fetch(`/data/baked/${info.file}`);
+  if (!response.ok) return null;
+  return decodeChunkBuffer(await response.arrayBuffer(), info);
 }
 
 async function readManifest(): Promise<BakedManifest | null> {
@@ -201,14 +207,22 @@ export class BakedStreamer {
       ...(sector.buildings?.[this.lod]?.tiles ?? []),
     ];
     // Un manifeste incomplet (ex. champ `vertices` absent) doit activer le fallback.
-    return tiles.length > 0 && tiles.every(
-      (t) =>
-        typeof t.file === 'string' &&
-        Number.isInteger(t.vertices) && t.vertices > 0 &&
-        Number.isInteger(t.triangles) && t.triangles > 0 &&
-        t.bounds &&
-        [t.bounds.minX, t.bounds.maxX, t.bounds.minZ, t.bounds.maxZ].every(Number.isFinite),
-    );
+    const valid =
+      tiles.length > 0 &&
+      tiles.every(
+        (t) =>
+          typeof t.file === 'string' &&
+          Number.isInteger(t.vertices) && t.vertices > 0 &&
+          Number.isInteger(t.triangles) && t.triangles > 0 &&
+          t.bounds &&
+          [t.bounds.minX, t.bounds.maxX, t.bounds.minZ, t.bounds.maxZ].every(Number.isFinite),
+      );
+    if (!valid) return false;
+    // Vérifie réellement le format binaire : un chunk corrompu doit activer le fallback.
+    const probe = await decodeChunk(tiles[0]);
+    if (!probe) return false;
+    probe.geometry.dispose();
+    return true;
   }
 
   update(position: THREE.Vector3): void {

@@ -45,7 +45,19 @@ const decodeMask = (D) => {
 const height = new Float32Array(HW * HW).fill(Number.NaN);
 const mask = new Uint8Array(RR * RR);
 
-const place = (D, offX, offY) => {
+// Les deux exports ont des datums altimétriques différents : on aligne le Val Vert
+// sur la Vieille ville le long de la couture avant de fusionner.
+const hwSource = oldTown.hw ?? 161;
+const oldH = decodeH(oldTown);
+const valH = decodeH(valVert);
+const seamDeltas = [];
+for (let j = 26; j <= 133; j++) {
+  seamDeltas.push(oldH[j * hwSource + (hwSource - 2)] - valH[j * hwSource + 1]);
+}
+seamDeltas.sort((a, b) => a - b);
+const seamShift = seamDeltas[Math.floor(seamDeltas.length / 2)] || 0;
+
+const place = (D, offX, offY, heightShift = 0) => {
   const srcH = decodeH(D);
   const hw = D.hw ?? 161;
   for (let j = 0; j < hw; j++) for (let i = 0; i < hw; i++) {
@@ -53,7 +65,7 @@ const place = (D, offX, offY) => {
     const cj = j + offY + 80;
     if (ci < 0 || cj < 0 || ci >= HW || cj >= HW) continue;
     const at = cj * HW + ci;
-    const h = srcH[j * hw + i];
+    const h = srcH[j * hw + i] + heightShift;
     if (!Number.isFinite(height[at]) || h > height[at]) height[at] = h;
   }
   const srcM = decodeMask(D);
@@ -67,7 +79,8 @@ const place = (D, offX, offY) => {
 };
 
 place(oldTown, -80, 0); // Vieille ville à l'ouest
-place(valVert, 80, 0); // Val Vert à l'est
+place(valVert, 80, 0, seamShift); // Val Vert à l'est, recentré sur le datum de la vieille ville
+console.log(`seam datum shift: ${seamShift.toFixed(2)} m`);
 
 // Rue de Loverchy : polyline en coordonnées de grille centrées.
 const connector = [

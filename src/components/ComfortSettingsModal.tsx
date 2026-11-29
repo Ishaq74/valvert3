@@ -1,5 +1,6 @@
 import React from 'react';
 import { X } from 'lucide-react';
+import { useModalA11y } from '../hooks/useModalA11y';
 import type { ComfortSettings, GraphicsQuality } from '../types/game';
 
 interface ComfortSettingsModalProps {
@@ -13,13 +14,14 @@ export const ComfortSettingsModal: React.FC<ComfortSettingsModalProps> = ({
   onChange,
   onClose,
 }) => {
+  const ref = useModalA11y<HTMLDivElement>();
   const update = <K extends keyof ComfortSettings>(key: K, value: ComfortSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#090d14]/88 p-4">
-      <div className="vv-scroll max-h-[88vh] w-[min(580px,95vw)] overflow-y-auto rounded-lg border border-[#e9eadf]/20 bg-[#121822] p-6 shadow-2xl">
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="Réglages de confort" className="vv-scroll max-h-[88vh] w-[min(580px,95vw)] overflow-y-auto rounded-lg border border-[#e9eadf]/20 bg-[#121822] p-6 shadow-2xl">
         <div className="mb-5 flex items-center justify-between border-b border-[#e9eadf]/12 pb-3">
           <h2 className="font-serif text-2xl font-semibold text-[#f1f0e6]">Confort, caméra et audio</h2>
           <button

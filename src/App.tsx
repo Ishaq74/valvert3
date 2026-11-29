@@ -221,7 +221,13 @@ export default function App() {
 
     void init();
 
+    // Ferme l'AudioContext uniquement à la fermeture réelle de l'application,
+    // pas au remontage React StrictMode (le singleton serait alors détruit).
+    const closeAudio = () => soundEngine.dispose();
+    window.addEventListener('beforeunload', closeAudio);
+
     return () => {
+      window.removeEventListener('beforeunload', closeAudio);
       cancelled = true;
       transitionTimersRef.current.forEach((id) => window.clearTimeout(id));
       transitionTimersRef.current = [];

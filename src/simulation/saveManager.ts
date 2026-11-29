@@ -152,7 +152,11 @@ export function parseImportedSaveJson(rawText: string): { ok: true; envelope: Sa
 function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
   return {
     ...envelope,
-    state: { ...envelope.state, incomingCall: envelope.state.incomingCall ?? null },
+    state: {
+      ...envelope.state,
+      incomingCall: envelope.state.incomingCall ?? null,
+      rngSeed: envelope.state.rngSeed ?? 0x2f6e2b1,
+    },
   };
 }
 
@@ -223,6 +227,7 @@ function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   const st = value.state;
   if (!isRecord(st)) return false;
   if (!isNum(st.worldTimeSec, 0, 86399)) return false;
+  if (st.rngSeed != null && !isNum(st.rngSeed, 0, 0xffffffff)) return false;
   if (typeof st.activeProtagonist !== 'string' || !PROTAGONISTS_IDS.includes(st.activeProtagonist)) return false;
   if (st.season != null && !['spring', 'summer', 'autumn', 'winter'].includes(String(st.season))) return false;
   const characters = st.characters;
