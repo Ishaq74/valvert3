@@ -91,7 +91,7 @@ export class WorldRenderer {
   private lastPrompt: string | null = null;
   private lowEndGpu = false;
   private treeImpostors: THREE.InstancedMesh[] = [];
-  private treeBaseMatrices: { trunks: Float32Array; crowns: Float32Array; zeroTrunks: Float32Array; zeroCrowns: Float32Array } | null = null;
+  private treeBaseMatrices: { trunks: Float32Array[]; crowns: Float32Array[]; zeroTrunks: Float32Array[]; zeroCrowns: Float32Array[] } | null = null;
   private impostorGeo: THREE.PlaneGeometry | null = null;
   private impostorMaterials: THREE.MeshLambertMaterial[] = [];
   private impostorTextures: THREE.CanvasTexture[] = [];
@@ -388,9 +388,9 @@ export class WorldRenderer {
     const spots = this.world.treeSpots ?? [];
     const meshes = this.world.treeMeshes;
     if (!spots.length || !meshes) return;
-    const base = meshes.trunks.instanceMatrix.array;
-    const crownBase = meshes.crowns.instanceMatrix.array;
-    const zeroScaled = (src: ArrayLike<number>): Float32Array => {
+    const baseTrunks = meshes.trunks.map((mesh) => Float32Array.from(mesh.instanceMatrix.array as Float32Array));
+    const baseCrowns = meshes.crowns.map((mesh) => Float32Array.from(mesh.instanceMatrix.array as Float32Array));
+    const zeroScaled = (src: Float32Array): Float32Array => {
       const out = Float32Array.from(src);
       for (let i = 0; i < out.length; i += 16) {
         for (const k of [0, 1, 2, 4, 5, 6, 8, 9, 10]) out[i + k] = 0;
@@ -398,10 +398,10 @@ export class WorldRenderer {
       return out;
     };
     this.treeBaseMatrices = {
-      trunks: Float32Array.from(base),
-      crowns: Float32Array.from(crownBase),
-      zeroTrunks: zeroScaled(base),
-      zeroCrowns: zeroScaled(crownBase),
+      trunks: baseTrunks,
+      crowns: baseCrowns,
+      zeroTrunks: baseTrunks.map(zeroScaled),
+      zeroCrowns: baseCrowns.map(zeroScaled),
     };
 
     this.impostorGeo = new THREE.PlaneGeometry(2.8, 5.6);
@@ -423,18 +423,52 @@ export class WorldRenderer {
             : ['#315b3b', '#264c34', '#3d6c48'];
       ctx.fillStyle = '#4b3b2c';
       ctx.fillRect(58, 168, 12, 72);
-      const blobs: Array<[number, number, number]> = [
-        [64, 92, 44],
-        [42, 122, 35],
-        [88, 118, 34],
-        [64, 142, 40],
-      ];
-      blobs.forEach(([x, y, r], i) => {
-        ctx.beginPath();
-        ctx.ellipse(x, y, r * 0.9, r * 0.75, 0, 0, Math.PI * 2);
-        ctx.fillStyle = palette[i % palette.length];
-        ctx.fill();
-      });
+      if (kind === 0) {
+        // Tremble : houppier élancé, en colonne légère.
+        const crown: Array<[number, number, number, number]> = [
+          [64, 78, 24, 42],
+          [64, 119, 29, 48],
+          [64, 162, 25, 43],
+        ];
+        crown.forEach(([x, y, rx, ry], i) => {
+          ctx.beginPath();
+          ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      } else if (kind === 2) {
+        // Pin : étages coniques superposés, silhouette persistante en hiver.
+        const tiers: Array<[number, number, number, number]> = [
+          [64, 62, 22, 56],
+          [64, 105, 31, 59],
+          [64, 151, 40, 62],
+          [64, 190, 33, 39],
+        ];
+        tiers.forEach(([x, y, halfWidth, height], i) => {
+          ctx.beginPath();
+          ctx.moveTo(x, y - height * 0.55);
+          ctx.quadraticCurveTo(x + halfWidth * 0.35, y - height * 0.15, x + halfWidth, y + height * 0.45);
+          ctx.lineTo(x - halfWidth, y + height * 0.45);
+          ctx.quadraticCurveTo(x - halfWidth * 0.35, y - height * 0.15, x, y - height * 0.55);
+          ctx.closePath();
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      } else {
+        // Chêne : houppier large et irrégulier.
+        const blobs: Array<[number, number, number]> = [
+          [64, 92, 44],
+          [42, 122, 35],
+          [88, 118, 34],
+          [64, 142, 40],
+        ];
+        blobs.forEach(([x, y, radius], i) => {
+          ctx.beginPath();
+          ctx.ellipse(x, y, radius * 0.9, radius * 0.75, 0, 0, Math.PI * 2);
+          ctx.fillStyle = palette[i % palette.length];
+          ctx.fill();
+        });
+      }
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       const material = new THREE.MeshLambertMaterial({
@@ -463,8 +497,8 @@ export class WorldRenderer {
     this.lastLodPos.copy(this.camera.position);
 
     const limit = this.treeLodLimit;
-    const trunkArr = meshes.trunks.instanceMatrix.array as Float32Array;
-    const crownArr = meshes.crowns.instanceMatrix.array as Float32Array;
+    const trunkArrays = meshes.trunks.map((mesh) => mesh.instanceMatrix.array as Float32Array);
+    const crownArrays = meshes.crowns.map((mesh) => mesh.instanceMatrix.array as Float32Array);
     const counters = [0, 0, 0];
     const dummy = new THREE.Object3D();
     const exterior = this.activeRenderedScene === 'exterior';
@@ -473,14 +507,16 @@ export class WorldRenderer {
       const spot = spots[i];
       const far =
         exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
-      const off = i * 16;
-      const srcTrunk = far ? base.zeroTrunks : base.trunks;
-      const srcCrown = far ? base.zeroCrowns : base.crowns;
+      const kind = ((spot.kind % 3) + 3) % 3;
+      const off = meshes.slotsBySpot[i] * 16;
+      const srcTrunk = far ? base.zeroTrunks[kind] : base.trunks[kind];
+      const srcCrown = far ? base.zeroCrowns[kind] : base.crowns[kind];
+      const trunkArr = trunkArrays[kind];
+      const crownArr = crownArrays[kind];
       for (let k = 0; k < 16; k++) {
         trunkArr[off + k] = srcTrunk[off + k];
         crownArr[off + k] = srcCrown[off + k];
       }
-      const kind = spot.kind % 3;
       const mesh = this.treeImpostors[kind];
       if (!mesh) continue;
       const idx = counters[kind]++;
@@ -490,8 +526,8 @@ export class WorldRenderer {
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
     }
-    meshes.trunks.instanceMatrix.needsUpdate = true;
-    meshes.crowns.instanceMatrix.needsUpdate = true;
+    for (const mesh of meshes.trunks) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of meshes.crowns) mesh.instanceMatrix.needsUpdate = true;
     for (const mesh of this.treeImpostors) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.visible = exterior;

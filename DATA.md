@@ -16,9 +16,9 @@ data_sources/
 
 Supprimés comme inutiles au jeu : l'archive ZIP redondante (`export_archive.zip`) et les 11 STL d'impression 3D (`print_stl/`). Les attributions ODbL ont été conservées à la racine de `valvert_loverchy/` et recopiées dans `public/data/`.
 
-`public/data/baked/*.bin` sont les **chunks binaires LOD** cuits hors ligne depuis les OBJ : routes, parcs, eau, sols, **et bâtiments extrudés avec UV de façade + AO**. Le jeu charge uniquement ces fichiers (manifeste + `.bin` quantifié), jamais les OBJ. Chaque LOD est découpé en **tuiles de 320 m** (tuiles de décor + bâtiments pour `world` en `lod1`) ; `BakedStreamer` charge/décharge les tuiles selon la distance à la caméra (rayon 280 m, 4 chargements simultanés max). `?lod=lod0|lod1|lod2` choisit le niveau. Les bâtiments utilisent un matériau `MeshStandardMaterial` avec normal map dérivée de la texture de façade (roughness 0,92, metalness 0).
+`public/data/baked/*.bin` contient les **chunks binaires LOD** cuits hors ligne : routes, parcs, eau, sols et anciens proxies rectangulaires de bâtiments. Par défaut, le jeu streame uniquement les overlays et reconstruit les bâtiments détaillés depuis les triangles `B` de `/data/world.json` (façades segmentées, UV cohérents, toitures et reliefs). Les proxies cuits restent disponibles pour comparaison via `?buildings=baked`. Chaque LOD est découpé en **tuiles de 320 m** ; `BakedStreamer` charge/décharge les overlays dans un rayon de 280 m, avec 4 chargements simultanés max. `?lod=lod0|lod1|lod2` choisit le niveau des overlays.
 
-`public/data/world.json` est **le seul jeu de données généré**, prêt pour le moteur : un monde continu construit directement à partir des deux sources brutes, Vieille ville à l'ouest et Val Vert à l'est, sans rue artificielle. C'est le monde chargé par le jeu.
+`public/data/world.json` est **le seul jeu de données généré**, prêt pour le moteur : un monde continu construit directement à partir des deux sources brutes, Vieille ville à l'ouest et Val Vert à l'est, sans rue artificielle. C'est le monde chargé par le jeu. Le sol est synthétisé en texture 1536×1536 (environ 0,84 m/px sur le monde actuel) et complété par un micro-détail GPU à courte portée. Les assets d'arbres EZ-Tree incluent tremble, chêne et pin, instanciés séparément au runtime.
 
 Ne jamais éditer ces fichiers à la main.
 

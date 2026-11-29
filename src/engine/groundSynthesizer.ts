@@ -59,12 +59,11 @@ function pointInTriXZ(
 }
 
 /**
- * Synthétise la carte fidèle 1024x1024 de Seynod & du Parc du Val Vert
- * à partir des géométries réelles (emprises exactes des bâtiments, cours d'eau du Thiou,
- * sous-bois du Val Vert, voiries étroites et cheminements du relevé).
+ * Synthétise la carte détaillée de Seynod & du Parc du Val Vert à partir du relevé.
+ * 1536 px sur 1,29 km donnent ~0,84 m/px, avant le micro-détail GPU.
  */
 export function synthesizeSeynodGround(input: GroundSynthesisInput): SynthesizedGround {
-  const SIZE = 1024;
+  const SIZE = 1536;
   const WORLD_HALF = input.worldHalf ?? 80 * input.km; // 224 m par défaut
   const WORLD_SPAN = WORLD_HALF * 2; // 448 m
   const RR = input.rr; // 320 (1,4 m / cellule)
@@ -236,13 +235,37 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
     }
   }
 
-  // 4. Synthèse de la texture 1024x1024 fidèle à la palette naturelle du relevé de Seynod
+  // 4. Synthèse de la texture haute résolution, avec bruit à plusieurs échelles.
   const canvas = document.createElement('canvas');
   canvas.width = SIZE;
   canvas.height = SIZE;
   const ctx = canvas.getContext('2d')!;
   const imgData = ctx.createImageData(SIZE, SIZE);
   const data = imgData.data;
+
+  // Le heightmap physique est bien plus grossier que la texture : on échantillonne
+  // les pentes une fois par bloc de 2×2 texels au lieu de refaire 3 hauteurs par pixel.
+  const HEIGHT_RES = SIZE / 2;
+  const sampledHeight = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledSlope = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledShade = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledLowNoise = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledMidNoise = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  for (let sy = 0; sy < HEIGHT_RES; sy++) {
+    const wz = ((sy + 0.5) / HEIGHT_RES) * WORLD_SPAN - WORLD_HALF;
+    for (let sx = 0; sx < HEIGHT_RES; sx++) {
+      const wx = ((sx + 0.5) / HEIGHT_RES) * WORLD_SPAN - WORLD_HALF;
+      const hC = input.getHeight(wx, wz);
+      const hR = input.getHeight(wx + 2.4, wz);
+      const hD = input.getHeight(wx, wz + 2.4);
+      const at = sy * HEIGHT_RES + sx;
+      sampledHeight[at] = hC;
+      sampledSlope[at] = Math.abs(hC - hR) + Math.abs(hC - hD);
+      sampledShade[at] = 1.0 + Math.max(-0.11, Math.min(0.11, (hC - hR) * 0.065 + (hC - hD) * 0.065));
+      sampledLowNoise[at] = valueNoise(wx * 0.04, wz * 0.04);
+      sampledMidNoise[at] = valueNoise(wx * 0.19 + 17.3, wz * 0.19 - 9.1);
+    }
+  }
 
   for (let py = 0; py < SIZE; py++) {
     const wz = (py / SIZE) * WORLD_SPAN - WORLD_HALF;
@@ -260,17 +283,15 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
       const dw = distWater[idx];
       const blocked = mask[idx] === 1;
 
-      const nLow = valueNoise(wx * 0.04, wz * 0.04);
-      const nMid = valueNoise(wx * 0.19 + 17.3, wz * 0.19 - 9.1);
+      const heightAt =
+        Math.min(HEIGHT_RES - 1, Math.floor((py / SIZE) * HEIGHT_RES)) * HEIGHT_RES +
+        Math.min(HEIGHT_RES - 1, Math.floor((px / SIZE) * HEIGHT_RES));
+      const nLow = sampledLowNoise[heightAt];
+      const nMid = sampledMidNoise[heightAt];
       const nFine = hash2d(px, py);
-
-      const hC = input.getHeight(wx, wz);
-      const hR = input.getHeight(wx + 2.4, wz);
-      const hD = input.getHeight(wx, wz + 2.4);
-      const slopeMag = Math.abs(hC - hR) + Math.abs(hC - hD);
-      const slopeShade = isWater
-        ? 1.0
-        : 1.0 + Math.max(-0.11, Math.min(0.11, (hC - hR) * 0.065 + (hC - hD) * 0.065));
+      const hC = sampledHeight[heightAt];
+      const slopeMag = sampledSlope[heightAt];
+      const slopeShade = isWater ? 1.0 : sampledShade[heightAt];
 
       let r: number;
       let g: number;
@@ -441,6 +462,16 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
           p = fract(p * vec2(123.34, 456.21));
           p += dot(p, p + 45.32);
           return fract(p.x * p.y);
+        }
+        float vvNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = vvHash(i);
+          float b = vvHash(i + vec2(1.0, 0.0));
+          float c = vvHash(i + vec2(0.0, 1.0));
+          float d = vvHash(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
         }`,
       )
       .replace(
@@ -448,13 +479,15 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
         `#include <map_fragment>
         vec2 wp = vTerrainWorldPos.xz;
         float camDist = length(vViewPosition);
-        float detailFade = 1.0 - smoothstep(14.0, 54.0, camDist);
-        float g1 = detailFade > 0.01 || uSnowFactor > 0.01 ? vvHash(floor(wp * 6.0)) : 0.5;
+        float detailFade = 1.0 - smoothstep(10.0, 42.0, camDist);
+        float g1 = detailFade > 0.01 || uSnowFactor > 0.01
+          ? vvNoise(wp * 2.4) * 0.52 + vvNoise(wp * 8.0) * 0.33 + vvHash(floor(wp * 22.0)) * 0.15
+          : 0.5;
         float waterMask = clamp((diffuseColor.b - max(diffuseColor.r * 1.25, diffuseColor.g * 1.08)) * 6.0, 0.0, 1.0);
+        float greenMask = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 7.5, 0.0, 1.0) * (1.0 - waterMask);
+        float roadMask = (1.0 - smoothstep(0.32, 0.44, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)))) * (1.0 - waterMask);
 
         if (uSpringLush > 0.01 || uSummerWarm > 0.01 || uSnowFactor > 0.01) {
-          float greenMask = clamp((diffuseColor.g - max(diffuseColor.r, diffuseColor.b) * 0.92) * 7.5, 0.0, 1.0) * (1.0 - waterMask);
-          float roadMask = (1.0 - smoothstep(0.32, 0.44, max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)))) * (1.0 - waterMask);
           if (uSpringLush > 0.01) {
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.94, 1.12, 0.90), greenMask * uSpringLush * 0.55);
           }
@@ -470,8 +503,9 @@ export function attachTerrainMicroDetail(material: THREE.MeshLambertMaterial, se
         }
 
         if (detailFade > 0.01) {
-          float micro = (g1 - 0.5) * 0.12 * detailFade * (1.0 - waterMask * 0.65);
-          diffuseColor.rgb = clamp(diffuseColor.rgb * (1.0 + micro), 0.0, 1.0);
+          float grain = (g1 - 0.5) * 0.18 + (vvNoise(wp * 18.0) - 0.5) * 0.07;
+          float surfaceMask = mix(0.72, 1.0, greenMask) * (1.0 - waterMask * 0.88) * (1.0 - roadMask * 0.3);
+          diffuseColor.rgb = clamp(diffuseColor.rgb * (1.0 + grain * detailFade * surfaceMask), 0.0, 1.0);
         }`,
       );
   };
