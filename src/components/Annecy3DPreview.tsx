@@ -704,7 +704,10 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       document.exitPointerLock?.();
       const state = walkStateRef.current;
       const ground = terrainRef.current ? sampleTerrain(terrainRef.current, state.x, state.z) : 0;
-      controls.target.set(state.x, ground + 1.65, state.z - 20);
+      const targetY = ground + 8;
+      controls.target.set(state.x, targetY, state.z);
+      camera.position.set(state.x + 260, targetY + 190, state.z + 260);
+      camera.lookAt(controls.target);
       controls.update();
       setWalkHint('Exploration libre désactivée');
     }
