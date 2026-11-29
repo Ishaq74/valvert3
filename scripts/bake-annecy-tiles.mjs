@@ -331,6 +331,154 @@ function buildRoadTiles(city, terrain, tiles) {
 }
 
 
+
+function addLineSegment(mesh, a, b) {
+  const ia = addVertex(mesh, a[0], a[1], a[2], 0, 1, 0);
+  const ib = addVertex(mesh, b[0], b[1], b[2], 0, 1, 0);
+  mesh.indices.push(ia, ib);
+}
+
+function ringPaths(geometry) {
+  if (!geometry) return [];
+  switch (geometry.type) {
+    case 'Polygon':
+      return geometry.coordinates ?? [];
+    case 'MultiPolygon':
+      return (geometry.coordinates ?? []).flat();
+    case 'GeometryCollection':
+      return (geometry.geometries ?? []).flatMap(ringPaths);
+    default:
+      return [];
+  }
+}
+
+function buildingHeightForOverview(building) {
+  const measuredBase = Number(building.groundElevationM);
+  const measuredRoof = Number(building.roofElevationM);
+  const delta = measuredRoof - measuredBase;
+  if (Number.isFinite(delta) && delta >= 2.5 && delta <= 150) return delta;
+  const measured = Number(building.heightM);
+  if (Number.isFinite(measured) && measured >= 2.5 && measured <= 150) return measured;
+  const floors = Number(building.floorCount);
+  if (Number.isFinite(floors) && floors >= 1 && floors <= 45) {
+    return Math.max(3, Math.min(135, floors * 3.05));
+  }
+  return 6;
+}
+
+/**
+ * Low-cost municipal overview meshes: one terrain mesh and batched line
+ * meshes for the complete road network, building outlines and city boundary.
+ * Detailed 500 m tiles are streamed on top of this overview when close.
+ */
+export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
+  const grid = terrain.header.grid;
+  const stride = Math.max(1, Math.round(overviewStepM / grid.stepM));
+  const columns = [];
+  const rows = [];
+  for (let col = 0; col < grid.width; col += stride) columns.push(col);
+  for (let row = 0; row < grid.height; row += stride) rows.push(row);
+  if (columns.at(-1) !== grid.width - 1) columns.push(grid.width - 1);
+  if (rows.at(-1) !== grid.height - 1) rows.push(grid.height - 1);
+
+  const terrainMesh = emptyMesh();
+  const vertexAt = new Map();
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri];
+    for (let ci = 0; ci < columns.length; ci++) {
+      const col = columns[ci];
+      const index = row * grid.width + col;
+      if (terrain.mask[index] !== 1 || !Number.isFinite(terrain.heights[index]) || terrain.heights[index] <= NO_DATA) {
+        continue;
+      }
+
+      const left = row * grid.width + Math.max(0, col - stride);
+      const right = row * grid.width + Math.min(grid.width - 1, col + stride);
+      const up = Math.max(0, row - stride) * grid.width + col;
+      const down = Math.min(grid.height - 1, row + stride) * grid.width + col;
+      const leftValid = terrain.mask[left] === 1 && terrain.heights[left] > NO_DATA;
+      const rightValid = terrain.mask[right] === 1 && terrain.heights[right] > NO_DATA;
+      const upValid = terrain.mask[up] === 1 && terrain.heights[up] > NO_DATA;
+      const downValid = terrain.mask[down] === 1 && terrain.heights[down] > NO_DATA;
+      const nx = leftValid && rightValid ? -(terrain.heights[right] - terrain.heights[left]) / (2 * stride * grid.stepM) : 0;
+      const nz = upValid && downValid ? -(terrain.heights[down] - terrain.heights[up]) / (2 * stride * grid.stepM) : 0;
+      const norm = Math.hypot(nx, 1, nz);
+      const vertex = addVertex(
+        terrainMesh,
+        grid.originX + col * grid.stepM,
+        terrain.heights[index],
+        grid.originZ + row * grid.stepM,
+        nx / norm,
+        1 / norm,
+        nz / norm,
+      );
+      vertexAt.set(`${ri},${ci}`, vertex);
+    }
+  }
+
+  for (let ri = 0; ri < rows.length - 1; ri++) {
+    for (let ci = 0; ci < columns.length - 1; ci++) {
+      const a = vertexAt.get(`${ri},${ci}`);
+      const b = vertexAt.get(`${ri},${ci + 1}`);
+      const c = vertexAt.get(`${ri + 1},${ci}`);
+      const d = vertexAt.get(`${ri + 1},${ci + 1}`);
+      if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
+      terrainMesh.indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const roadsMesh = emptyMesh();
+  for (const road of city.features.roads ?? []) {
+    for (const line of linePaths(road.geometry)) {
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1];
+        const b = line[i];
+        if (!a || !b) continue;
+        const y0 = sampleHeight(terrain, a[0], a[1]);
+        const y1 = sampleHeight(terrain, b[0], b[1]);
+        if (y0 === null || y1 === null) continue;
+        addLineSegment(roadsMesh, [a[0], y0 + 1.8, a[1]], [b[0], y1 + 1.8, b[1]]);
+      }
+    }
+  }
+
+  const buildingsMesh = emptyMesh();
+  for (const building of city.features.buildings ?? []) {
+    const height = buildingHeightForOverview(building);
+    for (const ring of ringPaths(building.geometry)) {
+      if (!Array.isArray(ring) || ring.length < 4) continue;
+      const points = ring.filter((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+      if (points.length < 4) continue;
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1];
+        const b = points[i];
+        const y = sampleHeight(terrain, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+        if (y === null) continue;
+        addLineSegment(buildingsMesh, [a[0], y + height, a[1]], [b[0], y + height, b[1]]);
+      }
+    }
+  }
+
+  const boundaryMesh = emptyMesh();
+  for (const ring of ringPaths(city.boundary)) {
+    if (!Array.isArray(ring) || ring.length < 4) continue;
+    const points = ring.filter((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const y0 = sampleHeight(terrain, a[0], a[1]);
+      const y1 = sampleHeight(terrain, b[0], b[1]);
+      addLineSegment(
+        boundaryMesh,
+        [a[0], (y0 ?? 0) + 10, a[1]],
+        [b[0], (y1 ?? 0) + 10, b[1]],
+      );
+    }
+  }
+
+  return { terrain: terrainMesh, roads: roadsMesh, buildings: buildingsMesh, boundary: boundaryMesh };
+}
+
 function polygonRings(geometry) {
   if (!geometry) return [];
   if (geometry.type === 'Polygon') return [geometry.coordinates];
@@ -569,12 +717,27 @@ async function run() {
   buildTerrainTiles(terrain, tiles);
   const roadStats = buildRoadTiles(city, terrain, tiles);
   const buildingStats = buildBuildingTiles(city, terrain, tiles);
+  const overviewMeshes = buildOverviewMeshes(city, terrain, 50);
+  const overviewFiles = {};
+  for (const kind of ['terrain', 'roads', 'buildings', 'boundary']) {
+    const mesh = overviewMeshes[kind];
+    if (!mesh.indices.length) continue;
+    const file = `${kind}-overview.bin`;
+    await fs.writeFile(
+      path.join(outputDir, file),
+      encodeMesh(mesh, { kind: `${kind}-overview`, overviewStepM: kind === 'terrain' ? 50 : null }),
+    );
+    overviewFiles[kind] = file;
+  }
+
   const manifest = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     city: city.city,
     tileSizeM: TILE_SIZE_M,
     frame: city.frame,
     terrainStepM: terrain.header.grid.stepM,
+    overviewStepM: 50,
+    overviewFiles,
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',
     tiles: [],
     roadStats,
