@@ -33,6 +33,22 @@ interface Feature {
   geometry: CityGeometry;
   labelAnchor?: { x: number; z: number; angle?: number } | null;
 }
+interface StoryPlace {
+  id: 'karimHome' | 'claireHome' | 'school';
+  label: string;
+  resident?: string | null;
+  name?: string | null;
+  number: string;
+  street: string;
+  citycode: string;
+  source: string;
+  score: number;
+  longitude: number;
+  latitude: number;
+  x: number;
+  z: number;
+  geocoderLabel: string;
+}
 interface Extra {
   id: string;
   kind: string;
@@ -58,6 +74,11 @@ interface City extends CityCollisionData {
     toponyms: Feature[];
   };
   labels: { streets: WorldLabel[]; sectors: WorldLabel[] };
+  storyPlaces?: {
+    karimHome: StoryPlace;
+    claireHome: StoryPlace;
+    school: StoryPlace;
+  };
   osmExtras?: Extra[];
 }
 interface TerrainHeader {
@@ -134,6 +155,54 @@ function containsRing(point: CityPoint, ring: CityPoint[]): boolean {
   }
   return inside;
 }
+function featureContainsPoint(feature: Feature, point: CityPoint): boolean {
+  return polygonRings(feature.geometry).some((polygon) =>
+    polygon.length > 0 &&
+    containsRing(point, polygon[0]) &&
+    !polygon.slice(1).some((hole) => containsRing(point, hole)),
+  );
+}
+
+function nearestPointOnRing(point: CityPoint, ring: CityPoint[]): { point: CityPoint; distance: number } {
+  let best: CityPoint = ring[0] ?? point;
+  let distance = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1], b = ring[i];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 1e-8
+      ? THREE.MathUtils.clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / lengthSq, 0, 1)
+      : 0;
+    const candidate: CityPoint = [a[0] + dx * t, a[1] + dz * t];
+    const d = Math.hypot(candidate[0] - point[0], candidate[1] - point[1]);
+    if (d < distance) { distance = d; best = candidate; }
+  }
+  return { point: best, distance };
+}
+
+function buildingForAddress(city: City, place: StoryPlace): Feature {
+  const target: CityPoint = [place.x, place.z];
+  let best: Feature | null = null;
+  let bestDistance = Infinity;
+  for (const building of city.features.buildings) {
+    for (const polygon of polygonRings(building.geometry)) {
+      const outer = polygon[0];
+      if (!outer || outer.length < 4) continue;
+      const isInside = containsRing(target, outer) && !polygon.slice(1).some((hole) => containsRing(target, hole));
+      const distance = isInside ? 0 : nearestPointOnRing(target, outer).distance;
+      if (distance < bestDistance) { bestDistance = distance; best = building; }
+      if (distance === 0) break;
+    }
+    if (bestDistance === 0) break;
+  }
+  if (!best || bestDistance > 45) {
+    throw new Error(
+      `Aucune empreinte de bâtiment BD TOPO fiable à proximité de l'adresse ${place.label} (distance ${bestDistance.toFixed(1)} m).`,
+    );
+  }
+  return best;
+}
+
 function centerOf(feature: Feature): CityPoint {
   if (feature.labelAnchor) return [feature.labelAnchor.x, feature.labelAnchor.z];
   let best: CityPoint[] = [], bestArea = 0;
@@ -257,37 +326,51 @@ function doorAnchor(
   city: City,
   graph: ReturnType<typeof buildPedestrianNetwork>,
   collision: ReturnType<typeof createCityCollisionIndex>,
-  buildingId: string,
-  fallback: CityPoint,
+  place: StoryPlace,
 ): DoorAnchor {
-  const feature = city.features.buildings.find((item) => item.id === buildingId) ??
-    city.features.buildings.reduce((best, item) =>
-      Math.hypot(centerOf(item)[0] - fallback[0], centerOf(item)[1] - fallback[1]) <
-      Math.hypot(centerOf(best)[0] - fallback[0], centerOf(best)[1] - fallback[1]) ? item : best,
-    city.features.buildings[0]);
-  if (!feature) throw new Error(`Bâtiment d'entrée absent : ${buildingId}`);
-  const center = centerOf(feature), road = nearestRoadPoint(city, center);
-  let facade: CityPoint = center, bestDistance = Infinity;
-  for (const polygon of polygonRings(feature.geometry)) {
+  const addressPoint: CityPoint = [place.x, place.z];
+  const building = buildingForAddress(city, place);
+  const road = nearestRoadPoint(city, addressPoint);
+  let facade: CityPoint = addressPoint;
+  let facadeDistance = Infinity;
+  for (const polygon of polygonRings(building.geometry)) {
     const ring = polygon[0];
-    if (!ring) continue;
-    for (let i = 1; i < ring.length; i++) {
-      const a = ring[i - 1], b = ring[i], dx = b[0] - a[0], dz = b[1] - a[1];
-      const l2 = dx * dx + dz * dz;
-      const t = l2 > 1e-8 ? THREE.MathUtils.clamp(((road.p[0] - a[0]) * dx + (road.p[1] - a[1]) * dz) / l2, 0, 1) : 0;
-      const p: CityPoint = [a[0] + dx * t, a[1] + dz * t];
-      const d = Math.hypot(p[0] - road.p[0], p[1] - road.p[1]);
-      if (d < bestDistance) { facade = p; bestDistance = d; }
+    if (!ring || ring.length < 4) continue;
+    const nearest = nearestPointOnRing(road.p, ring);
+    if (nearest.distance < facadeDistance) {
+      facadeDistance = nearest.distance;
+      facade = nearest.point;
     }
   }
+
   let nx = road.p[0] - facade[0], nz = road.p[1] - facade[1];
-  const length = Math.hypot(nx, nz) || 1; nx /= length; nz /= length;
+  const length = Math.hypot(nx, nz);
+  if (length < 0.1) {
+    nx = road.p[0] - addressPoint[0];
+    nz = road.p[1] - addressPoint[1];
+  }
+  const normalizedLength = Math.hypot(nx, nz) || 1;
+  nx /= normalizedLength;
+  nz /= normalizedLength;
+
   const outside: CityPoint = [facade[0] + nx * 3.2, facade[1] + nz * 3.2];
   const node = graph.nearestNode(outside[0], outside[1]);
   const candidate = node >= 0 ? graph.points[node] : road.p;
-  const safe = !isCityPositionBlocked(collision, candidate[0], candidate[1], 0.42) ? candidate : outside;
-  return { x: facade[0], z: facade[1], exitX: safe[0], exitZ: safe[1], exitYaw: Math.atan2(nx, nz) };
+  const safe = !isCityPositionBlocked(collision, candidate[0], candidate[1], 0.42)
+    ? candidate
+    : outside;
+
+  return {
+    x: facade[0],
+    z: facade[1],
+    exitX: safe[0],
+    exitZ: safe[1],
+    exitYaw: Math.atan2(nx, nz),
+    buildingId: building.id,
+    addressLabel: place.label,
+  };
 }
+
 function makeMinimap(city: City): HTMLCanvasElement {
   const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 1024;
   const ctx = canvas.getContext('2d'); if (!ctx) return canvas;
