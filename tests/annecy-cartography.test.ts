@@ -92,7 +92,7 @@ test('BD TOPO BAN fields produce named streets and measured road widths', () => 
         nom_collaboratif_gauche: 'Rue des Tests',
         largeur_de_chaussee: 5.5,
         nombre_de_voies: 2,
-        urbain: 'Oui',
+        urbain: true,
       },
       geometry: { type: 'LineString', coordinates: [[3.01, 46.51], [3.02, 46.52]] },
     }],
@@ -121,7 +121,7 @@ test('BD TOPO BAN fields produce named streets and measured road widths', () => 
   assert.equal(city.features.roads[0].name, 'Rue des Tests');
   assert.equal(city.features.roads[0].widthM, 5.5);
   assert.equal(city.features.roads[0].lanes, 2);
-  assert.equal(city.features.roads[0].urban, true);
+  assert.equal(city.features.roads[0].urban, true, 'boolean URBAIN must survive property normalization');
   assert.ok(city.labels.streets.some((label) => label.text === 'Avenue du Test'));
 });
 
