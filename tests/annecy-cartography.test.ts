@@ -171,6 +171,7 @@ test('pedestrian graph welds intersecting roads and finds a walkable A-star rout
     {
       id: 'motorway',
       nature: 'Route à caractère autoroutier',
+      pedestrianAccess: 'no',
       geometry: { type: 'LineString', coordinates: [[0, 20], [100, 20]] },
     },
   ], { sampleSpacingM: 20, snapDistanceM: 8 });
@@ -185,7 +186,10 @@ test('pedestrian graph welds intersecting roads and finds a walkable A-star rout
     const b = network.points[route[i]];
     assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= 50);
   }
-  assert.equal(network.findPath([0, 20], [100, 20]).length, 0, 'motorways are not pedestrian edges');
+  assert.ok(
+    !network.points.some((point) => Math.abs(point[1] - 20) < 0.1),
+    'roads with pedestrian access=no are omitted from the pedestrian graph',
+  );
 });
 
 test('city walk collision respects municipal border, buildings and courtyards', () => {
