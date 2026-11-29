@@ -18,6 +18,7 @@ import {
   AUTOSAVE_SLOT_ID,
   deleteSlot,
   exportStateAsJson,
+  getSlotLoadError,
   listSaveSlots,
   loadComfortSettings,
   loadFromSlot,
@@ -70,7 +71,7 @@ export default function App() {
   const [dialogue, setDialogue] = useState<ActiveDialogue | null>(null);
   const [promptLabel, setPromptLabel] = useState<string | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
-  const [slots, setSlots] = useState<Array<{ slotId: string; summary: SaveSlotSummary | null }>>(() =>
+  const [slots, setSlots] = useState<Array<{ slotId: string; summary: SaveSlotSummary | null; issue: string | null }>>(() =>
     listSaveSlots(),
   );
   const [devFps, setDevFps] = useState<number>(60);
@@ -497,6 +498,11 @@ export default function App() {
   };
 
   const handleLoadSlot = (slotId: string) => {
+    const issue = getSlotLoadError(slotId);
+    if (issue) {
+      showSubtitle(issue, 5000);
+      return;
+    }
     const env = loadFromSlot(slotId);
     if (!env || !engineRef.current) return;
     engineRef.current.replaceState(env.state);

@@ -1,4 +1,4 @@
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 export const WORLD_EVENT_IDS = ['karimCall1900', 'karimSms1910', 'karimSms1930', 'profSms1915'] as const;
 export type WorldEventId = (typeof WORLD_EVENT_IDS)[number];

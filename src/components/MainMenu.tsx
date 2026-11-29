@@ -7,7 +7,7 @@ interface MainMenuProps {
   hasActiveSession: boolean;
   activeProtagonist: ProtagonistId;
   worldTimeSec: number;
-  slots: Array<{ slotId: string; summary: SaveSlotSummary | null }>;
+  slots: Array<{ slotId: string; summary: SaveSlotSummary | null; issue: string | null }>;
   onResume: () => void;
   onNewGame: () => void;
   onSwitchProtagonist: (id: ProtagonistId) => void;
@@ -227,7 +227,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             )}
 
             <div className="flex flex-col divide-y divide-[#e9eadf]/10 rounded-md border border-[#e9eadf]/15 bg-[#151d28]">
-              {slots.map(({ slotId, summary }) => {
+              {slots.map(({ slotId, summary, issue }) => {
                 const title =
                   slotId === 'auto'
                     ? 'Sauvegarde automatique'
@@ -246,13 +246,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                           <span aria-hidden="true" className="mx-1.5">·</span>
                           <span>{getSceneLabel(summary.scene)}</span>
                         </div>
+                      ) : issue ? (
+                        <div className="mt-0.5 max-w-xs text-xs text-[#e9a46b]">{issue}</div>
                       ) : (
                         <div className="mt-0.5 text-xs text-[#e9eadf]/45">Emplacement vide</div>
                       )}
                     </div>
 
                     <div className="flex items-center gap-2 text-xs">
-                      {slotId !== 'auto' && hasActiveSession && (
+                      {slotId !== 'auto' && hasActiveSession && !issue && (
                         <button
                           type="button"
                           onClick={() => onSaveSlot(slotId)}

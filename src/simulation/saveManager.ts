@@ -94,11 +94,11 @@ export function deleteSlot(slotId: string): void {
   }
 }
 
-export function listSaveSlots(): Array<{ slotId: string; summary: SaveSlotSummary | null }> {
+export function listSaveSlots(): Array<{ slotId: string; summary: SaveSlotSummary | null; issue: string | null }> {
   const ids = [AUTOSAVE_SLOT_ID, ...MANUAL_SLOT_IDS];
   return ids.map((slotId) => {
     const env = loadFromSlot(slotId);
-    if (!env) return { slotId, summary: null };
+    if (!env) return { slotId, summary: null, issue: getSlotLoadError(slotId) };
     const active = env.state.activeProtagonist;
     const charPose = env.state.characters[active];
     return {
@@ -112,6 +112,7 @@ export function listSaveSlots(): Array<{ slotId: string; summary: SaveSlotSummar
         worldTimeSec: env.state.worldTimeSec,
         isAuto: slotId === AUTOSAVE_SLOT_ID,
       },
+      issue: null,
     };
   });
 }
@@ -127,35 +128,55 @@ export function exportStateAsJson(state: GameState, label: string): string {
   return JSON.stringify(envelope, null, 2);
 }
 
+/** Différencie une ancienne version d'un fichier corrompu, sans rien modifier. */
+function describeSaveIssue(rawText: string): string | null {
+  try {
+    const parsed = JSON.parse(rawText) as unknown;
+    if (
+      isRecord(parsed) &&
+      parsed.app === 'val-vert-ii' &&
+      typeof parsed.version === 'number' &&
+      parsed.version !== SAVE_VERSION
+    ) {
+      return `Sauvegarde de la version ${parsed.version} : cette version n'est plus prise en charge (attendu ${SAVE_VERSION}). Aucune migration automatique.`;
+    }
+    if (!isValidSaveEnvelope(parsed)) {
+      return 'Fichier incompatible : ce document ne contient pas une sauvegarde valide de Val Vert II.';
+    }
+    return null;
+  } catch {
+    return 'Lecture impossible : le fichier JSON sélectionné est invalide ou corrompu.';
+  }
+}
+
+/** Message à afficher avant de charger un slot ; null si le slot est valide. */
+export function getSlotLoadError(slotId: string): string | null {
+  try {
+    const raw = localStorage.getItem(SLOT_PREFIX + slotId);
+    if (!raw) return null;
+    return describeSaveIssue(raw);
+  } catch {
+    return 'Lecture du stockage impossible.';
+  }
+}
+
 export function parseImportedSaveJson(rawText: string): { ok: true; envelope: SaveEnvelope } | { ok: false; error: string } {
   if (rawText.length > 4_000_000) {
     return { ok: false, error: 'Fichier trop volumineux (4 Mo maximum).' };
   }
-  try {
-    const parsed = JSON.parse(rawText) as unknown;
-    if (!isValidSaveEnvelope(parsed)) {
-      return {
-        ok: false,
-        error: 'Fichier incompatible : ce document ne contient pas une sauvegarde valide de Val Vert II.',
-      };
-    }
-    return { ok: true, envelope: normalizeEnvelope(parsed) };
-  } catch {
-    return {
-      ok: false,
-      error: 'Lecture impossible : le fichier JSON sélectionné est invalide ou corrompu.',
-    };
-  }
+  const error = describeSaveIssue(rawText);
+  if (error) return { ok: false, error };
+  const parsed = JSON.parse(rawText) as SaveEnvelope;
+  return { ok: true, envelope: normalizeEnvelope(parsed) };
 }
 
-/** Les sauvegardes du format 2 sans appel entrant restent lisibles. */
+/** Seul l'appel entrant absent est normalisé ; la graine doit être présente. */
 function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
   return {
     ...envelope,
     state: {
       ...envelope.state,
       incomingCall: envelope.state.incomingCall ?? null,
-      rngSeed: envelope.state.rngSeed ?? 0x2f6e2b1,
     },
   };
 }
@@ -227,7 +248,7 @@ function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   const st = value.state;
   if (!isRecord(st)) return false;
   if (!isNum(st.worldTimeSec, 0, 86399)) return false;
-  if (st.rngSeed != null && !isNum(st.rngSeed, 0, 0xffffffff)) return false;
+  if (!isNum(st.rngSeed, 0, 0xffffffff)) return false;
   if (typeof st.activeProtagonist !== 'string' || !PROTAGONISTS_IDS.includes(st.activeProtagonist)) return false;
   if (st.season != null && !['spring', 'summer', 'autumn', 'winter'].includes(String(st.season))) return false;
   const characters = st.characters;
