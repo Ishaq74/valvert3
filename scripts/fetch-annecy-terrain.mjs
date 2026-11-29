@@ -249,28 +249,46 @@ async function run() {
   for (let i = 0; i < grid.samplePoints.length; i += MAX_POINTS_PER_REQUEST) {
     batches.push(grid.samplePoints.slice(i, i + MAX_POINTS_PER_REQUEST));
   }
-  let lastRequestAt = 0;
   let received = 0;
   let noData = 0;
+  let completedBatches = 0;
+  let nextBatchIndex = 0;
+  let nextRequestStart = Date.now();
+  const workerCount = Math.min(4, batches.length);
 
-  for (let batchIndex = 0; batchIndex < batches.length; batchIndex++) {
-    const remaining = MIN_REQUEST_INTERVAL_MS - (Date.now() - lastRequestAt);
-    if (remaining > 0) await delay(remaining);
-    const batch = batches[batchIndex];
-    const values = await fetchElevationBatch(batch, batchIndex + 1);
-    lastRequestAt = Date.now();
+  const worker = async () => {
+    while (true) {
+      const batchIndex = nextBatchIndex++;
+      if (batchIndex >= batches.length) return;
 
-    for (let i = 0; i < batch.length; i++) {
-      const value = values[i];
-      heights[batch[i].index] = value;
-      if (value === NO_DATA) noData++;
-      else received++;
+      // Four requests may be in flight, but their start times remain at least
+      // 220 ms apart (4.55 req/s), below the IGN public-service ceiling.
+      const now = Date.now();
+      const scheduledStart = Math.max(now, nextRequestStart);
+      nextRequestStart = scheduledStart + MIN_REQUEST_INTERVAL_MS;
+      const waitMs = scheduledStart - Date.now();
+      if (waitMs > 0) await delay(waitMs);
+
+      const batch = batches[batchIndex];
+      const values = await fetchElevationBatch(batch, batchIndex + 1);
+
+      for (let i = 0; i < batch.length; i++) {
+        const value = values[i];
+        heights[batch[i].index] = value;
+        if (value === NO_DATA) noData++;
+        else received++;
+      }
+
+      completedBatches++;
+      if (completedBatches % 10 === 0 || completedBatches === batches.length) {
+        console.log(
+          `  lots ${completedBatches}/${batches.length} — ${received} altitudes valides, ${noData} sans donnée.`,
+        );
+      }
     }
+  };
 
-    console.log(
-      `  lot ${batchIndex + 1}/${batches.length} — ${received} altitudes valides, ${noData} sans donnée.`,
-    );
-  }
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   const header = {
     schemaVersion: 1,
