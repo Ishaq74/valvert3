@@ -12,6 +12,11 @@ import {
   rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
 import { buildBuildingTiles, buildOverviewMeshes } from '../scripts/bake-annecy-tiles.mjs';
+import {
+  createCityCollisionIndex,
+  findCityWalkStart,
+  isCityPositionBlocked,
+} from '../src/engine/cityNavigation';
 
 const square = {
   type: 'Polygon',
@@ -148,6 +153,44 @@ test('BD TOPO 3.5 toponymy graphies become sector labels', () => {
     labels: { sectors: Array<{ text: string }> };
   };
   assert.ok(city.labels.sectors.some((label) => label.text === 'Bois des Prés'));
+});
+
+test('city walk collision respects municipal border, buildings and courtyards', () => {
+  const city = {
+    frame: { bounds: { minX: 0, maxX: 100, minZ: 0, maxZ: 100 } },
+    boundary: {
+      type: 'Polygon',
+      coordinates: [[[0, 0], [100, 0], [100, 100], [0, 100], [0, 0]]],
+    },
+    features: {
+      buildings: [{
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [[20, 20], [60, 20], [60, 60], [20, 60], [20, 20]],
+            [[35, 35], [45, 35], [45, 45], [35, 45], [35, 35]],
+          ],
+        },
+      }],
+      waterAreas: [{
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[70, 70], [90, 70], [90, 90], [70, 90], [70, 70]]],
+        },
+      }],
+      roads: [{
+        geometry: { type: 'LineString', coordinates: [[5, 50], [95, 50]] },
+      }],
+    },
+  };
+  const collision = createCityCollisionIndex(city, 10);
+  assert.equal(isCityPositionBlocked(collision, 25, 25), true);
+  assert.equal(isCityPositionBlocked(collision, 40, 40), false, 'courtyard hole remains walkable');
+  assert.equal(isCityPositionBlocked(collision, 80, 80), true, 'water surface is blocked');
+  assert.equal(isCityPositionBlocked(collision, 105, 50), true, 'commune edge is respected');
+  const start = findCityWalkStart(city, collision);
+  assert.ok(start[0] >= 0 && start[0] <= 100);
+  assert.ok(!isCityPositionBlocked(collision, start[0], start[1], 0));
 });
 
 test('terrain grid marks only in-boundary cells for altitude sampling', () => {
