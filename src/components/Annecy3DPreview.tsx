@@ -29,7 +29,9 @@ interface CityManifest {
   schemaVersion: number;
   tileSizeM: number;
   frame: CityData['frame'];
-  overviewFiles: Partial<Record<'terrain' | 'roads' | 'buildings' | 'boundary', string>>;
+  overviewFiles: Partial<
+    Record<'terrain' | 'roads' | 'buildings' | 'boundary' | 'water' | 'vegetation' | 'waterways', string>
+  >;
   tiles: TileManifest[];
 }
 
@@ -281,6 +283,9 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       'roads-overview': new THREE.LineBasicMaterial({ color: 0xc9a879, transparent: true, opacity: 0.72 }),
       'buildings-overview': new THREE.LineBasicMaterial({ color: 0x4f5656, transparent: true, opacity: 0.68 }),
       'boundary-overview': new THREE.LineBasicMaterial({ color: 0xf2d6a5, transparent: true, opacity: 0.96 }),
+      'water-overview': new THREE.MeshStandardMaterial({ color: 0x397f9d, roughness: 0.55, metalness: 0.05, transparent: true, opacity: 0.9 }),
+      'vegetation-overview': new THREE.MeshStandardMaterial({ color: 0x507d50, roughness: 1, metalness: 0, transparent: true, opacity: 0.85 }),
+      'waterways-overview': new THREE.LineBasicMaterial({ color: 0x73c2df, transparent: true, opacity: 0.9 }),
     };
     const loadedTiles = new Map<string, THREE.Group>();
     const pendingTiles = new Set<string>();
@@ -470,8 +475,11 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
           const payload = await fetchMesh(`/data/annecy-tiles/${file}`);
           const geometry = geometryFromPayload(payload);
           let object: THREE.Object3D;
-          if (kind === 'terrain') {
-            object = new THREE.Mesh(geometry, materials.terrain);
+          if (kind === 'terrain' || kind === 'water' || kind === 'vegetation') {
+            object = new THREE.Mesh(
+              geometry,
+              materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`],
+            );
           } else {
             object = new THREE.LineSegments(
               geometry,
