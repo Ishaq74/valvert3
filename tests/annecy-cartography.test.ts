@@ -9,6 +9,7 @@ import {
 import {
   createTerrainGrid,
   fromLambert93,
+  rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
 import { buildBuildingTiles } from '../scripts/bake-annecy-tiles.mjs';
 
@@ -166,6 +167,21 @@ test('terrain grid marks only in-boundary cells for altitude sampling', () => {
   assert.ok(grid.samplePoints.length > 0);
   assert.equal(grid.validMask.length, 9);
   assert.ok(grid.samplePoints.every((point) => point.index >= 0 && point.index < 9));
+});
+
+test('scanline terrain mask preserves holes in the municipal polygon', () => {
+  const polygonWithHole = {
+    type: 'Polygon',
+    coordinates: [
+      [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]],
+      [[5, 5], [15, 5], [15, 15], [5, 15], [5, 5]],
+    ],
+  };
+  const mask = rasterizeBoundaryMask(polygonWithHole, 0, 0, 3, 3, 10);
+  assert.equal(mask.length, 9);
+  assert.equal(mask[0], 1);
+  assert.equal(mask[4], 0);
+  assert.equal(mask[8], 1);
 });
 
 test('building baker extrudes the real footprint and keeps roof faces upward', () => {
