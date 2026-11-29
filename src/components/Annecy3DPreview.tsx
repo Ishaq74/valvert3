@@ -197,22 +197,31 @@ function makeLabelSprite(label: CityLabel, y: number): THREE.Sprite {
   });
   const sprite = new THREE.Sprite(material);
   sprite.position.set(label.x, y, label.z);
+  sprite.material.rotation = -(label.angle ?? 0);
   const isSector = label.kind === 'sector';
   sprite.scale.set(isSector ? 190 : 130, isSector ? 35 : 24, 1);
   sprite.renderOrder = 20;
   return sprite;
 }
 
-function disposeObject(object: THREE.Object3D): void {
+function disposeObject(object: THREE.Object3D, disposeMaterials = false): void {
   object.traverse((child) => {
-    if (!(child instanceof THREE.Mesh || child instanceof THREE.LineSegments)) return;
-    child.geometry.dispose();
-    const materials = Array.isArray(child.material) ? child.material : [child.material];
-    materials.forEach((material) => {
-      const map = (material as THREE.Material & { map?: THREE.Texture }).map;
-      map?.dispose();
-      material.dispose();
-    });
+    if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
+      child.geometry.dispose();
+      if (disposeMaterials) {
+        const materials = Array.isArray(child.material) ? child.material : [child.material];
+        materials.forEach((material) => {
+          const map = (material as THREE.Material & { map?: THREE.Texture }).map;
+          map?.dispose();
+          material.dispose();
+        });
+      }
+      return;
+    }
+    if (child instanceof THREE.Sprite && disposeMaterials) {
+      child.material.map?.dispose();
+      child.material.dispose();
+    }
   });
 }
 
@@ -276,7 +285,8 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     const loadedTiles = new Map<string, THREE.Group>();
     const pendingTiles = new Set<string>();
     const activeLabels = new Map<string, THREE.Sprite>();
-    let controlsTarget = new THREE.Vector3();
+    let controlsTarget = new THREE.Vector3(1e9, 0, 1e9);
+    let lastCameraDistance = -1;
     let currentManifest: CityManifest | null = null;
     let terrain: TerrainData | null = null;
 
@@ -382,7 +392,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       for (const [id, sprite] of activeLabels) {
         if (next.has(id)) continue;
         labelGroup.remove(sprite);
-        disposeObject(sprite);
+        disposeObject(sprite, true);
         activeLabels.delete(id);
       }
       for (const [id, label] of next) {
@@ -402,9 +412,12 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       renderer.render(scene, camera);
       if (performance.now() - updateTimer > 450) {
         updateTimer = performance.now();
+        const cameraDistance = camera.position.distanceTo(controls.target);
         const moved = controls.target.distanceToSquared(controlsTarget) > 2500;
-        if (moved || loadedTiles.size === 0) {
+        const zoomed = Math.abs(cameraDistance - lastCameraDistance) > 250;
+        if (moved || zoomed || loadedTiles.size === 0) {
           controlsTarget.copy(controls.target);
+          lastCameraDistance = cameraDistance;
           updateDetailTiles();
           updateLabels();
         }
@@ -489,7 +502,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       resizeObserver.disconnect();
       controls.dispose();
       for (const group of loadedTiles.values()) disposeObject(group);
-      for (const sprite of activeLabels.values()) disposeObject(sprite);
+      for (const sprite of activeLabels.values()) disposeObject(sprite, true);
       disposeObject(overviewGroup);
       disposeObject(detailGroup);
       disposeObject(labelGroup);
