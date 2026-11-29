@@ -11,16 +11,16 @@ const SOURCES = [
 ];
 const outDir = path.resolve('public/data/baked');
 const COLORS = {
-  Water: 0x0064ff,
-  'Parks & Grass': 0x4ea45b,
-  'Terrain Forest': 0x408b4e,
-  'Terrain Managed Green': 0x6cba70,
-  'Terrain Agriculture': 0xcdbf68,
-  'Urban / Built-up Land': 0xc4c4be,
-  'Paths & Trails': 0x8a8a8a,
-  Roads: 0x1e1e1e,
-  'Courts, Tracks & Solar': 0xb9a26a,
-  'Pools & Fountains': 0x0064ff,
+  Water: 0x467fb0,
+  'Parks & Grass': 0x5c9258,
+  'Terrain Forest': 0x476f4b,
+  'Terrain Managed Green': 0x78a06e,
+  'Terrain Agriculture': 0xb9ae7a,
+  'Urban / Built-up Land': 0xc0beb4,
+  'Paths & Trails': 0xb8b09f,
+  Roads: 0x45464c,
+  'Courts, Tracks & Solar': 0xa99975,
+  'Pools & Fountains': 0x467fb0,
 };
 const SKIP = new Set(['Buildings', 'Land', 'Base']); // bâtiments et terrain déjà générés par le moteur
 const LODS = [
