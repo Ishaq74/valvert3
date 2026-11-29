@@ -140,6 +140,42 @@ jobs:
           }, null, 2));
           NODE
 
+      - name: Build playable application
+        run: pnpm build
+
+      - name: Install Chromium smoke-test runner
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+
+      - name: Launch Vite preview
+        run: |
+          pnpm preview --host 127.0.0.1 --port 4173 > /tmp/valvert-preview.log 2>&1 &
+          echo $! > /tmp/valvert-preview.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/valvert-preview.log
+          exit 1
+
+      - name: Test full Annecy game world in headless Chromium
+        run: node scripts/annecy-browser-smoke.mjs
+        env:
+          ANNECY_SMOKE_URL: http://127.0.0.1:4173
+          ANNECY_SMOKE_OUTPUT: artifacts/annecy-browser
+
+      - name: Upload visual smoke-test captures and frame metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-browser-visual-smoke
+          path: artifacts/annecy-browser/**
+          retention-days: 7
+          if-no-files-found: warn
+
       - name: Upload city cartography snapshot
         uses: actions/upload-artifact@v4
         with:
