@@ -16,7 +16,8 @@
     "prepare:world": "node scripts/build-world.mjs",
     "fetch:annecy": "node scripts/fetch-annecy-bdtopo.mjs",
     "fetch:annecy:terrain": "node scripts/fetch-annecy-terrain.mjs",
-    "bake:annecy": "node scripts/bake-annecy-tiles.mjs"
+    "bake:annecy": "node scripts/bake-annecy-tiles.mjs",
+    "cartography:annecy": "pnpm fetch:annecy && pnpm fetch:annecy:terrain && pnpm bake:annecy"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
