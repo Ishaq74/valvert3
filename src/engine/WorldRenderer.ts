@@ -104,6 +104,7 @@ export class WorldRenderer {
   private lastDevLabelsMs = 0;
   private lastDevLabelsX = Infinity;
   private lastDevLabelsZ = Infinity;
+  private lastDevLabelFlags = '';
 
   private vx = 0;
   private vz = 0;
@@ -835,24 +836,23 @@ export class WorldRenderer {
 
     const focusX = this.devState.freeFly ? this.flyPos.x : pose.x;
     const focusZ = this.devState.freeFly ? this.flyPos.z : pose.z;
+    const streetLabelsEnabled = this.devState.panelOpen && this.devState.showStreetNames;
+    const sectorLabelsEnabled = this.devState.panelOpen && this.devState.showSectorNames;
+    const labelFlags = `${streetLabelsEnabled ? 1 : 0}:${sectorLabelsEnabled ? 1 : 0}`;
     if (
       this.world.updateDevLabels &&
       now - this.lastDevLabelsMs > 420 &&
       (
         Math.abs(focusX - this.lastDevLabelsX) > 18 ||
         Math.abs(focusZ - this.lastDevLabelsZ) > 18 ||
-        this.devState.panelOpen
+        labelFlags !== this.lastDevLabelFlags
       )
     ) {
       this.lastDevLabelsMs = now;
       this.lastDevLabelsX = focusX;
       this.lastDevLabelsZ = focusZ;
-      this.world.updateDevLabels(
-        focusX,
-        focusZ,
-        this.devState.panelOpen && this.devState.showStreetNames,
-        this.devState.panelOpen && this.devState.showSectorNames,
-      );
+      this.lastDevLabelFlags = labelFlags;
+      this.world.updateDevLabels(focusX, focusZ, streetLabelsEnabled, sectorLabelsEnabled);
     }
     this.updateAtmosphere(pose.scene, season, focusX, focusZ, dt);
 
