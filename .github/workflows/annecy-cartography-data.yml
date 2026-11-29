@@ -57,10 +57,15 @@ jobs:
             counts: city.source.counts,
             streetLabels: city.labels.streets.length,
             sectorLabels: city.labels.sectors.length,
+            osmExtras: city.osmExtras?.length ?? 0,
+            osmKinds: Object.fromEntries([...new Set((city.osmExtras ?? []).map((item) => item.kind))].map((kind) => [kind, city.osmExtras.filter((item) => item.kind === kind).length])),
             candidatesFetched: city.source.candidatesFetched,
             rejectedOutside: city.source.candidatesRejectedOutside,
           }, null, 2));
           NODE
+
+      - name: Validate real Annecy pedestrian routing
+        run: pnpm validate:annecy-navigation
 
       - name: Upload vector-only snapshot
         uses: actions/upload-artifact@v4
