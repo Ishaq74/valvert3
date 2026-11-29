@@ -56,6 +56,14 @@ annecy-city.json (schemaVersion: 2) expose :
 
 annecy-terrain.bin commence par le magic VVTERRA1, suivi de la longueur et du JSON d’en-tête, du masque d’appartenance à la commune et des altitudes float32 row-major. Le manifeste JSON décrit les dimensions et le repère.
 
+## Inspection en mode développeur
+
+Le panneau développeur comporte désormais « Inspecter la carte complète d’Annecy ». Il charge le paquet local `/data/annecy-city.json` et dessine le contour administratif, le réseau viaire, l’eau, les zones végétalisées, ainsi que deux couches indépendantes :
+- **Noms des rues** : labels issus de la BAN/BD TOPO ;
+- **Secteurs et lieux-dits** : labels issus de la classe Toponymie, des lieux-dits et des communes déléguées.
+
+Cette vue est une carte de contrôle 2D de l’emprise entière. Elle sert à vérifier l’extraction et les labels avant l’intégration des mêmes couches comme sprites/labels 3D géoréférencés dans le monde jouable. Le fichier cartographique est local et ignoré par git ; exécuter `pnpm fetch:annecy` après checkout de la branche pour l’obtenir.
+
 ## Automatisation
 
 Le workflow Annecy cartography data extraction lance les deux commandes sur la branche de cartographie, contrôle que les routes et bâtiments existent, vérifie la superficie et exige au moins 95 % de couverture altimétrique. Les paquets sont conservés comme artefact GitHub de courte durée ; les données massives ne sont pas ajoutées directement au dépôt source.
@@ -86,6 +94,6 @@ La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel atten
 
 - La disponibilité complète des classes et de l’altimétrie doit être mesurée par une extraction réelle ; le code seul ne prouve pas la couverture.
 - Le filtrage d’intersection utilise un échantillonnage des segments ; le clipping précis de chaque objet viendra avec le tuilage.
-- Les labels sont pré-calculés mais pas encore affichés dans la scène 3D.
+- Les labels sont visibles dans la carte de contrôle 2D du mode développeur ; leur projection en labels 3D dans la scène jouable reste à intégrer après le basculement du repère mondial.
 - La géométrie est projetée métriquement mais reste une représentation de données, pas encore les meshes optimisés finaux.
 - Le monde jouable world.json reste inchangé tant que terrain, routes, bâtiments et gameplay ne sont pas validés ensemble.
