@@ -221,6 +221,38 @@ function featureId(feature, properties) {
 }
 
 function localLabelAnchor(geometry) {
+  if (!geometry) return null;
+  if (geometry.type === 'Point') {
+    return { x: geometry.coordinates[0], z: geometry.coordinates[1], angle: 0 };
+  }
+
+  if (geometry.type === 'Polygon' || geometry.type === 'MultiPolygon') {
+    const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    let best = null;
+    let bestArea = -1;
+    for (const polygon of polygons) {
+      const ring = polygon?.[0];
+      if (!ring || ring.length < 4) continue;
+      let twiceArea = 0;
+      let cx = 0;
+      let cy = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        const cross = a[0] * b[1] - b[0] * a[1];
+        twiceArea += cross;
+        cx += (a[0] + b[0]) * cross;
+        cy += (a[1] + b[1]) * cross;
+      }
+      const area = Math.abs(twiceArea) / 2;
+      if (area > bestArea && Math.abs(twiceArea) > 1e-8) {
+        bestArea = area;
+        best = { x: cx / (3 * twiceArea), z: cy / (3 * twiceArea), angle: 0 };
+      }
+    }
+    if (best) return best;
+  }
+
   const paths = geometryPaths(geometry).filter((path) => path?.length >= 2);
   let best = null;
   let bestLength = -1;
