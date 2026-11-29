@@ -83,6 +83,7 @@ export interface WorldData {
   bounds?: WorldBounds;
   farPlane?: number;
   fogDensity?: number;
+  maxAltitude?: number;
   storyAnchors?: WorldStoryAnchors;
   npcPatrols?: Record<string, Array<[number, number]>>;
   furniture?: WorldFurniture[];
@@ -165,8 +166,14 @@ export function clampFlyPosition(
   maxAltitude = 240,
 ): { x: number; y: number; z: number } {
   const half = ((world.hw - 1) / 2) * world.km;
-  const cx = Math.max(-half, Math.min(half, x));
-  const cz = Math.max(-half, Math.min(half, z));
+  const bounds = world.bounds;
+  const cx = bounds
+    ? Math.max(bounds.minX, Math.min(bounds.maxX, x))
+    : Math.max(-half, Math.min(half, x));
+  const cz = bounds
+    ? Math.max(bounds.minZ, Math.min(bounds.maxZ, z))
+    : Math.max(-half, Math.min(half, z));
   const ground = groundHeightAt(world, sceneId, cx, cz);
-  return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, maxAltitude)), z: cz };
+  const ceiling = world.maxAltitude ?? maxAltitude;
+  return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, ceiling)), z: cz };
 }
