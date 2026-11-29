@@ -37,20 +37,6 @@ test('les deux secteurs importés (Vieille ville / Val Vert) sont décodables', 
       assert.ok(D[key][0] >= -half && D[key][0] <= half);
       assert.ok(D[key][1] >= -half && D[key][1] <= half);
     }
-
-    if (id === 'merged') {
-      const mask = Buffer.from(D.M, 'base64');
-      const rr = D.R;
-      const cell = (hw - 1) / rr;
-      const blocked = (gx: number, gy: number) => {
-        const i = Math.floor((gx + half) / cell);
-        const j = Math.floor((gy + half) / cell);
-        const bit = j * rr + i;
-        return (mask[bit >> 3] >> (7 - (bit & 7))) & 1;
-      };
-      assert.equal(blocked(0, 12), 0, 'la Rue de Loverchy doit rester traversable à la jointure');
-      assert.equal(blocked(-30, 46), 0, 'la rue doit être continue côté vieille ville');
-    }
   }
 });
 

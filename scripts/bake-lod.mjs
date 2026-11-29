@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { computeSeamShift, frameMetadata } from './world-frame.mjs';
 
 const SCALE = 646 / 160; // 4,0375 m / mm
 const SECTORS = [
@@ -28,23 +29,9 @@ const LODS = [
   { name: 'lod2', cell: 3.6, cap: 10000 },
 ];
 
-// Même alignment de datum que merge-sectors.mjs : les exports Mini Skyline
-// n'ont pas la même origine altimétrique.
-function computeSeamShift() {
-  const readH = (file) => {
-    const D = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const hw = D.hw ?? 161;
-    const b = Buffer.from(D.H, 'base64');
-    return { hw, h: (i, j) => (b[j * hw + i] / 15) * D.kv };
-  };
-  const a = readH(path.resolve('public/data/sectors/oldtown.json'));
-  const b = readH(path.resolve('public/data/sectors/valvert.json'));
-  const deltas = [];
-  for (let j = 26; j <= 133; j++) deltas.push(a.h(a.hw - 2, j) - b.h(1, j));
-  deltas.sort((x, y) => x - y);
-  return deltas[Math.floor(deltas.length / 2)] || 0;
-}
-const HEIGHT_SHIFTS = { oldtown: 0, valvert: computeSeamShift() };
+// Même correction de datum que merge-sectors.mjs, calculée dans world-frame.mjs.
+const seamShift = computeSeamShift();
+const HEIGHT_SHIFTS = { oldtown: 0, valvert: seamShift };
 
 async function parseObj(file) {
   const coords = [];
@@ -282,7 +269,7 @@ function bakeBuildings(surveyFile, offsetX, lod, heightShift = 0) {
 
 const outDir = path.resolve('public/data/baked');
 fs.mkdirSync(outDir, { recursive: true });
-const manifest = { version: 1, scale: SCALE, sectors: {} };
+const manifest = { version: 1, scale: SCALE, frame: frameMetadata(seamShift), sectors: {} };
 
 const parsed = [];
 for (const sector of SECTORS) {

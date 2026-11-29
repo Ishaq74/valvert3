@@ -1,8 +1,9 @@
-// Fusionne les deux secteurs en un seul monde continu, avec la Rue de Loverchy
-// qui traverse la jointure. Sortie : public/data/sectors/merged.json
+// Construit un seul monde continu à partir des deux apports de données.
+// Repère et correction de datum : scripts/world-frame.mjs. Sortie : merged.json
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { computeSeamShift, decodeHeightGrid, frameMetadata } from './world-frame.mjs';
 
 const dir = path.resolve('public/data/sectors');
 const self = fileURLToPath(import.meta.url);
@@ -10,6 +11,7 @@ const latestSource = Math.max(
   fs.statSync(path.join(dir, 'oldtown.json')).mtimeMs,
   fs.statSync(path.join(dir, 'valvert.json')).mtimeMs,
   fs.statSync(self).mtimeMs,
+  fs.statSync(path.resolve(path.dirname(self), 'world-frame.mjs')).mtimeMs,
 );
 if (fs.existsSync(path.join(dir, 'merged.json')) && fs.statSync(path.join(dir, 'merged.json')).mtimeMs >= latestSource) {
   console.log('merged: inchangé (cache)');
@@ -27,13 +29,7 @@ const CELL = (HW - 1) / RR; // 0,5 unité de grille
 const STEP = 2;
 const GW = Math.floor((HW - 1) / STEP) + 1;
 
-const decodeH = (D) => {
-  const hw = D.hw ?? 161;
-  const bytes = Buffer.from(D.H, 'base64');
-  const out = new Float32Array(hw * hw);
-  for (let i = 0; i < out.length; i++) out[i] = (bytes[i] / 15) * KV;
-  return out;
-};
+const decodeH = (D) => decodeHeightGrid(D).heights;
 const decodeMask = (D) => {
   const rr = D.R;
   const bytes = Buffer.from(D.M, 'base64');
@@ -45,17 +41,9 @@ const decodeMask = (D) => {
 const height = new Float32Array(HW * HW).fill(Number.NaN);
 const mask = new Uint8Array(RR * RR);
 
-// Les deux exports ont des datums altimétriques différents : on aligne le Val Vert
-// sur la Vieille ville le long de la couture avant de fusionner.
-const hwSource = oldTown.hw ?? 161;
-const oldH = decodeH(oldTown);
-const valH = decodeH(valVert);
-const seamDeltas = [];
-for (let j = 26; j <= 133; j++) {
-  seamDeltas.push(oldH[j * hwSource + (hwSource - 2)] - valH[j * hwSource + 1]);
-}
-seamDeltas.sort((a, b) => a - b);
-const seamShift = seamDeltas[Math.floor(seamDeltas.length / 2)] || 0;
+// Les deux exports ont des datums altimétriques différents : le décalage est
+// calculé une seule fois pour tous les outils dans scripts/world-frame.mjs.
+const seamShift = computeSeamShift();
 
 const place = (D, offX, offY, heightShift = 0) => {
   const srcH = decodeH(D);
@@ -82,33 +70,6 @@ place(oldTown, -80, 0); // Vieille ville à l'ouest
 place(valVert, 80, 0, seamShift); // Val Vert à l'est, recentré sur le datum de la vieille ville
 console.log(`seam datum shift: ${seamShift.toFixed(2)} m`);
 
-// Rue de Loverchy : polyline en coordonnées de grille centrées.
-const connector = [
-  [-46, 68],
-  [-30, 46],
-  [-12, 24],
-  [0, 12],
-  [18, 6],
-  [42, 4],
-];
-const distToSegment = (px, py, ax, ay, bx, by) => {
-  const dx = bx - ax, dy = by - ay;
-  const l2 = dx * dx + dy * dy || 1;
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
-  return Math.hypot(px - (ax + dx * t), py - (ay + dy * t));
-};
-for (let j = 0; j < RR; j++) for (let i = 0; i < RR; i++) {
-  const gx = -CENTER + (i + 0.5) * CELL;
-  const gy = -CENTER + (j + 0.5) * CELL;
-  let near = false;
-  for (let k = 0; k + 1 < connector.length; k++) {
-    if (distToSegment(gx, gy, ...connector[k], ...connector[k + 1]) < 6) {
-      near = true;
-      break;
-    }
-  }
-  if (near) mask[j * RR + i] = 0;
-}
 // Bord du monde infranchissable (anneau filtré comme composante trop grande).
 for (let j = 0; j < RR; j++) for (let i = 0; i < RR; i++) {
   if (i < 8 || j < 8 || i >= RR - 8 || j >= RR - 8) mask[j * RR + i] = 1;
@@ -276,8 +237,8 @@ const merged = {
   schoolDoor: offsetPoint(valVert.door, 80),
   wp,
   adj,
-  connector,
+  frame: frameMetadata(seamShift),
 };
 
 fs.writeFileSync(path.join(dir, 'merged.json'), JSON.stringify(merged));
-console.log(`merged: ${HW}x${HW} heightmap, ${RR}x${RR} mask, ${B.length / 9} building tris, ${TR.length / 3} trees, road ${connector.length} pts`);
+console.log(`merged: ${HW}x${HW} heightmap, ${RR}x${RR} mask, ${B.length / 9} building tris, ${TR.length / 3} trees, datum ${seamShift.toFixed(2)} m`);

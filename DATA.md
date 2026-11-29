@@ -21,9 +21,11 @@ Supprimés comme inutiles au jeu : l'archive ZIP redondante (`export_archive.zip
 `public/data/sectors/*.json` sont les **secteurs générés**, prêts pour le moteur :
 - `oldtown.json` (Vieille ville seule) ;
 - `valvert.json` (Val Vert seul) ;
-- `merged.json` (**monde continu** : Vieille ville à l'ouest, Val Vert à l'est, Rue de Loverchy en travers de la jointure). C'est le monde chargé par défaut.
+- `merged.json` (**monde continu** : Vieille ville à l'ouest, Val Vert à l'est, sans rue artificielle). C'est le monde chargé par défaut.
 
 Ne jamais éditer ces fichiers à la main.
+
+Le champ `frame`, présent dans `merged.json` et dans `public/data/baked/manifest.json`, documente le repère commun : CRS EPSG:4326 par convention, bbox exacte du Val Vert, bbox introuvable pour la vieille ville (assemblage approximatif assumé, jamais présenté comme une mesure) et décalage altimétrique médian corrigé comme une erreur de référence. Les deux OBJ citent des attributions Mini Skyline (OSM/ODbL, Mapterhorn, Overture, IGN BD TOPO) mais aucun manifeste n'identifie leur référence verticale : les deux systèmes exacts ne peuvent pas être nommés. C'est pourquoi l'écart médian de 24,65 m est corrigé sur Val Vert comme erreur de datum, jamais conservé comme relief réel. Voir `docs/research/oldtown-georeferencing.md`. Aucun ruban de rue n'est généré : la collision n'est plus effacée artificiellement à la jointure.
 
 ## Origine et licence
 

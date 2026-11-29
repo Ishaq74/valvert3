@@ -31,7 +31,6 @@ export interface RawSurveyData {
   km?: number;
   kv?: number;
   hw?: number;
-  connector?: Array<[number, number]>;
 }
 
 export interface BenchSpot {
@@ -319,46 +318,6 @@ export async function loadSeynodWorld(url = '/data/seynod-survey.json'): Promise
     } catch {
       // Le rendu procédural reste le fallback si les chunks sont absents.
     }
-  }
-
-  // Rue de Loverchy : ruban de chaussée reliant les deux secteurs (monde fusionné).
-  if (D.connector && D.connector.length >= 2) {
-    const roadPos: number[] = [];
-    const roadIdx: number[] = [];
-    const halfWidth = 3.2;
-    const pts = D.connector.map(([gx, gy]) => ({
-      x: gx * KM,
-      z: -gy * KM,
-    }));
-    for (let i = 0; i < pts.length; i++) {
-      const prev = pts[Math.max(0, i - 1)];
-      const next = pts[Math.min(pts.length - 1, i + 1)];
-      const dx = next.x - prev.x;
-      const dz = next.z - prev.z;
-      const len = Math.hypot(dx, dz) || 1;
-      const nx = -dz / len;
-      const nz = dx / len;
-      const p = pts[i];
-      for (const side of [-1, 1]) {
-        const x = p.x + nx * halfWidth * side;
-        const z = p.z + nz * halfWidth * side;
-        roadPos.push(x, getHeight(x, z) + 0.05, z);
-      }
-      if (i > 0) {
-        const a = (i - 1) * 2;
-        const b = i * 2;
-        roadIdx.push(a, a + 1, b, a + 1, b + 1, b);
-      }
-    }
-    const roadGeo = new THREE.BufferGeometry();
-    roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
-    roadGeo.setIndex(roadIdx);
-    roadGeo.computeVertexNormals();
-    const roadMat = new THREE.MeshLambertMaterial({ color: 0x30363d, side: THREE.DoubleSide });
-    const roadMesh = new THREE.Mesh(roadGeo, roadMat);
-    freezeStatic(roadMesh);
-    exteriorGroup.add(roadMesh);
-    disposables.push(roadGeo, roadMat);
   }
 
   // 2. Bâtiments réels de Seynod : regroupement par bâtiment connexe (Union-Find),
