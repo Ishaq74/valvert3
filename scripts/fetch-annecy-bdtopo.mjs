@@ -693,7 +693,7 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
 
     const [eastLocal, northLocal] = toLambert93(lon, lat);
     const tagsForOutput = {};
-    for (const key of ['name', 'ref', 'lit', 'material', 'colour', 'operator', 'shelter', 'seats', 'height', 'genus', 'species', 'leaf_type', 'leaf_cycle']) {
+    for (const key of ['name', 'ref', 'lit', 'material', 'colour', 'operator', 'shelter', 'seats', 'height', 'direction', 'genus', 'species', 'leaf_type', 'leaf_cycle']) {
       const value = tags[key];
       if (typeof value === 'string' && value.trim()) tagsForOutput[key] = value.trim();
     }
