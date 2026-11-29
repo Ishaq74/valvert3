@@ -65,6 +65,8 @@ export class WorldRenderer {
     flySpeed: 18,
     timePaused: false,
     timeScale: 12,
+    showStreetNames: false,
+    showSectorNames: false,
   };
   private flyPos = new THREE.Vector3(0, 12, 0);
   private flyYaw = 0;
@@ -99,6 +101,9 @@ export class WorldRenderer {
   private lastLodMs = 0;
   private activeRenderedScene: SceneId = 'exterior';
   private snapCameraNextFrame = true;
+  private lastDevLabelsMs = 0;
+  private lastDevLabelsX = Infinity;
+  private lastDevLabelsZ = Infinity;
 
   private vx = 0;
   private vz = 0;
@@ -153,9 +158,10 @@ export class WorldRenderer {
       initialSettings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      600,
+      this.world.farPlane ?? 600,
     );
     this.camera.rotation.order = 'YXZ';
+    this.camera.updateProjectionMatrix();
 
     this.sky = createTwilightSky();
     this.horizon = createDistantHorizon();
@@ -829,6 +835,25 @@ export class WorldRenderer {
 
     const focusX = this.devState.freeFly ? this.flyPos.x : pose.x;
     const focusZ = this.devState.freeFly ? this.flyPos.z : pose.z;
+    if (
+      this.world.updateDevLabels &&
+      now - this.lastDevLabelsMs > 420 &&
+      (
+        Math.abs(focusX - this.lastDevLabelsX) > 18 ||
+        Math.abs(focusZ - this.lastDevLabelsZ) > 18 ||
+        this.devState.panelOpen
+      )
+    ) {
+      this.lastDevLabelsMs = now;
+      this.lastDevLabelsX = focusX;
+      this.lastDevLabelsZ = focusZ;
+      this.world.updateDevLabels(
+        focusX,
+        focusZ,
+        this.devState.panelOpen && this.devState.showStreetNames,
+        this.devState.panelOpen && this.devState.showSectorNames,
+      );
+    }
     this.updateAtmosphere(pose.scene, season, focusX, focusZ, dt);
 
     (['karim', 'prof', 'pere'] as ProtagonistId[]).forEach((pid) => {
@@ -990,7 +1015,7 @@ export class WorldRenderer {
     this.scene.background = atmo.horizonColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(atmo.horizonColor);
-      this.scene.fog.density = atmo.fogDensity;
+      this.scene.fog.density = this.world.fogDensity ?? atmo.fogDensity;
     }
 
     this.hemi.color.copy(atmo.hemiSkyColor);
