@@ -30,6 +30,8 @@ export interface DoorAnchor {
   exitX: number;
   exitZ: number;
   exitYaw: number;
+  buildingId?: string;
+  addressLabel?: string;
 }
 
 export interface BenchSpot {
@@ -71,6 +73,9 @@ export interface WorldStoryAnchors {
   karim: { x: number; z: number; yaw: number };
   pere: { x: number; z: number; yaw: number };
   prof: { x: number; z: number; yaw: number };
+  karimHome?: { x: number; z: number; yaw: number };
+  claireHome?: { x: number; z: number; yaw: number };
+  school?: { x: number; z: number; yaw: number };
   garnier: { x: number; z: number; yaw: number };
   yanis: { x: number; z: number; yaw: number };
   marc: { x: number; z: number; yaw: number };
@@ -101,8 +106,12 @@ export interface WorldData {
   isBlocked: (x: number, z: number) => boolean;
   benches: BenchSpot[];
   lamps: Array<{ x: number; y: number; z: number }>;
+  /** Home of Karim / family at 9 rue du Val Vert. */
   aptDoor: DoorAnchor;
+  /** Lycée Gabriel Fauré main entrance at 2 avenue du Rhône. */
   schoolDoor: DoorAnchor;
+  /** Separate Claire home at 5 rue du Val Vert. */
+  claireHomeDoor?: DoorAnchor;
   startPos: { x: number; z: number; yaw: number };
   waypoints: Array<[number, number]>;
   adj: number[][];
