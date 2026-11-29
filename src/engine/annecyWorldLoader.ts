@@ -671,7 +671,11 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     }
     return false;
   };
-  const graph = buildPedestrianNetwork(city.features.roads, { sampleSpacingM: 18, snapDistanceM: 8 });
+  const graph = buildPedestrianNetwork(city.features.roads, {
+    sampleSpacingM: 18,
+    snapDistanceM: 8,
+    isBlocked: (x, z, radius = .18) => isCityPositionBlocked(collision, x, z, radius),
+  });
   const safeAt = (x: number, z: number, maxDistance = 250): CityPoint => {
     let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
     for (const p of graph.points) {
