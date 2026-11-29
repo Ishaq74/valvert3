@@ -6,7 +6,7 @@ Le monde cible est la commune nouvelle d’Annecy, code INSEE **74010**. Elle re
 
 ## Sources retenues et vérifiées
 
-- **IGN BD TOPO V3 via Géoplateforme WFS**, édition 3.5. Le catalogue expose les classes BDTOPO_V3:commune, batiment, troncon_de_route, voie_nommee, zone_de_vegetation, surface_hydrographique, troncon_hydrographique, lieu_dit_non_habite, zone_d_activite_ou_d_interet, commune_associee_ou_deleguee et toponymie_lieux_nommes.
+- **IGN BD TOPO V3 via Géoplateforme WFS**, édition 3.5. Le pipeline interroge notamment BDTOPO_V3:commune, batiment, troncon_de_route, voie_nommee, zone_de_vegetation, surface_hydrographique, troncon_hydrographique, zone_d_activite_ou_d_interet, commune_associee_ou_deleguee et la classe BDTOPO_V3:toponymie. Les lieux-dits non habités relèvent de BDTOPO_V3_DIFF:lieu_dit_non_habite.
 - **IGN Géoplateforme — API de calcul altimétrique**, ressource ign_rge_alti_wld, utilisée pour produire une grille de terrain à partir de coordonnées échantillonnées.
 - **Admin Express COG** comme référence indépendante à comparer avec la frontière BD TOPO avant validation finale.
 - **OpenStreetMap** peut compléter les noms et détails absents, mais seulement après contrôle des droits et des obligations ODbL.
@@ -22,7 +22,7 @@ Le script scripts/fetch-annecy-bdtopo.mjs :
 3. télécharge les classes WFS par pagination de 1 000 objets ;
 4. interroge les couches dans la boîte englobante géographique de la commune, puis filtre les objets par intersection avec la limite communale (pas uniquement par inclusion des sommets) ;
 5. reprojette le tout dans un repère local métrique commun (X vers l’est, Z vers le sud) ;
-6. conserve les largeurs et classes de routes, les noms de voie, et les hauteurs/usages de bâtiments lorsqu’ils sont disponibles ;
+6. conserve les noms BAN et collaboratifs des voies, les largeurs/nombres de voies et attributs de circulation disponibles ;\n7. conserve les toponymes à partir de graphie_du_toponyme et les caractéristiques de nature/classe ;\n8. conserve les hauteurs, niveaux et altitudes de sol/toiture des bâtiments lorsqu’ils sont disponibles ;
 7. prépare les labels de rues et de secteurs pour le panneau développeur ;
 8. écrit public/data/annecy-city.json sans écraser world.json.
 
@@ -67,7 +67,7 @@ La branche ne bascule pas encore le jeu sur ces données. Le moteur actuel atten
 1. Contrôler l’extraction sur la commune entière : compteurs, doublons, géométries invalides, trous, couverture altimétrique et comparaison Admin Express.
 2. Transformer la grille MNT en tuiles terrain multi-LOD avec normales calculées, limites propres et chargement spatial.
 3. Construire les rubans de route à partir des polylignes réelles et de largeur, segmenter les classes de route, assembler les intersections et ajouter trottoirs / passages piétons quand les sources le permettent.
-4. Extruder chaque empreinte de bâtiment indépendamment, avec altitude de base et hauteur source ; ne pas fusionner arbitrairement les îlots en boîtes.
+4. Extruder chaque empreinte de bâtiment indépendamment, avec altitude de base ; la hauteur est calculée depuis z_max_toit - z_min_sol lorsqu'ils sont disponibles, puis depuis l'attribut hauteur ou le nombre d'étages. Les hauteurs reconstruites sont marquées estimées et ne sont pas confondues avec les mesures ; ne pas fusionner arbitrairement les îlots en boîtes.
 5. Migrer bounds, collisions, streaming, minimap, spawn, portes, NPC, pathfinding et sauvegardes vers EPSG:2154 local.
 6. Brancher les couches développeur : noms des rues, secteurs/toponymes, limites administratives, identifiants source, classes de route et diagnostic de terrain.
 7. Capturer des vues aériennes et au niveau de la rue dans les six secteurs, puis mesurer les FPS sur le matériel cible.
