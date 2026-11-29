@@ -351,9 +351,14 @@ function pedestrianRoadAllowed(road: PedestrianRoadFeature): boolean {
  */
 export function buildPedestrianNetwork(
   roads: PedestrianRoadFeature[],
-  options: { sampleSpacingM?: number; snapDistanceM?: number } = {},
+  options: {
+    sampleSpacingM?: number;
+    snapDistanceM?: number;
+    isBlocked?: (x: number, z: number, radius?: number) => boolean;
+  } = {},
 ): PedestrianNetwork {
   const sampleSpacing = Math.max(8, Math.min(40, options.sampleSpacingM ?? 20));
+  const isBlocked = options.isBlocked ?? (() => false);
   const snapDistance = Math.max(2, Math.min(20, options.snapDistanceM ?? 8));
   const nodeCellSize = snapDistance;
   const intersectionCellSize = 100;
@@ -398,6 +403,16 @@ export function buildPedestrianNetwork(
     const pa = points[a], pb = points[b];
     const distance = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
     if (distance < 0.1 || distance > sampleSpacing * 1.65) return;
+    // Refuse an edge if any point along it crosses a building, water or the
+    // municipal border. Checking intermediate points avoids long diagonal
+    // shortcuts through obstacles between two otherwise safe samples.
+    for (const t of [0.25, 0.5, 0.75]) {
+      if (isBlocked(
+        pa[0] + (pb[0] - pa[0]) * t,
+        pa[1] + (pb[1] - pa[1]) * t,
+        0.18,
+      )) return;
+    }
     const current = adjacency[a].get(b);
     if (current === undefined || distance < current) {
       adjacency[a].set(b, distance);
@@ -523,7 +538,13 @@ export function buildPedestrianNetwork(
       const divisions = Math.max(1, Math.ceil(length / sampleSpacing));
       for (let division = 0; division <= divisions; division++) {
         const t = division / divisions;
-        const node = nodeFor(ax + (bx - ax) * t, az + (bz - az) * t);
+        const x = ax + (bx - ax) * t;
+        const z = az + (bz - az) * t;
+        if (isBlocked(x, z, 0.18)) {
+          previous = -1;
+          continue;
+        }
+        const node = nodeFor(x, z);
         if (previous >= 0) link(previous, node);
         previous = node;
       }
