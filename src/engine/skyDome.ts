@@ -90,6 +90,9 @@ export function createTwilightSky(): SkySystem {
     uTopColor: { value: new THREE.Color(0x28436e) },
     uMidColor: { value: new THREE.Color(0x886b82) },
     uHorizonColor: { value: new THREE.Color(0xeda776) },
+    // Teinte d'atmosphère sous l'horizon : le ciel ne doit pas devenir orange uni
+    // quand la caméra regarde au-delà des bords du relevé.
+    uBelowColor: { value: new THREE.Color(0x63736a) },
     uCloudTint: { value: new THREE.Color(1.0, 0.76, 0.54) },
     uSunDir: { value: new THREE.Vector3(-0.7, 0.16, -0.68).normalize() },
     uSunIntensity: { value: 0.9 },
@@ -115,6 +118,7 @@ export function createTwilightSky(): SkySystem {
       uniform vec3 uTopColor;
       uniform vec3 uMidColor;
       uniform vec3 uHorizonColor;
+      uniform vec3 uBelowColor;
       uniform vec3 uCloudTint;
       uniform vec3 uSunDir;
       uniform float uSunIntensity;
@@ -125,9 +129,13 @@ export function createTwilightSky(): SkySystem {
 
       void main() {
         vec3 dir = normalize(vWorldDir);
-        float h = clamp(dir.y, 0.0, 1.0);
+        float elevation = dir.y;
+        float h = clamp(elevation, 0.0, 1.0);
         vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.27, h));
         col = mix(col, uTopColor, smoothstep(0.22, 0.82, h));
+        // Sous la ligne d'horizon, mélanger vers une teinte de sol atmosphérique
+        // plutôt que d'étendre artificiellement l'orange du coucher de soleil.
+        col = mix(uBelowColor, col, smoothstep(-0.42, 0.025, elevation));
 
         float sunDot = max(dot(dir, uSunDir), 0.0);
         float halo = pow(sunDot, 10.0) * 0.42 * uSunIntensity;
@@ -163,50 +171,10 @@ export function createTwilightSky(): SkySystem {
   group.add(skyMesh);
   disposables.push(skyGeo, skyMat);
 
-  const buildRidge = (
-    radius: number,
-    heightBase: number,
-    amp: number,
-    phase: number,
-    colorHex: number,
-    order: number,
-  ) => {
-    const segs = 64;
-    const ridgeGeo = new THREE.CylinderGeometry(radius, radius, 54, segs, 1, true);
-    const posAttr = ridgeGeo.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      const y = posAttr.getY(i);
-      if (y > 0) {
-        const x = posAttr.getX(i);
-        const z = posAttr.getZ(i);
-        const ang = Math.atan2(z, x);
-        const ridge =
-          Math.sin(ang * 3.0 + phase) * amp +
-          Math.sin(ang * 7.0 - phase * 1.8) * (amp * 0.48) +
-          Math.cos(ang * 13.0 + phase * 0.5) * (amp * 0.22);
-        posAttr.setY(i, heightBase + ridge);
-      } else {
-        posAttr.setY(i, -28);
-      }
-    }
-    ridgeGeo.computeVertexNormals();
-    const ridgeMat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      side: THREE.BackSide,
-      depthWrite: false,
-      fog: false,
-    });
-    const ridgeMesh = new THREE.Mesh(ridgeGeo, ridgeMat);
-    ridgeMesh.frustumCulled = false;
-    ridgeMesh.renderOrder = order;
-    group.add(ridgeMesh);
-    disposables.push(ridgeGeo, ridgeMat);
-    return ridgeMat;
-  };
-
-  const farRidgeMat = buildRidge(325, 19, 13, 0.2, 0x6b6782, 51);
-  const nearRidgeMat = buildRidge(295, 9, 8.5, 1.7, 0x3b4056, 52);
-
+  // Les deux anciens cylindres concentriques ont été retirés : ils produisaient
+  // des bandes plates violettes/grises au-dessus de l'horizon réel d'Annecy.
+  // La silhouette géographique unique est fournie par createDistantHorizon().
+  
   const topNight = new THREE.Color(0x090f1d);
   const topTwi = new THREE.Color(0x1b2b4d);
   const topGold = new THREE.Color(0x284776);
@@ -304,20 +272,6 @@ export function createTwilightSky(): SkySystem {
       .lerp(targetDayHor, dayMix)
       .lerp(horNight, nightMix);
 
-    farRidgeMat.color
-      .copy(farTwi)
-      .lerp(farGold, goldenBand)
-      .lerp(farDay, dayMix)
-      .lerp(farSnow, solar.snowRidge * dayMix * 0.72)
-      .lerp(farNight, nightMix);
-
-    nearRidgeMat.color
-      .copy(nearTwi)
-      .lerp(nearGold, goldenBand)
-      .lerp(nearDay, dayMix)
-      .lerp(nearSnow, solar.snowRidge * dayMix * 0.45)
-      .lerp(nearNight, nightMix);
-
     uniforms.uSunIntensity.value = THREE.MathUtils.clamp((sunElev + 0.06) / 0.18, 0, 1);
     uniforms.uNightFactor.value = nightMix;
     uniforms.uCloudCoverage.value = season === 'summer' ? 0.34 : season === 'winter' ? 0.62 : 0.48;
@@ -341,6 +295,7 @@ export function createTwilightSky(): SkySystem {
       .copy(hemiGndGold)
       .lerp(season === 'winter' ? hemiGndWinter : hemiGndDay, dayMix)
       .lerp(hemiGndNight, nightMix);
+    uniforms.uBelowColor.value.copy(out.hemiGroundColor);
 
     out.hemiIntensity = THREE.MathUtils.lerp(1.36, 1.54, dayMix) * (1 - nightMix * 0.42);
     out.fogDensity = solar.haze * THREE.MathUtils.lerp(1.1, 0.82, dayMix) + nightMix * 0.001;
