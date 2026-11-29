@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local cartography extract; add only after data QA and asset-budget review.
+/public/data/annecy-city.json
