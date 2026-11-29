@@ -1,5 +1,5 @@
 import fs from 'node:fs/promises';
-import { chromium } from 'playwright';
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE_PATH ?? 'playwright');
 
 const baseUrl = process.env.ANNECY_SMOKE_URL ?? 'http://127.0.0.1:4173';
 const outputDir = process.env.ANNECY_SMOKE_OUTPUT ?? 'artifacts/annecy-browser';
