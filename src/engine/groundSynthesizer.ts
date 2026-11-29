@@ -243,6 +243,26 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
   const imgData = ctx.createImageData(SIZE, SIZE);
   const data = imgData.data;
 
+  // Le heightmap physique est bien plus grossier que la texture : on échantillonne
+  // les pentes une fois par bloc de 2×2 texels au lieu de refaire 3 hauteurs par pixel.
+  const HEIGHT_RES = SIZE / 2;
+  const sampledHeight = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledSlope = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  const sampledShade = new Float32Array(HEIGHT_RES * HEIGHT_RES);
+  for (let sy = 0; sy < HEIGHT_RES; sy++) {
+    const wz = ((sy + 0.5) / HEIGHT_RES) * WORLD_SPAN - WORLD_HALF;
+    for (let sx = 0; sx < HEIGHT_RES; sx++) {
+      const wx = ((sx + 0.5) / HEIGHT_RES) * WORLD_SPAN - WORLD_HALF;
+      const hC = input.getHeight(wx, wz);
+      const hR = input.getHeight(wx + 2.4, wz);
+      const hD = input.getHeight(wx, wz + 2.4);
+      const at = sy * HEIGHT_RES + sx;
+      sampledHeight[at] = hC;
+      sampledSlope[at] = Math.abs(hC - hR) + Math.abs(hC - hD);
+      sampledShade[at] = 1.0 + Math.max(-0.11, Math.min(0.11, (hC - hR) * 0.065 + (hC - hD) * 0.065));
+    }
+  }
+
   for (let py = 0; py < SIZE; py++) {
     const wz = (py / SIZE) * WORLD_SPAN - WORLD_HALF;
     const gy = Math.min(RR - 1, Math.max(0, Math.floor((py / SIZE) * RR)));
@@ -263,13 +283,11 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
       const nMid = valueNoise(wx * 0.19 + 17.3, wz * 0.19 - 9.1);
       const nFine = hash2d(px, py);
 
-      const hC = input.getHeight(wx, wz);
-      const hR = input.getHeight(wx + 2.4, wz);
-      const hD = input.getHeight(wx, wz + 2.4);
-      const slopeMag = Math.abs(hC - hR) + Math.abs(hC - hD);
-      const slopeShade = isWater
-        ? 1.0
-        : 1.0 + Math.max(-0.11, Math.min(0.11, (hC - hR) * 0.065 + (hC - hD) * 0.065));
+      const heightAt = Math.min(HEIGHT_RES - 1, Math.floor((py / SIZE) * HEIGHT_RES)) * HEIGHT_RES +
+        Math.min(HEIGHT_RES - 1, Math.floor((px / SIZE) * HEIGHT_RES));
+      const hC = sampledHeight[heightAt];
+      const slopeMag = sampledSlope[heightAt];
+      const slopeShade = isWater ? 1.0 : sampledShade[heightAt];
 
       let r: number;
       let g: number;
