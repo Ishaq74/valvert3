@@ -13,6 +13,7 @@ import {
 } from '../scripts/fetch-annecy-terrain.mjs';
 import { buildBuildingTiles, buildOverviewMeshes, buildRoadTiles } from '../scripts/bake-annecy-tiles.mjs';
 import {
+  buildPedestrianNetwork,
   createCityCollisionIndex,
   findCityWalkStart,
   isCityPositionBlocked,
@@ -153,6 +154,38 @@ test('BD TOPO 3.5 toponymy graphies become sector labels', () => {
     labels: { sectors: Array<{ text: string }> };
   };
   assert.ok(city.labels.sectors.some((label) => label.text === 'Bois des Prés'));
+});
+
+test('pedestrian graph welds intersecting roads and finds a walkable A-star route', () => {
+  const network = buildPedestrianNetwork([
+    {
+      id: 'horizontal',
+      nature: 'Rue résidentielle',
+      geometry: { type: 'LineString', coordinates: [[0, 0], [100, 0]] },
+    },
+    {
+      id: 'vertical',
+      nature: 'Rue résidentielle',
+      geometry: { type: 'LineString', coordinates: [[50, -50], [50, 50]] },
+    },
+    {
+      id: 'motorway',
+      nature: 'Route à caractère autoroutier',
+      geometry: { type: 'LineString', coordinates: [[0, 20], [100, 20]] },
+    },
+  ], { sampleSpacingM: 20, snapDistanceM: 8 });
+
+  const route = network.findPath([0, 0], [50, 50]);
+  assert.ok(route.length >= 4);
+  assert.equal(route[0], network.nearestNode(0, 0));
+  assert.equal(route[route.length - 1], network.nearestNode(50, 50));
+  for (let i = 1; i < route.length; i++) {
+    assert.ok(network.adjacency[route[i - 1]].includes(route[i]));
+    const a = network.points[route[i - 1]];
+    const b = network.points[route[i]];
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= 50);
+  }
+  assert.equal(network.findPath([0, 20], [100, 20]).length, 0, 'motorways are not pedestrian edges');
 });
 
 test('city walk collision respects municipal border, buildings and courtyards', () => {
