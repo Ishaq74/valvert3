@@ -1,0 +1,442 @@
+#!/usr/bin/env node
+/**
+ * Bake city-wide terrain patches and road ribbons into 500 m streaming tiles.
+ *
+ * Requires:
+ *   public/data/annecy-city.json
+ *   public/data/annecy-terrain.bin
+ *
+ * Output is a local runtime-ready tile set; no legacy world assets are overwritten.
+ */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const TILE_SIZE_M = 500;
+const MAGIC = 'VVTILE01';
+const NO_DATA = -99999;
+
+function parseTerrain(buffer) {
+  if (buffer.toString('ascii', 0, 8) !== 'VVTERRA1') {
+    throw new Error('Signature MNT invalide.');
+  }
+  const headerLength = buffer.readUInt32LE(8);
+  const headerStart = 12;
+  const headerEnd = headerStart + headerLength;
+  const header = JSON.parse(buffer.toString('utf8', headerStart, headerEnd));
+  const { width, height } = header.grid;
+  const maskLength = width * height;
+  const mask = new Uint8Array(maskLength);
+  mask.set(buffer.subarray(headerEnd, headerEnd + maskLength));
+  const rawHeightBytes = buffer.subarray(headerEnd + maskLength);
+  if (rawHeightBytes.length !== width * height * 4) {
+    throw new Error('Longueur de grille MNT incompatible avec son manifeste.');
+  }
+  const aligned = new ArrayBuffer(rawHeightBytes.length);
+  new Uint8Array(aligned).set(rawHeightBytes);
+  const heights = new Float32Array(aligned);
+  return { header, mask, heights };
+}
+
+function addVertex(mesh, x, y, z, nx = 0, ny = 1, nz = 0) {
+  mesh.positions.push(x, y, z);
+  mesh.normals.push(nx, ny, nz);
+  return mesh.positions.length / 3 - 1;
+}
+
+function addQuad(mesh, points) {
+  const ids = points.map((point) => addVertex(mesh, ...point));
+  mesh.indices.push(ids[0], ids[2], ids[1], ids[1], ids[2], ids[3]);
+}
+
+function clipSegment(a, b, bounds) {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  let t0 = 0;
+  let t1 = 1;
+  const p = [-dx, dx, -dz, dz];
+  const q = [
+    a[0] - bounds.minX,
+    bounds.maxX - a[0],
+    a[1] - bounds.minZ,
+    bounds.maxZ - a[1],
+  ];
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-10) {
+      if (q[i] < 0) return null;
+      continue;
+    }
+    const t = q[i] / p[i];
+    if (p[i] < 0) t0 = Math.max(t0, t);
+    else t1 = Math.min(t1, t);
+    if (t0 > t1) return null;
+  }
+  return [
+    [a[0] + dx * t0, a[1] + dz * t0],
+    [a[0] + dx * t1, a[1] + dz * t1],
+  ];
+}
+
+function sampleHeight(terrain, x, z) {
+  const { width, height, stepM, originX, originZ } = terrain.header.grid;
+  const fx = (x - originX) / stepM;
+  const fz = (z - originZ) / stepM;
+  if (fx < 0 || fz < 0 || fx > width - 1 || fz > height - 1) return null;
+  const c0 = Math.min(width - 1, Math.floor(fx));
+  const r0 = Math.min(height - 1, Math.floor(fz));
+  const c1 = Math.min(width - 1, c0 + 1);
+  const r1 = Math.min(height - 1, r0 + 1);
+  const at = (col, row) => row * width + col;
+  const samples = [
+    [at(c0, r0), 0],
+    [at(c1, r0), 1],
+    [at(c0, r1), 2],
+    [at(c1, r1), 3],
+  ];
+  const values = samples.map(([index]) =>
+    terrain.mask[index] === 1 && terrain.heights[index] > NO_DATA ? terrain.heights[index] : NaN,
+  );
+  if (values.every(Number.isFinite)) {
+    const tx = fx - c0;
+    const tz = fz - r0;
+    return (
+      values[0] * (1 - tx) * (1 - tz) +
+      values[1] * tx * (1 - tz) +
+      values[2] * (1 - tx) * tz +
+      values[3] * tx * tz
+    );
+  }
+
+  let best = null;
+  let bestDistance = Infinity;
+  for (let row = Math.max(0, r0 - 2); row <= Math.min(height - 1, r0 + 2); row++) {
+    for (let col = Math.max(0, c0 - 2); col <= Math.min(width - 1, c0 + 2); col++) {
+      const index = at(col, row);
+      const value = terrain.heights[index];
+      if (terrain.mask[index] !== 1 || !Number.isFinite(value) || value <= NO_DATA) continue;
+      const distance = (col - fx) ** 2 + (row - fz) ** 2;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = value;
+      }
+    }
+  }
+  return best;
+}
+
+function emptyMesh() {
+  return { positions: [], normals: [], indices: [] };
+}
+
+function roadWidth(road) {
+  const supplied = Number(road.widthM);
+  if (Number.isFinite(supplied) && supplied > 0) return Math.max(1.2, Math.min(36, supplied));
+  const nature = String(road.nature ?? '').toLowerCase();
+  if (nature.includes('autoroutier')) return 16;
+  if (nature.includes('2 chaussées')) return 13;
+  if (nature.includes('1 chaussée')) return 6.5;
+  if (nature.includes('rond-point')) return 8;
+  if (nature.includes('chemin')) return 3;
+  if (nature.includes('sentier')) return 1.5;
+  if (nature.includes('escalier')) return 1.4;
+  if (nature.includes('empierrée')) return 3;
+  return 4.5;
+}
+
+function linePaths(geometry) {
+  if (!geometry) return [];
+  switch (geometry.type) {
+    case 'LineString':
+      return [geometry.coordinates];
+    case 'MultiLineString':
+      return geometry.coordinates;
+    case 'GeometryCollection':
+      return geometry.geometries.flatMap(linePaths);
+    default:
+      return [];
+  }
+}
+
+function tileFor(x, z) {
+  return [Math.floor(x / TILE_SIZE_M), Math.floor(z / TILE_SIZE_M)];
+}
+
+function tileKey(tx, tz) {
+  return `${tx}_${tz}`;
+}
+
+function createTile(tiles, tx, tz) {
+  const key = tileKey(tx, tz);
+  if (!tiles.has(key)) {
+    tiles.set(key, {
+      x: tx,
+      z: tz,
+      terrain: emptyMesh(),
+      roads: emptyMesh(),
+      sidewalks: emptyMesh(),
+      roadFeatures: new Set(),
+      buildingFeatures: new Set(),
+    });
+  }
+  return tiles.get(key);
+}
+
+function buildTerrainTiles(terrain, tiles) {
+  const grid = terrain.header.grid;
+  const { width, height, stepM, originX, originZ } = grid;
+  const tileStartX = Math.floor(originX / TILE_SIZE_M);
+  const tileEndX = Math.floor((originX + (width - 1) * stepM) / TILE_SIZE_M);
+  const tileStartZ = Math.floor(originZ / TILE_SIZE_M);
+  const tileEndZ = Math.floor((originZ + (height - 1) * stepM) / TILE_SIZE_M);
+
+  for (let tz = tileStartZ; tz <= tileEndZ; tz++) {
+    for (let tx = tileStartX; tx <= tileEndX; tx++) {
+      const tile = createTile(tiles, tx, tz);
+      const xMin = tx * TILE_SIZE_M;
+      const xMax = (tx + 1) * TILE_SIZE_M;
+      const zMin = tz * TILE_SIZE_M;
+      const zMax = (tz + 1) * TILE_SIZE_M;
+      const cMin = Math.max(0, Math.ceil((xMin - originX) / stepM));
+      const cMax = Math.min(width - 1, Math.floor((xMax - originX) / stepM));
+      const rMin = Math.max(0, Math.ceil((zMin - originZ) / stepM));
+      const rMax = Math.min(height - 1, Math.floor((zMax - originZ) / stepM));
+      if (cMax <= cMin || rMax <= rMin) continue;
+
+      const localIndex = new Map();
+      for (let row = rMin; row <= rMax; row++) {
+        for (let col = cMin; col <= cMax; col++) {
+          const index = row * width + col;
+          if (terrain.mask[index] !== 1 || terrain.heights[index] <= NO_DATA) continue;
+          const x = originX + col * stepM;
+          const z = originZ + row * stepM;
+          const left = terrain.heights[row * width + Math.max(0, col - 1)];
+          const right = terrain.heights[row * width + Math.min(width - 1, col + 1)];
+          const up = terrain.heights[Math.max(0, row - 1) * width + col];
+          const down = terrain.heights[Math.min(height - 1, row + 1) * width + col];
+          const nxRaw = Number.isFinite(left) && Number.isFinite(right) ? -(right - left) / (2 * stepM) : 0;
+          const nzRaw = Number.isFinite(up) && Number.isFinite(down) ? -(down - up) / (2 * stepM) : 0;
+          const length = Math.hypot(nxRaw, 1, nzRaw);
+          const vertex = addVertex(
+            tile.terrain,
+            x,
+            terrain.heights[index],
+            z,
+            nxRaw / length,
+            1 / length,
+            nzRaw / length,
+          );
+          localIndex.set(`${col},${row}`, vertex);
+        }
+      }
+
+      for (let row = rMin; row < rMax; row++) {
+        for (let col = cMin; col < cMax; col++) {
+          const a = localIndex.get(`${col},${row}`);
+          const b = localIndex.get(`${col + 1},${row}`);
+          const c = localIndex.get(`${col},${row + 1}`);
+          const d = localIndex.get(`${col + 1},${row + 1}`);
+          if (a === undefined || b === undefined || c === undefined || d === undefined) continue;
+          tile.terrain.indices.push(a, c, b, b, c, d);
+        }
+      }
+    }
+  }
+}
+
+function buildRoadTiles(city, terrain, tiles) {
+  let roadSegments = 0;
+  let sidewalkSegments = 0;
+  let estimatedWidths = 0;
+
+  for (const road of city.features.roads ?? []) {
+    const width = roadWidth(road);
+    const suppliedWidth = Number(road.widthM);
+    if (!Number.isFinite(suppliedWidth) || suppliedWidth <= 0) estimatedWidths++;
+    const half = width / 2;
+    const isUrban = Number(road.urban) === 1;
+    const sidewalkWidth = isUrban ? 1.5 : 0;
+
+    for (const line of linePaths(road.geometry)) {
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1];
+        const b = line[i];
+        if (!a || !b) continue;
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const length = Math.hypot(dx, dz);
+        if (length < 0.1) continue;
+        const nx = -dz / length;
+        const nz = dx / length;
+        const pad = half + sidewalkWidth + 2;
+        const minTileX = Math.floor((Math.min(a[0], b[0]) - pad) / TILE_SIZE_M);
+        const maxTileX = Math.floor((Math.max(a[0], b[0]) + pad) / TILE_SIZE_M);
+        const minTileZ = Math.floor((Math.min(a[1], b[1]) - pad) / TILE_SIZE_M);
+        const maxTileZ = Math.floor((Math.max(a[1], b[1]) + pad) / TILE_SIZE_M);
+
+        for (let tz = minTileZ; tz <= maxTileZ; tz++) {
+          for (let tx = minTileX; tx <= maxTileX; tx++) {
+            const tile = createTile(tiles, tx, tz);
+            const clipped = clipSegment(a, b, {
+              minX: tx * TILE_SIZE_M - pad,
+              maxX: (tx + 1) * TILE_SIZE_M + pad,
+              minZ: tz * TILE_SIZE_M - pad,
+              maxZ: (tz + 1) * TILE_SIZE_M + pad,
+            });
+            if (!clipped) continue;
+            const [p0, p1] = clipped;
+            const y0 = sampleHeight(terrain, p0[0], p0[1]);
+            const y1 = sampleHeight(terrain, p1[0], p1[1]);
+            if (y0 === null || y1 === null) continue;
+            const lift = 0.06;
+            const asphalt = [
+              [p0[0] + nx * half, y0 + lift, p0[1] + nz * half, 0, 1, 0],
+              [p0[0] - nx * half, y0 + lift, p0[1] - nz * half, 0, 1, 0],
+              [p1[0] + nx * half, y1 + lift, p1[1] + nz * half, 0, 1, 0],
+              [p1[0] - nx * half, y1 + lift, p1[1] - nz * half, 0, 1, 0],
+            ];
+            addQuad(tile.roads, asphalt);
+            tile.roadFeatures.add(road.id);
+            roadSegments++;
+
+            if (isUrban) {
+              for (const side of [-1, 1]) {
+                const inner = half;
+                const outer = half + sidewalkWidth;
+                const pavement = [
+                  [p0[0] + nx * inner * side, y0 + lift + 0.025, p0[1] + nz * inner * side, 0, 1, 0],
+                  [p0[0] + nx * outer * side, y0 + lift + 0.025, p0[1] + nz * outer * side, 0, 1, 0],
+                  [p1[0] + nx * inner * side, y1 + lift + 0.025, p1[1] + nz * inner * side, 0, 1, 0],
+                  [p1[0] + nx * outer * side, y1 + lift + 0.025, p1[1] + nz * outer * side, 0, 1, 0],
+                ];
+                if (side === -1) pavement.reverse();
+                addQuad(tile.sidewalks, pavement);
+                sidewalkSegments++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return { roadSegments, sidewalkSegments, estimatedWidths };
+}
+
+function encodeMesh(mesh, metadata) {
+  const positions = new Float32Array(mesh.positions);
+  const normals = new Float32Array(mesh.normals);
+  const indices = new Uint32Array(mesh.indices);
+  const header = Buffer.from(
+    JSON.stringify({
+      schemaVersion: 1,
+      vertexCount: positions.length / 3,
+      indexCount: indices.length,
+      ...metadata,
+    }),
+    'utf8',
+  );
+  const positionBytes = Buffer.from(positions.buffer);
+  const normalBytes = Buffer.from(normals.buffer);
+  const indexBytes = Buffer.from(indices.buffer);
+  const output = Buffer.alloc(8 + 4 + header.length + positionBytes.length + normalBytes.length + indexBytes.length);
+  output.write(MAGIC, 0, 'ascii');
+  output.writeUInt32LE(header.length, 8);
+  let offset = 12;
+  header.copy(output, offset);
+  offset += header.length;
+  positionBytes.copy(output, offset);
+  offset += positionBytes.length;
+  normalBytes.copy(output, offset);
+  offset += normalBytes.length;
+  indexBytes.copy(output, offset);
+  return output;
+}
+
+async function run() {
+  const dataDir = path.resolve(process.cwd(), 'public/data');
+  const city = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-city.json'), 'utf8'));
+  const terrain = parseTerrain(await fs.readFile(path.join(dataDir, 'annecy-terrain.bin')));
+  const outputDir = path.join(dataDir, 'annecy-tiles');
+  await fs.rm(outputDir, { recursive: true, force: true });
+  await fs.mkdir(outputDir, { recursive: true });
+
+  const tiles = new Map();
+  buildTerrainTiles(terrain, tiles);
+  const roadStats = buildRoadTiles(city, terrain, tiles);
+  const manifest = {
+    schemaVersion: 1,
+    city: city.city,
+    tileSizeM: TILE_SIZE_M,
+    frame: city.frame,
+    terrainStepM: terrain.header.grid.stepM,
+    source: 'IGN BD TOPO V3 + IGN RGE ALTI',
+    tiles: [],
+    roadStats,
+  };
+
+  let terrainVertices = 0;
+  let terrainTriangles = 0;
+  let roadVertices = 0;
+  let roadTriangles = 0;
+  let sidewalkVertices = 0;
+  for (const tile of tiles.values()) {
+    const key = tileKey(tile.x, tile.z);
+    const files = {};
+    for (const kind of ['terrain', 'roads', 'sidewalks']) {
+      const mesh = tile[kind];
+      if (!mesh.indices.length) continue;
+      const file = `${kind}-${key}.bin`;
+      await fs.writeFile(
+        path.join(outputDir, file),
+        encodeMesh(mesh, { kind, tile: { x: tile.x, z: tile.z }, tileSizeM: TILE_SIZE_M }),
+      );
+      files[kind] = file;
+      if (kind === 'terrain') {
+        terrainVertices += mesh.positions.length / 3;
+        terrainTriangles += mesh.indices.length / 3;
+      } else if (kind === 'roads') {
+        roadVertices += mesh.positions.length / 3;
+        roadTriangles += mesh.indices.length / 3;
+      } else {
+        sidewalkVertices += mesh.positions.length / 3;
+      }
+    }
+    manifest.tiles.push({
+      id: key,
+      x: tile.x,
+      z: tile.z,
+      files,
+      roadFeatureCount: tile.roadFeatures.size,
+      counts: {
+        terrainVertices: tile.terrain.positions.length / 3,
+        terrainTriangles: tile.terrain.indices.length / 3,
+        roadVertices: tile.roads.positions.length / 3,
+        roadTriangles: tile.roads.indices.length / 3,
+        sidewalkVertices: tile.sidewalks.positions.length / 3,
+      },
+    });
+  }
+
+  manifest.quality = {
+    tileCount: manifest.tiles.length,
+    terrainVertices,
+    terrainTriangles,
+    roadVertices,
+    roadTriangles,
+    sidewalkVertices,
+    roadSegments: roadStats.roadSegments,
+    sidewalkSegments: roadStats.sidewalkSegments,
+    estimatedRoadWidths: roadStats.estimatedWidths,
+  };
+  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  console.log(
+    `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; trottoirs ${sidewalkVertices / 4} rubans segmentaires.`,
+  );
+  console.log(`Manifest : ${path.join(outputDir, 'manifest.json')}`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  run().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
