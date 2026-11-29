@@ -1,6 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  createCityCollisionIndex,
+  findCityWalkStart,
+  isCityPositionBlocked,
+  type CityCollisionData,
+  type CityCollisionIndex,
+} from '../engine/cityNavigation';
 
 interface CityLabel {
   id: string;
@@ -11,10 +18,7 @@ interface CityLabel {
   angle?: number;
 }
 
-interface CityData {
-  frame: {
-    bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
-  };
+interface CityData extends CityCollisionData {
   labels: { streets: CityLabel[]; sectors: CityLabel[] };
 }
 
@@ -236,6 +240,17 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
   const [status, setStatus] = useState('Chargement du terrain et des tuiles…');
   const [error, setError] = useState<string | null>(null);
   const [detailStatus, setDetailStatus] = useState('Détails proches : en attente');
+  const [walkMode, setWalkMode] = useState(false);
+  const [walkHint, setWalkHint] = useState('Exploration libre désactivée');
+  const walkModeRef = useRef(walkMode);
+  walkModeRef.current = walkMode;
+  const walkStateRef = useRef({ x: 0, z: 0, yaw: 0, pitch: -0.05 });
+  const heldKeysRef = useRef<Record<string, boolean>>({});
+  const collisionIndexRef = useRef<CityCollisionIndex | null>(null);
+  const terrainRef = useRef<TerrainData | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const controlsRef = useRef<OrbitControls | null>(null);
+  const rendererCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -258,6 +273,9 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 1, 100_000);
     const controls = new OrbitControls(camera, renderer.domElement);
+    controlsRef.current = controls;
+    cameraRef.current = camera;
+    rendererCanvasRef.current = renderer.domElement;
     controls.enableDamping = true;
     controls.dampingFactor = 0.075;
     controls.enablePan = true;
@@ -410,13 +428,47 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       }
     };
 
+    let lastWalkFrame = performance.now();
     const animate = () => {
       if (cancelled) return;
       raf = requestAnimationFrame(animate);
-      controls.update();
+      const now = performance.now();
+      const walkDt = Math.min(0.05, Math.max(0, (now - lastWalkFrame) / 1000));
+      lastWalkFrame = now;
+
+      if (walkModeRef.current && collisionIndexRef.current && terrainRef.current) {
+        const keys = heldKeysRef.current;
+        const forward = Number(Boolean(keys.KeyW || keys.ArrowUp)) - Number(Boolean(keys.KeyS || keys.ArrowDown));
+        const right = Number(Boolean(keys.KeyD || keys.ArrowRight)) - Number(Boolean(keys.KeyA || keys.ArrowLeft));
+        const length = Math.hypot(forward, right);
+        if (length > 0) {
+          const state = walkStateRef.current;
+          const speed = keys.ShiftLeft || keys.ShiftRight ? 9 : 4.2;
+          const cosYaw = Math.cos(state.yaw);
+          const sinYaw = Math.sin(state.yaw);
+          const dx = ((-sinYaw * forward) + (cosYaw * right)) / Math.max(1, length) * speed * walkDt;
+          const dz = ((-cosYaw * forward) - (sinYaw * right)) / Math.max(1, length) * speed * walkDt;
+          const index = collisionIndexRef.current;
+          if (!isCityPositionBlocked(index, state.x + dx, state.z, 0.42)) state.x += dx;
+          if (!isCityPositionBlocked(index, state.x, state.z + dz, 0.42)) state.z += dz;
+        }
+
+        const state = walkStateRef.current;
+        const eyeY = sampleTerrain(terrainRef.current, state.x, state.z) + 1.65;
+        camera.position.set(state.x, eyeY, state.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(state.pitch, state.yaw, 0);
+        controls.target.set(
+          state.x - Math.sin(state.yaw) * 20,
+          eyeY + Math.sin(state.pitch) * 20,
+          state.z - Math.cos(state.yaw) * 20,
+        );
+      } else {
+        controls.update();
+      }
       renderer.render(scene, camera);
-      if (performance.now() - updateTimer > 450) {
-        updateTimer = performance.now();
+      if (now - updateTimer > 450) {
+        updateTimer = now;
         const cameraDistance = camera.position.distanceTo(controls.target);
         const moved = controls.target.distanceToSquared(controlsTarget) > 2500;
         const zoomed = Math.abs(cameraDistance - lastCameraDistance) > 250;
@@ -457,6 +509,8 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
           terrainResponse.arrayBuffer(),
         ]);
         terrain = parseTerrain(terrainBuffer);
+        terrainRef.current = terrain;
+        collisionIndexRef.current = createCityCollisionIndex(city);
         currentManifest = manifest;
         const bounds = manifest.frame.bounds;
         const centerX = (bounds.minX + bounds.maxX) / 2;
@@ -499,6 +553,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
         if (!cancelled) {
           setError(cause instanceof Error ? cause.message : 'Chargement 3D impossible.');
           setStatus('Carte 3D indisponible');
+          setWalkMode(false);
         }
       }
     };
@@ -508,6 +563,18 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
       cancelled = true;
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      renderer.domElement.removeEventListener('mousemove', onMouseMove);
+      renderer.domElement.removeEventListener('click', onCanvasClick);
+      document.removeEventListener('pointerlockchange', onPointerLockChange);
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+      controlsRef.current = null;
+      cameraRef.current = null;
+      rendererCanvasRef.current = null;
+      collisionIndexRef.current = null;
+      terrainRef.current = null;
+      heldKeysRef.current = {};
       controls.dispose();
       for (const group of loadedTiles.values()) disposeObject(group);
       for (const sprite of activeLabels.values()) disposeObject(sprite, true);
@@ -521,13 +588,57 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
     };
   }, [city, showStreetNames, showSectorNames]);
 
+  useEffect(() => {
+    const controls = controlsRef.current;
+    const camera = cameraRef.current;
+    const terrain = terrainRef.current;
+    const collision = collisionIndexRef.current;
+    if (!controls || !camera) return;
+    controls.enabled = !walkMode;
+    heldKeysRef.current = {};
+    if (walkMode) {
+      if (!terrain || !collision) {
+        setWalkMode(false);
+        return;
+      }
+      try {
+        const [x, z] = findCityWalkStart(city, collision);
+        walkStateRef.current = { x, z, yaw: 0, pitch: -0.05 };
+        const y = sampleTerrain(terrain, x, z) + 1.65;
+        camera.position.set(x, y, z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(-0.05, 0, 0);
+        controls.target.set(x, y, z - 20);
+        setWalkHint('Marche : ZQSD/flèches · Maj courir · souris regarder · clique dans la vue pour capturer la souris');
+      } catch (cause) {
+        setWalkMode(false);
+        setWalkHint(cause instanceof Error ? cause.message : 'Aucun départ de promenade disponible.');
+      }
+    } else {
+      document.exitPointerLock?.();
+      const state = walkStateRef.current;
+      controls.target.set(state.x, sampleTerrain(terrainRef.current ?? {
+        width: 0, height: 0, stepM: 1, originX: 0, originZ: 0, mask: new Uint8Array(), heights: new Float32Array(),
+      }, state.x, state.z) + 1.65, state.z);
+      controls.update();
+      setWalkHint('Exploration libre désactivée');
+    }
+  }, [walkMode, city]);
+
   return (
     <div className="relative flex h-full min-h-[360px] flex-col overflow-hidden rounded-lg border border-[#e9eadf]/10 bg-[#101923]">
-      <div className="absolute left-2 top-2 z-10 rounded bg-[#0b1118]/90 px-2 py-1 text-[10px] text-[#dce6ee]">
-        {status}
+      <div className="absolute left-2 top-2 z-10 flex items-center gap-2 rounded bg-[#0b1118]/90 px-2 py-1 text-[10px] text-[#dce6ee]">
+        <span>{status}</span>
+        <button
+          type="button"
+          onClick={() => setWalkMode((active) => !active)}
+          className={`rounded px-2 py-0.5 font-semibold ${walkMode ? 'bg-[#6b4935] text-[#ffe2bf]' : 'bg-[#25445a] text-[#d0edff]'}`}
+        >
+          {walkMode ? 'Quitter la marche' : 'Explorer à pied'}
+        </button>
       </div>
       <div className="absolute right-2 top-2 z-10 rounded bg-[#0b1118]/90 px-2 py-1 text-[10px] text-[#aebdca]">
-        {detailStatus}
+        {walkMode ? walkHint : detailStatus}
       </div>
       <div ref={hostRef} className="min-h-0 flex-1" />
       {error && (
@@ -539,7 +650,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
         </div>
       )}
       <div className="border-t border-[#e9eadf]/10 px-3 py-1.5 text-[10px] text-[#8295a5]">
-        Clic gauche : orbiter · molette : zoom · clic droit : déplacer · les rues et secteurs sont des labels 3D géoréférencés.
+        {walkMode ? 'Mode marche : les empreintes des bâtiments, l’eau et le bord communal bloquent le déplacement.' : 'Clic gauche : orbiter · molette : zoom · clic droit : déplacer · Explorer à pied : déplacement WASD/les flèches.'}
       </div>
     </div>
   );
