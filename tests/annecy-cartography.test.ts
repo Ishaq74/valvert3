@@ -106,7 +106,12 @@ test('BD TOPO BAN fields produce named streets and measured road widths', () => 
       },
     }],
   };
-  const city = buildAnnecyCityPackage(annecyFixtureBoundary, fixture);
+  const city = buildAnnecyCityPackage(annecyFixtureBoundary, fixture) as unknown as {
+    features: {
+      roads: Array<{ name: string; widthM: number; lanes: number; urban: boolean }>;
+    };
+    labels: { streets: Array<{ text: string }> };
+  };
   assert.equal(city.features.roads[0].name, 'Rue des Tests');
   assert.equal(city.features.roads[0].widthM, 5.5);
   assert.equal(city.features.roads[0].lanes, 2);
