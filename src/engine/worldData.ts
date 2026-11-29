@@ -61,6 +61,7 @@ export interface WorldData {
   treeSpots?: TreeSpot[];
   treeMeshes?: TreeMeshes;
   bakedStreamer?: BakedStreamerView;
+  bakedActive: boolean;
 }
 
 export interface TerrainField {

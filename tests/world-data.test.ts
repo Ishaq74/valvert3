@@ -28,6 +28,7 @@ function stubWorld(): WorldData {
     getHeight: (x, z) => terrainHeightAt(field, x, z),
     isBlocked: () => false,
     benches: [],
+    bakedActive: false,
     lamps: [],
     aptDoor: door,
     schoolDoor: door,

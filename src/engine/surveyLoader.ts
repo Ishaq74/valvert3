@@ -1205,5 +1205,6 @@ export async function loadSeynodWorld(url = '/data/world.json'): Promise<SeynodW
     treeSpots,
     treeMeshes,
     bakedStreamer: bakedStreamer ?? undefined,
+    bakedActive: Boolean(bakedStreamer || bakedBuildings || baked),
   };
 }

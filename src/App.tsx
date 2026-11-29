@@ -77,6 +77,7 @@ export default function App() {
   const [devFps, setDevFps] = useState<number>(60);
   const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
   const [qualityState, setQualityState] = useState<QualityState | null>(null);
+  const [bakedActive, setBakedActive] = useState(false);
   const [perfVisible, setPerfVisible] = useState(false);
   const [engineInstance, setEngineInstance] = useState<NarrativeWorldEngine | null>(null);
 
@@ -147,6 +148,7 @@ export default function App() {
         const apartment = buildApartmentInterior();
         const classroom = buildClassroomInterior();
         worldRef.current = world;
+        setBakedActive(world.bakedActive);
         interiorsRef.current = { apartment, classroom };
 
         const savedAuto = loadFromSlot(AUTOSAVE_SLOT_ID);
@@ -701,7 +703,9 @@ export default function App() {
       )}
 
       {/* Budget d'image : indépendant du panneau de développement et du mode */}
-      {loadingState === 'ready' && perfVisible && <PerfOverlay stats={perfStats} quality={qualityState} />}
+      {loadingState === 'ready' && perfVisible && (
+        <PerfOverlay stats={perfStats} quality={qualityState} bakedActive={bakedActive} />
+      )}
 
       {/* Appel entrant */}
       {loadingState === 'ready' && incomingCall && engine && mode !== 'menu' && (
