@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, RefreshCw, MapPinned } from 'lucide-react';
+import { X, RefreshCw, MapPinned, Box, Map } from 'lucide-react';
+import { Annecy3DPreview } from './Annecy3DPreview';
 
 type Point2 = [number, number];
 
@@ -165,6 +166,7 @@ export const CartographyDebugPanel: React.FC<CartographyDebugPanelProps> = ({ on
   const [showStreetNames, setShowStreetNames] = useState(true);
   const [showSectorNames, setShowSectorNames] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('3d');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -364,6 +366,24 @@ export const CartographyDebugPanel: React.FC<CartographyDebugPanelProps> = ({ on
       </header>
 
       <div className="mb-2 flex flex-wrap items-center gap-3 border-y border-[#e9eadf]/10 py-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setViewMode('3d')}
+            className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors ${viewMode === '3d' ? 'bg-[#203448] text-[#c5e6ff]' : 'text-[#91a4b2] hover:bg-[#18232e]'}`}
+          >
+            <Box className="h-3 w-3" />
+            Vue 3D
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('2d')}
+            className={`flex items-center gap-1 rounded px-2 py-1 text-[10px] transition-colors ${viewMode === '2d' ? 'bg-[#203448] text-[#c5e6ff]' : 'text-[#91a4b2] hover:bg-[#18232e]'}`}
+          >
+            <Map className="h-3 w-3" />
+            Plan 2D
+          </button>
+        </div>
         <label className="flex cursor-pointer items-center gap-1.5 text-[#cbd6de]">
           <input
             type="checkbox"
@@ -401,11 +421,19 @@ export const CartographyDebugPanel: React.FC<CartographyDebugPanelProps> = ({ on
             </p>
           </div>
         )}
-        <canvas
-          ref={canvasRef}
-          className="h-full w-full"
-          style={{ display: city && !loading && !error ? 'block' : 'none' }}
-        />
+        {viewMode === '3d' && city && !loading && !error ? (
+          <Annecy3DPreview
+            city={city}
+            showStreetNames={showStreetNames}
+            showSectorNames={showSectorNames}
+          />
+        ) : (
+          <canvas
+            ref={canvasRef}
+            className="h-full w-full"
+            style={{ display: city && !loading && !error && viewMode === '2d' ? 'block' : 'none' }}
+          />
+        )}
       </div>
       <footer className="mt-2 text-[10px] text-[#8396a5]">
         Source : IGN · BD TOPO® / Géoplateforme. Les noms visibles ici servent au diagnostic ; ils ne sont pas encore des panneaux 3D dans le monde jouable.
