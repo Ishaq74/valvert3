@@ -17,14 +17,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: annecy-cartography-data-v2
+  group: annecy-cartography-data-v3
   cancel-in-progress: false
 
 jobs:
   extract:
     name: Extract IGN city layers and terrain
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -44,6 +44,31 @@ jobs:
 
       - name: Extract full Annecy BD TOPO
         run: pnpm fetch:annecy
+
+      - name: Report vector extraction coverage
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const city = JSON.parse(fs.readFileSync('public/data/annecy-city.json', 'utf8'));
+          console.log(JSON.stringify({
+            city: city.city,
+            areaKm2: city.areaKm2,
+            frame: city.frame,
+            counts: city.source.counts,
+            streetLabels: city.labels.streets.length,
+            sectorLabels: city.labels.sectors.length,
+            candidatesFetched: city.source.candidatesFetched,
+            rejectedOutside: city.source.candidatesRejectedOutside,
+          }, null, 2));
+          NODE
+
+      - name: Upload vector-only snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-vector-snapshot
+          path: public/data/annecy-city.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Sample IGN RGE ALTI at 10 m
         run: pnpm fetch:annecy:terrain
