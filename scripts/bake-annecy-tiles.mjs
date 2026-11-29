@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { ShapeUtils, Vector2 } from 'three';
 import { pathToFileURL } from 'node:url';
 
 const TILE_SIZE_M = 500;
@@ -174,6 +175,7 @@ function createTile(tiles, tx, tz) {
       terrain: emptyMesh(),
       roads: emptyMesh(),
       sidewalks: emptyMesh(),
+      buildings: emptyMesh(),
       roadFeatures: new Set(),
       buildingFeatures: new Set(),
     });
@@ -328,6 +330,182 @@ function buildRoadTiles(city, terrain, tiles) {
   return { roadSegments, sidewalkSegments, estimatedWidths };
 }
 
+
+function polygonRings(geometry) {
+  if (!geometry) return [];
+  if (geometry.type === 'Polygon') return [geometry.coordinates];
+  if (geometry.type === 'MultiPolygon') return geometry.coordinates;
+  if (geometry.type === 'GeometryCollection') return geometry.geometries.flatMap(polygonRings);
+  return [];
+}
+
+function openRing(ring) {
+  if (!Array.isArray(ring)) return [];
+  const points = ring.map((point) => [Number(point[0]), Number(point[1])]);
+  if (
+    points.length > 1 &&
+    Math.abs(points[0][0] - points[points.length - 1][0]) < 1e-7 &&
+    Math.abs(points[0][1] - points[points.length - 1][1]) < 1e-7
+  ) {
+    points.pop();
+  }
+  return points.filter((point) => point.every(Number.isFinite));
+}
+
+function signedRingArea(points) {
+  let area = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  return area / 2;
+}
+
+function polygonCentroid(points) {
+  let twiceArea = 0;
+  let x = 0;
+  let z = 0;
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const cross = a[0] * b[1] - b[0] * a[1];
+    twiceArea += cross;
+    x += (a[0] + b[0]) * cross;
+    z += (a[1] + b[1]) * cross;
+  }
+  if (Math.abs(twiceArea) < 1e-8) {
+    return [
+      points.reduce((sum, point) => sum + point[0], 0) / points.length,
+      points.reduce((sum, point) => sum + point[1], 0) / points.length,
+    ];
+  }
+  return [x / (3 * twiceArea), z / (3 * twiceArea)];
+}
+
+function addRoofTriangle(mesh, a, b, c, roofY) {
+  const ids = [
+    addVertex(mesh, a[0], roofY, a[1], 0, 1, 0),
+    addVertex(mesh, b[0], roofY, b[1], 0, 1, 0),
+    addVertex(mesh, c[0], roofY, c[1], 0, 1, 0),
+  ];
+  mesh.indices.push(ids[0], ids[1], ids[2]);
+}
+
+function addBuildingWall(mesh, a, b, baseY, roofY, normal, orientation) {
+  const aBottom = [a[0], baseY, a[1]];
+  const aTop = [a[0], roofY, a[1]];
+  const bBottom = [b[0], baseY, b[1]];
+  const bTop = [b[0], roofY, b[1]];
+  const points =
+    orientation > 0
+      ? [aBottom, aTop, bTop, bBottom]
+      : [bBottom, bTop, aTop, aBottom];
+  const ids = points.map((point) => addVertex(mesh, ...point, normal[0], 0, normal[1]));
+  mesh.indices.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
+}
+
+function buildingHeightM(building) {
+  const measured = Number(building.heightM);
+  if (Number.isFinite(measured) && measured >= 2.5 && measured <= 150) {
+    return { value: measured, estimated: false };
+  }
+  const floors = Number(building.floorCount);
+  if (Number.isFinite(floors) && floors >= 1 && floors <= 45) {
+    return { value: Math.max(3, Math.min(135, floors * 3.05)), estimated: true };
+  }
+  return { value: 6, estimated: true };
+}
+
+/** Bake each building footprint independently; no mask-cell rectangle merging. */
+function buildBuildingTiles(city, terrain, tiles) {
+  const statistics = {
+    buildingParts: 0,
+    measuredHeights: 0,
+    estimatedHeights: 0,
+    roofTriangles: 0,
+    wallTriangles: 0,
+    skippedFootprints: 0,
+  };
+
+  for (const building of city.features.buildings ?? []) {
+    const polygons = polygonRings(building.geometry);
+    if (!polygons.length) {
+      statistics.skippedFootprints++;
+      continue;
+    }
+
+    const heightInfo = buildingHeightM(building);
+    if (heightInfo.estimated) statistics.estimatedHeights++;
+    else statistics.measuredHeights++;
+
+    for (const polygon of polygons) {
+      const outer = openRing(polygon?.[0]);
+      const holes = (polygon ?? []).slice(1).map(openRing).filter((ring) => ring.length >= 3);
+      if (outer.length < 3 || Math.abs(signedRingArea(outer)) < 0.1) {
+        statistics.skippedFootprints++;
+        continue;
+      }
+
+      const [cx, cz] = polygonCentroid(outer);
+      const baseY = sampleHeight(terrain, cx, cz);
+      if (baseY === null) {
+        statistics.skippedFootprints++;
+        continue;
+      }
+
+      const roofY = baseY + heightInfo.value;
+      const tileCoords = tileFor(cx, cz);
+      const tile = createTile(tiles, tileCoords[0], tileCoords[1]);
+      const mesh = tile.buildings;
+
+      // ShapeUtils/Earcut triangulates concave footprints and courtyard holes.
+      const contour = outer.map(([x, z]) => new Vector2(x, z));
+      const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
+      const allPoints = [...outer, ...holes.flat()];
+      let roofFaces = [];
+      try {
+        roofFaces = ShapeUtils.triangulateShape(contour, holeContours);
+      } catch {
+        statistics.skippedFootprints++;
+        continue;
+      }
+      for (const face of roofFaces) {
+        const a = allPoints[face[0]];
+        const b = allPoints[face[1]];
+        const c = allPoints[face[2]];
+        if (a && b && c) {
+          addRoofTriangle(mesh, a, b, c, roofY);
+          statistics.roofTriangles++;
+        }
+      }
+
+      // Outer walls face outward; courtyard walls face into the courtyard.
+      [outer, ...holes].forEach((ring, ringIndex) => {
+        const area = signedRingArea(ring);
+        const orientation =
+          ringIndex === 0
+            ? area >= 0 ? 1 : -1
+            : area <= 0 ? 1 : -1;
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i];
+          const b = ring[(i + 1) % ring.length];
+          const dx = b[0] - a[0];
+          const dz = b[1] - a[1];
+          const length = Math.hypot(dx, dz);
+          if (length < 0.05) continue;
+          const normal = [(dz / length) * orientation, (-dx / length) * orientation];
+          addBuildingWall(mesh, a, b, baseY, roofY, normal, orientation);
+          statistics.wallTriangles += 2;
+        }
+      });
+      tile.buildingFeatures.add(building.id);
+      statistics.buildingParts++;
+    }
+  }
+  return statistics;
+}
+
 function encodeMesh(mesh, metadata) {
   const positions = new Float32Array(mesh.positions);
   const normals = new Float32Array(mesh.normals);
@@ -369,6 +547,7 @@ async function run() {
   const tiles = new Map();
   buildTerrainTiles(terrain, tiles);
   const roadStats = buildRoadTiles(city, terrain, tiles);
+  const buildingStats = buildBuildingTiles(city, terrain, tiles);
   const manifest = {
     schemaVersion: 1,
     city: city.city,
@@ -378,6 +557,7 @@ async function run() {
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',
     tiles: [],
     roadStats,
+    buildingStats,
   };
 
   let terrainVertices = 0;
@@ -385,10 +565,12 @@ async function run() {
   let roadVertices = 0;
   let roadTriangles = 0;
   let sidewalkVertices = 0;
+  let buildingVertices = 0;
+  let buildingTriangles = 0;
   for (const tile of tiles.values()) {
     const key = tileKey(tile.x, tile.z);
     const files = {};
-    for (const kind of ['terrain', 'roads', 'sidewalks']) {
+    for (const kind of ['terrain', 'roads', 'sidewalks', 'buildings']) {
       const mesh = tile[kind];
       if (!mesh.indices.length) continue;
       const file = `${kind}-${key}.bin`;
@@ -403,8 +585,11 @@ async function run() {
       } else if (kind === 'roads') {
         roadVertices += mesh.positions.length / 3;
         roadTriangles += mesh.indices.length / 3;
-      } else {
+      } else if (kind === 'sidewalks') {
         sidewalkVertices += mesh.positions.length / 3;
+      } else {
+        buildingVertices += mesh.positions.length / 3;
+        buildingTriangles += mesh.indices.length / 3;
       }
     }
     manifest.tiles.push({
@@ -419,6 +604,9 @@ async function run() {
         roadVertices: tile.roads.positions.length / 3,
         roadTriangles: tile.roads.indices.length / 3,
         sidewalkVertices: tile.sidewalks.positions.length / 3,
+        buildingVertices: tile.buildings.positions.length / 3,
+        buildingTriangles: tile.buildings.indices.length / 3,
+        buildingFeatureCount: tile.buildingFeatures.size,
       },
     });
   }
@@ -433,10 +621,16 @@ async function run() {
     roadSegments: roadStats.roadSegments,
     sidewalkSegments: roadStats.sidewalkSegments,
     estimatedRoadWidths: roadStats.estimatedWidths,
+    buildingVertices,
+    buildingTriangles,
+    buildingParts: buildingStats.buildingParts,
+    measuredBuildingHeights: buildingStats.measuredHeights,
+    estimatedBuildingHeights: buildingStats.estimatedHeights,
+    skippedBuildingFootprints: buildingStats.skippedFootprints,
   };
   await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
   console.log(
-    `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; trottoirs ${sidewalkVertices / 4} rubans segmentaires.`,
+    `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; bâtiments ${buildingTriangles} triangles (${buildingStats.measuredHeights} hauteurs mesurées, ${buildingStats.estimatedHeights} estimées).`,
   );
   console.log(`Manifest : ${path.join(outputDir, 'manifest.json')}`);
 }
