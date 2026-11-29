@@ -33,3 +33,17 @@ French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js; t
 ## Manual QA shortcuts
 
 `F3` dev panel (`F` free-fly), `Tab` phone, `P` protagonist switcher, `V` third-person, `E` interact, `1`–`3` dialogue/call choices, `Escape` autosaves and returns to menu.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs for this repo live in GitHub Issues (Ishaq74/valvert3), using the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles map to same-named GitHub labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
