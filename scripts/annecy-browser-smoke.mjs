@@ -41,7 +41,6 @@ try {
   await page.getByRole('button', { name: /F3 Dev/ }).waitFor({ timeout: 120_000 });
   await page.waitForTimeout(12_000);
 
-  const worldCanvas = page.locator('canvas').filter({ has: page.locator(':scope') }).first();
   const canvasCount = await page.locator('canvas').count();
   if (canvasCount < 1) failures.push('Aucun canvas WebGL visible dans le monde jouable.');
   const canvasMetrics = await page.locator('canvas').evaluateAll((canvases) =>
@@ -64,10 +63,10 @@ try {
   await page.screenshot({ path: `${outputDir}/02-annecy-world-labels.png`, fullPage: true });
 
   const frameStats = await page.evaluate(async () => {
-    const values: number[] = [];
+    const values = [];
     let last = performance.now();
     const until = last + 6_000;
-    await new Promise<void>((resolve) => {
+    await new Promise((resolve) => {
       const tick = (now: number) => {
         values.push(now - last);
         last = now;
