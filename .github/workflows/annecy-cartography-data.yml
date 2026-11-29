@@ -49,6 +49,9 @@ jobs:
         env:
           ANNECY_TERRAIN_STEP_M: "10"
 
+      - name: Bake terrain and road ribbon tiles
+        run: pnpm bake:annecy
+
       - name: Check generated data manifests
         run: |
           node --input-type=module <<'NODE'
@@ -82,5 +85,6 @@ jobs:
             public/data/annecy-city.json
             public/data/annecy-terrain.bin
             public/data/annecy-terrain.json
+            public/data/annecy-tiles/**
           retention-days: 7
           if-no-files-found: error
