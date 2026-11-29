@@ -136,9 +136,10 @@ function describeSaveIssue(rawText: string): string | null {
       isRecord(parsed) &&
       parsed.app === 'val-vert-ii' &&
       typeof parsed.version === 'number' &&
-      parsed.version !== SAVE_VERSION
+      parsed.version !== SAVE_VERSION &&
+      parsed.version !== 3
     ) {
-      return `Sauvegarde de la version ${parsed.version} : cette version n'est plus prise en charge (attendu ${SAVE_VERSION}). Aucune migration automatique.`;
+      return `Sauvegarde de la version ${parsed.version} : cette version n'est pas prise en charge (attendu ${SAVE_VERSION}).`;
     }
     if (!isValidSaveEnvelope(parsed)) {
       return 'Fichier incompatible : ce document ne contient pas une sauvegarde valide de Val Vert II.';
@@ -174,8 +175,11 @@ export function parseImportedSaveJson(rawText: string): { ok: true; envelope: Sa
 function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
   return {
     ...envelope,
+    version: SAVE_VERSION,
     state: {
       ...envelope.state,
+      version: SAVE_VERSION,
+      worldId: envelope.state.worldId ?? 'seynod-legacy-v1',
       incomingCall: envelope.state.incomingCall ?? null,
     },
   };
@@ -243,10 +247,11 @@ function isValidPhone(v: unknown): boolean {
 
 function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   if (!isRecord(value)) return false;
-  if (value.app !== 'val-vert-ii' || value.version !== SAVE_VERSION) return false;
+  if (value.app !== 'val-vert-ii' || (value.version !== SAVE_VERSION && value.version !== 3)) return false;
   if (typeof value.label !== 'string' || typeof value.savedAt !== 'string') return false;
   const st = value.state;
   if (!isRecord(st)) return false;
+  if (value.version === SAVE_VERSION && typeof st.worldId !== 'string') return false;
   if (!isNum(st.worldTimeSec, 0, 86399)) return false;
   if (!isNum(st.rngSeed, 0, 0xffffffff)) return false;
   if (typeof st.activeProtagonist !== 'string' || !PROTAGONISTS_IDS.includes(st.activeProtagonist)) return false;
