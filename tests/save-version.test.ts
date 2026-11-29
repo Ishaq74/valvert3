@@ -21,6 +21,11 @@ const world = {
 
 const state = createFreshGameState(world);
 const jsonV4 = exportStateAsJson(state, 'test');
+const municipalState = JSON.parse(JSON.stringify(state)) as typeof state;
+municipalState.characters.karim.x = 5_420;
+municipalState.characters.karim.z = -8_120;
+municipalState.npcs.garnier.wpIdx = 125_000;
+const jsonMunicipal = exportStateAsJson(municipalState, 'Annecy — zone nord');
 const envelopeV4 = JSON.parse(jsonV4) as { version: number; state: Record<string, unknown> };
 const { worldId: _legacyWorldId, ...legacyFields } = envelopeV4.state;
 const legacyState = { ...legacyFields, version: 3 };
@@ -67,6 +72,16 @@ test('un slot version 2 affiche le même message sans rien corriger', () => {
     assert.equal(store.get('valvert2-slot-slot-1'), jsonV2, 'le slot doit rester intact');
   } finally {
     Object.assign(globalThis, { localStorage: original });
+  }
+});
+
+test('une sauvegarde accepte les coordonnées de toute la commune et les index du graphe', () => {
+  const result = parseImportedSaveJson(jsonMunicipal);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.envelope.state.characters.karim.x, 5_420);
+    assert.equal(result.envelope.state.characters.karim.z, -8_120);
+    assert.equal(result.envelope.state.npcs.garnier.wpIdx, 125_000);
   }
 });
 
