@@ -663,8 +663,9 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
         <span>{status}</span>
         <button
           type="button"
+          disabled={!ready}
           onClick={() => setWalkMode((active) => !active)}
-          className={`rounded px-2 py-0.5 font-semibold ${walkMode ? 'bg-[#6b4935] text-[#ffe2bf]' : 'bg-[#25445a] text-[#d0edff]'}`}
+          className={`rounded px-2 py-0.5 font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${walkMode ? 'bg-[#6b4935] text-[#ffe2bf]' : 'bg-[#25445a] text-[#d0edff]'}`}
         >
           {walkMode ? 'Quitter la marche' : 'Explorer à pied'}
         </button>
