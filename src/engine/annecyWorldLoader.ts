@@ -652,12 +652,31 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   const maxSpan = Math.ceil(Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
   const hw = maxSpan + 1;
   const collision = createCityCollisionIndex(city, 100);
+  const treeCollisionBuckets = new Map<string, TreeSpot[]>();
+  const treeCellSize = 8;
+  const treeBucketKey = (x: number, z: number) =>
+    `${Math.floor(x / treeCellSize)}:${Math.floor(z / treeCellSize)}`;
+  const blockedByCity = (x: number, z: number, radius = .38): boolean => {
+    if (isCityPositionBlocked(collision, x, z, radius)) return true;
+    const cx = Math.floor(x / treeCellSize), cz = Math.floor(z / treeCellSize);
+    const treeRadius = .68 + radius * .15;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = treeCollisionBuckets.get(`${cx + dx}:${cz + dz}`);
+        if (!bucket) continue;
+        for (const tree of bucket) {
+          if ((tree.x - x) ** 2 + (tree.z - z) ** 2 < treeRadius * treeRadius) return true;
+        }
+      }
+    }
+    return false;
+  };
   const graph = buildPedestrianNetwork(city.features.roads, { sampleSpacingM: 18, snapDistanceM: 8 });
   const safeAt = (x: number, z: number, maxDistance = 250): CityPoint => {
     let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
     for (const p of graph.points) {
       const d = (p[0] - x) ** 2 + (p[1] - z) ** 2;
-      if (d >= bestD || isCityPositionBlocked(collision, p[0], p[1], .42)) continue;
+      if (d >= bestD || blockedByCity(p[0], p[1], .42)) continue;
       bestD = d; best = p;
     }
     if (!best) throw new Error(`Aucun accès piéton sûr à moins de ${maxDistance} m de (${Math.round(x)}, ${Math.round(z)}).`);
@@ -694,12 +713,12 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
     for (const p of graph.points) {
       const d = (p[0] - x) ** 2 + (p[1] - z) ** 2;
-      if (d >= bestD || isCityPositionBlocked(collision, p[0], p[1], radius)) continue;
+      if (d >= bestD || blockedByCity(p[0], p[1], radius)) continue;
       bestD = d; best = p;
     }
     return best;
   };
-  const isBlocked = (x: number, z: number) => isCityPositionBlocked(collision, x, z, .38);
+  const isBlocked = (x: number, z: number) => blockedByCity(x, z, .38);
   const minimapCanvas = makeMinimap(city), exteriorGroup = new THREE.Group();
   exteriorGroup.name = 'Annecy · commune 74010';
 
@@ -726,6 +745,12 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   const streamer = new AnnecyTileStreamer(manifest.tiles, materials);
   exteriorGroup.add(streamer.group);
   const forest = treeMeshes(city, terrain, collision);
+  for (const tree of forest.spots) {
+    const key = treeBucketKey(tree.x, tree.z);
+    const bucket = treeCollisionBuckets.get(key);
+    if (bucket) bucket.push(tree);
+    else treeCollisionBuckets.set(key, [tree]);
+  }
   forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
   forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
   const street = addWorldFurniture(city, terrain, exteriorGroup);
