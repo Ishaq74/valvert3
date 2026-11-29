@@ -67,7 +67,7 @@ try {
     let last = performance.now();
     const until = last + 6_000;
     await new Promise((resolve) => {
-      const tick = (now: number) => {
+      const tick = (now) => {
         values.push(now - last);
         last = now;
         if (now >= until) resolve();
@@ -76,7 +76,7 @@ try {
       requestAnimationFrame(tick);
     });
     const sorted = values.slice(1).sort((a, b) => a - b);
-    const percentile = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
+    const percentile = (p) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0;
     const average = sorted.reduce((sum, value) => sum + value, 0) / Math.max(1, sorted.length);
     return {
       samples: sorted.length,
