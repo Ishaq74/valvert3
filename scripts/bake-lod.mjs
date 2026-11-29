@@ -292,15 +292,15 @@ function bakeBuildings(S, lod) {
       }
     }
     if (count < minCount) continue;
-    for (let j0 = minJ; j0 <= maxJ; j0 += 10) {
-      for (let i0 = minI; i0 <= maxI; i0 += 10) {
+    for (let j0 = minJ; j0 <= maxJ; j0 += 4) {
+      for (let i0 = minI; i0 <= maxI; i0 += 4) {
         let cells = 0,
           ci0 = RR,
           ci1 = 0,
           cj0 = RR,
           cj1 = 0;
-        for (let j = j0; j < Math.min(maxJ + 1, j0 + 10); j++) {
-          for (let i = i0; i < Math.min(maxI + 1, i0 + 10); i++) {
+        for (let j = j0; j < Math.min(maxJ + 1, j0 + 4); j++) {
+          for (let i = i0; i < Math.min(maxI + 1, i0 + 4); i++) {
             if (!mask[j * RR + i]) continue;
             cells++;
             if (i < ci0) ci0 = i;
@@ -325,8 +325,9 @@ function bakeBuildings(S, lod) {
             const h = roofH[j * RR + i];
             if (Number.isFinite(h) && h > top) top = h;
           }
-        if (!Number.isFinite(top)) top = Math.max(g00, g10, g11, g01) + 8;
-        if (top <= Math.max(g00, g10, g11, g01) + 1) top = Math.max(g00, g10, g11, g01) + 5;
+        const groundMax = Math.max(g00, g10, g11, g01);
+        if (!Number.isFinite(top)) top = groundMax + 8;
+        top = Math.max(groundMax + 3, Math.min(top, groundMax + 25));
         const wall = 0.9;
         const roofShade = 0.62;
         const a = [x0, g00, z0, wall],
