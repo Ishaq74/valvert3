@@ -289,10 +289,11 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
         g = 146 + grain;
         b = 128 + grain;
       } else if (isBldg) {
-        // Emprise réelle de bâtiment (#96928c)
-        r = 128;
-        g = 124;
-        b = 118;
+        // Emprise réelle de bâtiment : pierre claire nuancée, plus une plaine verte douce autour.
+        const grain = (nFine - 0.5) * 10 + (nMid - 0.5) * 8;
+        r = 136 + grain;
+        g = 132 + grain;
+        b = 124 + grain;
       } else if (db === 1) {
         // Trottoir / pied d'immeuble étroit (1,4 m autour des bâtiments)
         const grain = (nFine - 0.5) * 10 + (nMid - 0.5) * 8;
@@ -325,18 +326,19 @@ export function synthesizeSeynodGround(input: GroundSynthesisInput): Synthesized
         r = 68 + mix * 26;
         g = 112 + mix * 30;
         b = 64 + mix * 18;
-      } else if (hC >= 8.0) {
-        // Pelouses du Parc du Val Vert sur la colline (#72ae62)
-        const mix = nLow * 0.58 + nMid * 0.42;
-        r = 104 + mix * 32 + (nFine - 0.5) * 10;
-        g = 158 + mix * 32 + (nFine - 0.5) * 12;
-        b = 88 + mix * 22 + (nFine - 0.5) * 8;
       } else {
-        // Prairie et espaces verts de la plaine de Seynod (#a8ab96 / #72ae62)
+        // Transition douce entre prairie de plaine et pelouses du parc : plus de damier.
         const mix = nLow * 0.6 + nMid * 0.4;
-        r = 144 + mix * 28 + (nFine - 0.5) * 10;
-        g = 160 + mix * 22 + (nFine - 0.5) * 10;
-        b = 122 + mix * 24 + (nFine - 0.5) * 8;
+        const plainR = 144 + mix * 28;
+        const plainG = 160 + mix * 22;
+        const plainB = 122 + mix * 24;
+        const parkR = 104 + mix * 32;
+        const parkG = 158 + mix * 32;
+        const parkB = 88 + mix * 22;
+        const t = Math.max(0, Math.min(1, (hC - 7.2 + nLow * 1.6) / 1.6));
+        r = plainR + (parkR - plainR) * t + (nFine - 0.5) * 8;
+        g = plainG + (parkG - plainG) * t + (nFine - 0.5) * 10;
+        b = plainB + (parkB - plainB) * t + (nFine - 0.5) * 8;
       }
 
       const off = (py * SIZE + px) * 4;

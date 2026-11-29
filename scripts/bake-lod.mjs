@@ -202,26 +202,153 @@ function pack(binPath, geo) {
   return { file: path.basename(binPath), vertices: n, triangles: geo.idx.length / 3 };
 }
 
-/** Cuit les vrais triangles de bâtiments du monde (B), décimés par LOD. */
+/** Extrude des volumes de bâtiments : emprise du masque, hauteur des vrais toits B. */
 function bakeBuildings(S, lod) {
+  const HW = S.hw ?? 161,
+    KM = S.km,
+    KV = S.kv,
+    RR = S.R;
+  const CENTER = (HW - 1) / 2,
+    CELL = (HW - 1) / RR,
+    STEP = 2,
+    GW = Math.floor((HW - 1) / STEP) + 1;
+
+  const hBytes = Buffer.from(S.H, 'base64');
+  const height = new Float32Array(HW * HW);
+  for (let i = 0; i < height.length; i++) height[i] = (hBytes[i] / 15) * KV;
+  const mBytes = Buffer.from(S.M, 'base64');
+  const mask = new Uint8Array(RR * RR);
+  for (let i = 0; i < mask.length; i++) mask[i] = (mBytes[i >> 3] >> (7 - (i & 7))) & 1;
+
   const rawB = Buffer.from(S.B, 'base64');
   const qB = new Int16Array(rawB.buffer, rawB.byteOffset, rawB.byteLength / 2);
-  const KM = S.km;
-  const KV = S.kv;
-  const triCount = Math.floor(qB.length / 9);
-  const step = lod.name === 'lod0' ? 1 : lod.name === 'lod1' ? 2 : 4;
+  const roofH = new Float32Array(RR * RR).fill(Number.NEGATIVE_INFINITY);
+  for (let i = 0; i < qB.length; i += 3) {
+    const gx = qB[i] / 100;
+    const gy = -qB[i + 1] / 100;
+    const h = (qB[i + 2] / 100 - 1) * KV;
+    const ci = Math.floor((gx + CENTER) / CELL);
+    const cj = Math.floor((gy + CENTER) / CELL);
+    if (ci < 0 || cj < 0 || ci >= RR || cj >= RR) continue;
+    const at = cj * RR + ci;
+    if (h > roofH[at]) roofH[at] = h;
+  }
+
+  const ground = (gx, gy) => {
+    const x = Math.max(0, Math.min(HW - 1 - 1e-6, gx + CENTER));
+    const y = Math.max(0, Math.min(HW - 1 - 1e-6, gy + CENTER));
+    const gi = Math.min(GW - 2, Math.floor(x / STEP)),
+      gj = Math.min(GW - 2, Math.floor(y / STEP));
+    const fx = Math.max(0, Math.min(1, (x - gi * STEP) / STEP));
+    const fy = Math.max(0, Math.min(1, (y - gj * STEP) / STEP));
+    const i = gi * STEP,
+      j = gj * STEP;
+    const a = height[j * HW + i],
+      b = height[j * HW + i + STEP];
+    const c = height[(j + STEP) * HW + i],
+      d = height[(j + STEP) * HW + i + STEP];
+    return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
+  };
+
+  const seen = new Uint8Array(RR * RR);
+  const stack = new Int32Array(RR * RR);
+  const minCount = lod.name === 'lod0' ? 3 : lod.name === 'lod1' ? 4 : 6;
   const pos = [],
     col = [],
     idx = [];
-  for (let t = 0; t < triCount; t += step) {
+  const pushTri = (a, b, c) => {
     const base = idx.length / 3;
-    for (let k = 0; k < 3; k++) {
-      const q = t * 9 + k * 3;
-      pos.push((qB[q] / 100) * KM, (qB[q + 2] / 100 - 1) * KV, (-qB[q + 1] / 100) * KM);
-      const shade = 0.82 + ((t + k) % 5) * 0.02;
-      col.push(shade, shade, shade);
+    for (const v of [a, b, c]) {
+      pos.push(v[0] * KM, v[1], -v[2] * KM);
+      col.push(v[3], v[3], v[3]);
     }
     idx.push(base, base + 1, base + 2);
+  };
+
+  for (let seed = 0; seed < RR * RR; seed++) {
+    if (!mask[seed] || seen[seed]) continue;
+    let sp = 0;
+    stack[sp++] = seed;
+    seen[seed] = 1;
+    let minI = RR,
+      maxI = 0,
+      minJ = RR,
+      maxJ = 0,
+      count = 0;
+    while (sp > 0) {
+      const c = stack[--sp],
+        i = c % RR,
+        j = (c / RR) | 0;
+      count++;
+      if (i < minI) minI = i;
+      if (i > maxI) maxI = i;
+      if (j < minJ) minJ = j;
+      if (j > maxJ) maxJ = j;
+      for (const n of [i > 0 ? c - 1 : -1, i < RR - 1 ? c + 1 : -1, j > 0 ? c - RR : -1, j < RR - 1 ? c + RR : -1]) {
+        if (n >= 0 && mask[n] && !seen[n]) {
+          seen[n] = 1;
+          stack[sp++] = n;
+        }
+      }
+    }
+    if (count < minCount) continue;
+    for (let j0 = minJ; j0 <= maxJ; j0 += 10) {
+      for (let i0 = minI; i0 <= maxI; i0 += 10) {
+        let cells = 0,
+          ci0 = RR,
+          ci1 = 0,
+          cj0 = RR,
+          cj1 = 0;
+        for (let j = j0; j < Math.min(maxJ + 1, j0 + 10); j++) {
+          for (let i = i0; i < Math.min(maxI + 1, i0 + 10); i++) {
+            if (!mask[j * RR + i]) continue;
+            cells++;
+            if (i < ci0) ci0 = i;
+            if (i > ci1) ci1 = i;
+            if (j < cj0) cj0 = j;
+            if (j > cj1) cj1 = j;
+          }
+        }
+        if (cells < minCount) continue;
+        const x0 = -CENTER + (ci0 + 0.5) * CELL,
+          x1 = -CENTER + (ci1 + 0.5) * CELL;
+        const z0 = -CENTER + (cj0 + 0.5) * CELL,
+          z1 = -CENTER + (cj1 + 0.5) * CELL;
+        if (x1 - x0 < 1.5 || z1 - z0 < 1.5) continue;
+        const g00 = ground(x0, z0),
+          g10 = ground(x1, z0),
+          g11 = ground(x1, z1),
+          g01 = ground(x0, z1);
+        let top = Number.NEGATIVE_INFINITY;
+        for (let j = cj0; j <= cj1; j++)
+          for (let i = ci0; i <= ci1; i++) {
+            const h = roofH[j * RR + i];
+            if (Number.isFinite(h) && h > top) top = h;
+          }
+        if (!Number.isFinite(top)) top = Math.max(g00, g10, g11, g01) + 8;
+        if (top <= Math.max(g00, g10, g11, g01) + 1) top = Math.max(g00, g10, g11, g01) + 5;
+        const wall = 0.9;
+        const roofShade = 0.62;
+        const a = [x0, g00, z0, wall],
+          b = [x1, g10, z0, wall];
+        const c = [x1, g11, z1, wall],
+          d = [x0, g01, z1, wall];
+        const at = [x0, top, z0, roofShade],
+          bt = [x1, top, z0, roofShade];
+        const ct = [x1, top, z1, roofShade],
+          dt = [x0, top, z1, roofShade];
+        pushTri(a, b, bt);
+        pushTri(a, bt, at);
+        pushTri(b, c, ct);
+        pushTri(b, ct, bt);
+        pushTri(c, d, dt);
+        pushTri(c, dt, ct);
+        pushTri(d, a, at);
+        pushTri(d, at, dt);
+        pushTri(at, bt, ct);
+        pushTri(at, ct, dt);
+      }
+    }
   }
   return {
     pos: Float32Array.from(pos),
@@ -229,7 +356,6 @@ function bakeBuildings(S, lod) {
     idx: Uint32Array.from(idx),
   };
 }
-
 /** Cuit un seul monde à partir des deux sources brutes. */
 export async function bakeWorld(world) {
   fs.mkdirSync(outDir, { recursive: true });
