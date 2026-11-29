@@ -476,7 +476,75 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
     }
   }
 
-  return { terrain: terrainMesh, roads: roadsMesh, buildings: buildingsMesh, boundary: boundaryMesh };
+  const buildDrapedPolygons = (features, lift) => {
+    const mesh = emptyMesh();
+    for (const feature of features ?? []) {
+      for (const polygon of polygonRings(feature.geometry)) {
+        const outer = openRing(polygon?.[0]);
+        const holes = (polygon ?? []).slice(1).map(openRing).filter((ring) => ring.length >= 3);
+        if (outer.length < 3) continue;
+        const contour = outer.map(([x, z]) => new Vector2(x, z));
+        const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
+        const allPoints = [...outer, ...holes.flat()];
+        let faces = [];
+        try {
+          faces = ShapeUtils.triangulateShape(contour, holeContours);
+        } catch {
+          continue;
+        }
+        const heights = allPoints.map((point) => sampleHeight(terrain, point[0], point[1]));
+        const center = polygonCentroid(outer);
+        const fallbackHeight = sampleHeight(terrain, center[0], center[1]);
+        for (const face of faces) {
+          const points = face.map((index) => allPoints[index]);
+          const ys = face.map((index) => heights[index] ?? fallbackHeight);
+          if (ys.some((value) => value === null || value === undefined)) continue;
+          let [a, b, d] = points;
+          let [ya, yb, yd] = ys;
+          const signed = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
+          // X=east/Z=south reverses the conventional 2D Y winding.
+          if (signed > 0) {
+            [b, d] = [d, b];
+            [yb, yd] = [yd, yb];
+          }
+          const ids = [
+            addVertex(mesh, a[0], ya + lift, a[1], 0, 1, 0),
+            addVertex(mesh, b[0], yb + lift, b[1], 0, 1, 0),
+            addVertex(mesh, d[0], yd + lift, d[1], 0, 1, 0),
+          ];
+          mesh.indices.push(ids[0], ids[1], ids[2]);
+        }
+      }
+    }
+    return mesh;
+  };
+
+  const waterMesh = buildDrapedPolygons(city.features.waterAreas, 0.35);
+  const vegetationMesh = buildDrapedPolygons(city.features.vegetation, 0.2);
+
+  const waterwayMesh = emptyMesh();
+  for (const feature of city.features.waterways ?? []) {
+    for (const line of linePaths(feature.geometry)) {
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1];
+        const b = line[i];
+        const y0 = sampleHeight(terrain, a[0], a[1]);
+        const y1 = sampleHeight(terrain, b[0], b[1]);
+        if (y0 === null || y1 === null) continue;
+        addLineSegment(waterwayMesh, [a[0], y0 + 1.1, a[1]], [b[0], y1 + 1.1, b[1]]);
+      }
+    }
+  }
+
+  return {
+    terrain: terrainMesh,
+    roads: roadsMesh,
+    buildings: buildingsMesh,
+    boundary: boundaryMesh,
+    water: waterMesh,
+    vegetation: vegetationMesh,
+    waterways: waterwayMesh,
+  };
 }
 
 function polygonRings(geometry) {
@@ -719,7 +787,7 @@ async function run() {
   const buildingStats = buildBuildingTiles(city, terrain, tiles);
   const overviewMeshes = buildOverviewMeshes(city, terrain, 50);
   const overviewFiles = {};
-  for (const kind of ['terrain', 'roads', 'buildings', 'boundary']) {
+  for (const kind of ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways']) {
     const mesh = overviewMeshes[kind];
     if (!mesh.indices.length) continue;
     const file = `${kind}-overview.bin`;
