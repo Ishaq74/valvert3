@@ -91,9 +91,15 @@ export function rasterizeBoundaryMask(boundary, originX, originZ, width, height,
       ),
     )
     .filter((polygon) => polygon.length > 0);
+  const maxBoundaryZ = Math.max(
+    ...polygons.flat(2).map((point) => point[1]),
+  );
 
   for (let row = 0; row < height; row++) {
     const z = originZ + row * stepM;
+    // Include a sample exactly on the northern/southern maximum edge without
+    // counting both adjoining edges at the same vertex.
+    const scanZ = Math.abs(z - maxBoundaryZ) < 1e-8 ? z - 1e-8 : z;
     const rowOffset = row * width;
 
     for (const polygon of polygons) {
@@ -103,8 +109,8 @@ export function rasterizeBoundaryMask(boundary, originX, originZ, width, height,
           const a = ring[i];
           const b = ring[(i + 1) % ring.length];
           // Half-open vertical range avoids counting a shared vertex twice.
-          if ((a[1] <= z && z < b[1]) || (b[1] <= z && z < a[1])) {
-            const t = (z - a[1]) / (b[1] - a[1]);
+          if ((a[1] <= scanZ && scanZ < b[1]) || (b[1] <= scanZ && scanZ < a[1])) {
+            const t = (scanZ - a[1]) / (b[1] - a[1]);
             intersections.push(a[0] + (b[0] - a[0]) * t);
           }
         }
