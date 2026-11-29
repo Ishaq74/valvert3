@@ -1,52 +1,49 @@
 # Val Vert II
 
-Application 3D narrative située dans le secteur du Val Vert à Seynod.
+Val Vert II est un jeu narratif 3D dont le récit est centré sur le secteur du Val Vert à Seynod. Le monde extérieur jouable utilise désormais la géométrie de **toute la commune nouvelle d'Annecy** (code INSEE 74010), dans un repère métrique Lambert-93. Les intérieurs narratifs de l'appartement et du lycée restent des scènes séparées.
 
-## Installation et lancement
+## Installation et premier lancement
+
+Les données communales et les meshes détaillés ne sont pas stockés dans Git : ils sont générés localement depuis les services IGN et, lorsque disponibles, OpenStreetMap.
 
 ```bash
 pnpm install
-pnpm dev
-```
-
-Le monde narratif historique est lancé comme auparavant.
-
-## Inspecteur cartographique d’Annecy
-
-La branche `feat/annecy-city-cartography` ajoute un inspecteur géographique indépendant, fondé sur IGN BD TOPO V3.5 et le RGE ALTI de la Géoplateforme.
-
-Pour générer les données locales complètes :
-
-```bash
 pnpm cartography:annecy
 pnpm dev
 ```
 
-La commande enchaîne l’extraction vectorielle, le MNT à 10 m et le bake des meshes. Les fichiers générés sont placés sous `public/data/` et ignorés par Git afin de ne pas versionner les gros jeux de données.
+La commande de génération enchaîne :
+1. l'extraction BD TOPO IGN (routes, voies nommées, bâtiments, végétation, eau, équipements, toponymes et limites) ;
+2. le MNT RGE ALTI IGN à 10 m ;
+3. le bake des tuiles terrain, chaussées, trottoirs et bâtiments.
 
-Dans le jeu :
-1. entrer dans une session ;
-2. ouvrir le panneau avec **F3 Dev** dans le HUD ;
-3. sélectionner **Inspecter la carte complète d’Annecy** ;
-4. basculer entre **Plan 2D** et **Vue 3D** ;
-5. activer séparément **Noms des rues** et **Secteurs et lieux-dits**.
+Les fichiers sont placés sous `public/data/` et ignorés par Git. La récupération du mobilier et des arbres individuels OSM est facultative ; les manifestes enregistrent le nombre récupéré et les attributions. Les arbres échantillonnés dans les zones boisées IGN et les lampadaires estimés sont des éléments explicitement générés, et non des relevés individuels.
 
-La vue 3D affiche le relief communal, le réseau viaire, les zones d’eau et de végétation, la limite administrative et les contours de bâtiments. Les meshes détaillés terrain/routes/trottoirs/bâtiments sont chargés autour de la caméra en tuiles de 500 m. Le mode **Explorer à pied** permet de se déplacer en ZQSD ou avec les flèches ; maintenir Maj pour courir et cliquer dans la vue pour capturer la souris. Les collisions maintiennent le personnage dans la commune et hors des empreintes de bâtiments et des surfaces d’eau.
+## Monde jouable
 
-Les trois étapes peuvent être lancées séparément pour diagnostiquer une génération :
+Au démarrage, le moteur charge la commune entière d'Annecy : relief IGN, surfaces d'eau et de végétation, axes routiers et tuiles détaillées autour du joueur. Les empreintes de bâtiments sont extrudées individuellement. Les arbres, bancs, lampadaires et éléments de mobilier sont instanciés à partir des données disponibles ou signalés comme estimés.
 
-```bash
-pnpm fetch:annecy
-pnpm fetch:annecy:terrain
-pnpm bake:annecy
-```
+Le récit reste centré sur le Parc du Val Vert, l'immeuble familial et l'École de Production Saint-Éloi. Ces lieux sont ancrés sur les objets cartographiques identifiés dans BD TOPO, et non translatés depuis les anciennes coordonnées locales. Les PNJ suivent le réseau piéton construit à partir des routes réelles ; le graphe est contrôlé contre les bâtiments, l'eau et la limite communale. Les anciennes sauvegardes version 3 sont migrées vers le monde Annecy ; les intérieurs conservent leurs coordonnées propres.
 
-Le détail des sources, formats, contrôles et limites figure dans [docs/cartography-annecy.md](docs/cartography-annecy.md).
+## Mode développeur
 
-## Portée actuelle de la carte
+Ouvrir le panneau avec **F3 Dev** dans le HUD.
 
-L’inspecteur est une scène cartographique de contrôle/exploration indépendante. Il ne remplace pas encore le monde narratif historique : les points de scénario, portes, interactions, personnages non joueurs et sauvegardes n’ont pas été projetés dans ce nouveau repère, faute de géoréférencement commun vérifié avec les anciens assets. Ils ne sont donc pas déplacés automatiquement.
+- **Noms des rues** : affiche/masque les labels géoréférencés issus de la BAN/BD TOPO.
+- **Secteurs et lieux-dits** : affiche/masque les labels de toponymie et de communes déléguées.
+- **Inspecter la carte complète d'Annecy** : ouvre un outil cartographique séparé en plan 2D et vue 3D pour diagnostiquer la couverture, les labels et les meshes.
+- **Vol libre** : reste borné à l'emprise communale et à l'enveloppe d'altitude.
+
+L'inspecteur cartographique sert au diagnostic ; le monde extérieur principal est chargé par le moteur de jeu.
+
+## Validation automatisée
+
+La CI code exécute TypeScript, tests unitaires et build. Le workflow de données extrait Annecy, échantillonne le MNT, génère les tuiles et contrôle la présence du terrain, des routes, des bâtiments, des surfaces, des labels et des trottoirs. Le contrôle de navigation supplémentaire construit le graphe piéton sur les données réelles et mesure un itinéraire entre le Parc du Val Vert et le lycée.
+
+Les validations automatisées ne remplacent pas une session visuelle WebGL ni un benchmark sur le GPU matériel cible. Les temps de frame et la mémoire doivent encore être mesurés dans un navigateur sur la machine de déploiement.
 
 ## Sources et attribution
 
-Données vectorielles : **IGN — BD TOPO®**, diffusées par la Géoplateforme, Licence Ouverte Etalab 2.0. Relief : **IGN — RGE ALTI®**, via l’API de calcul altimétrique de la Géoplateforme. Les métadonnées et attributions sont également enregistrées dans les manifestes générés.
+Données vectorielles : **IGN — BD TOPO®**, via la Géoplateforme, Licence Ouverte Etalab 2.0. Relief : **IGN — RGE ALTI®**, via l'API altimétrique de la Géoplateforme. Mobilier et arbres ponctuels éventuels : **© OpenStreetMap contributors**, Open Database License (ODbL) 1.0. Les sources, licences et compteurs sont conservés dans les manifestes générés.
+
+Voir [docs/cartography-annecy.md](docs/cartography-annecy.md) pour les formats, le repère, les limites et les contrôles de qualité.
