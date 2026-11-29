@@ -410,15 +410,32 @@ function addBuildingWall(mesh, a, b, baseY, roofY, normal, orientation) {
 }
 
 function buildingHeightM(building) {
+  const ground = Number(building.groundElevationM);
+  const roof = Number(building.roofElevationM);
+  const verticalDelta = roof - ground;
+  if (
+    Number.isFinite(ground) &&
+    Number.isFinite(roof) &&
+    verticalDelta >= 2.5 &&
+    verticalDelta <= 150
+  ) {
+    return { value: verticalDelta, estimated: false, source: 'roof-ground-delta' };
+  }
+
   const measured = Number(building.heightM);
   if (Number.isFinite(measured) && measured >= 2.5 && measured <= 150) {
-    return { value: measured, estimated: false };
+    return { value: measured, estimated: false, source: 'height-attribute' };
   }
+
   const floors = Number(building.floorCount);
   if (Number.isFinite(floors) && floors >= 1 && floors <= 45) {
-    return { value: Math.max(3, Math.min(135, floors * 3.05)), estimated: true };
+    return {
+      value: Math.max(3, Math.min(135, floors * 3.05)),
+      estimated: true,
+      source: 'floor-count-estimate',
+    };
   }
-  return { value: 6, estimated: true };
+  return { value: 6, estimated: true, source: 'default-estimate' };
 }
 
 /** Bake each building footprint independently; no mask-cell rectangle merging. */
