@@ -100,20 +100,40 @@ function parseTerrain(buffer: ArrayBuffer): TerrainData {
 function sampleTerrain(terrain: TerrainData, x: number, z: number): number {
   const fx = (x - terrain.originX) / terrain.stepM;
   const fz = (z - terrain.originZ) / terrain.stepM;
-  const col = Math.round(fx);
-  const row = Math.round(fz);
-  if (col < 0 || row < 0 || col >= terrain.width || row >= terrain.height) return 0;
-  const index = row * terrain.width + col;
-  if (terrain.mask[index] === 1 && terrain.heights[index] > -99999) return terrain.heights[index];
+  if (fx < 0 || fz < 0 || fx > terrain.width - 1 || fz > terrain.height - 1) return 0;
+
+  const col0 = Math.min(terrain.width - 1, Math.floor(fx));
+  const row0 = Math.min(terrain.height - 1, Math.floor(fz));
+  const col1 = Math.min(terrain.width - 1, col0 + 1);
+  const row1 = Math.min(terrain.height - 1, row0 + 1);
+  const indices = [
+    row0 * terrain.width + col0,
+    row0 * terrain.width + col1,
+    row1 * terrain.width + col0,
+    row1 * terrain.width + col1,
+  ];
+  const values = indices.map((index) =>
+    terrain.mask[index] === 1 && terrain.heights[index] > -99999 ? terrain.heights[index] : NaN,
+  );
+  if (values.every(Number.isFinite)) {
+    const tx = fx - col0;
+    const tz = fz - row0;
+    return (
+      values[0] * (1 - tx) * (1 - tz) +
+      values[1] * tx * (1 - tz) +
+      values[2] * (1 - tx) * tz +
+      values[3] * tx * tz
+    );
+  }
 
   let best = 0;
   let bestDistance = Infinity;
-  for (let r = Math.max(0, row - 3); r <= Math.min(terrain.height - 1, row + 3); r++) {
-    for (let c = Math.max(0, col - 3); c <= Math.min(terrain.width - 1, col + 3); c++) {
-      const i = r * terrain.width + c;
-      const value = terrain.heights[i];
-      if (terrain.mask[i] !== 1 || !Number.isFinite(value) || value <= -99999) continue;
-      const d = (c - fx) ** 2 + (r - fz) ** 2;
+  for (let row = Math.max(0, row0 - 3); row <= Math.min(terrain.height - 1, row0 + 3); row++) {
+    for (let col = Math.max(0, col0 - 3); col <= Math.min(terrain.width - 1, col0 + 3); col++) {
+      const index = row * terrain.width + col;
+      const value = terrain.heights[index];
+      if (terrain.mask[index] !== 1 || !Number.isFinite(value) || value <= -99999) continue;
+      const d = (col - fx) ** 2 + (row - fz) ** 2;
       if (d < bestDistance) {
         bestDistance = d;
         best = value;
@@ -240,6 +260,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
   const [status, setStatus] = useState('Chargement du terrain et des tuiles…');
   const [error, setError] = useState<string | null>(null);
   const [detailStatus, setDetailStatus] = useState('Détails proches : en attente');
+  const [ready, setReady] = useState(false);
   const [walkMode, setWalkMode] = useState(false);
   const [walkHint, setWalkHint] = useState('Exploration libre désactivée');
   const walkModeRef = useRef(walkMode);
@@ -257,6 +278,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
   const controlsRef = useRef<OrbitControls | null>(null);
 
   useEffect(() => {
+    setReady(false);
     const host = hostRef.current;
     if (!host) return undefined;
     let cancelled = false;
@@ -551,6 +573,7 @@ export const Annecy3DPreview: React.FC<Annecy3DPreviewProps> = ({
         setStatus(
           `Annecy chargé · ${manifest.tiles.length} tuiles potentielles · relief 50 m + réseau global · détails à proximité`,
         );
+        setReady(true);
         updateDetailTiles();
         updateLabels();
         animate();
