@@ -188,6 +188,11 @@ test('city walk collision respects municipal border, buildings and courtyards', 
   assert.equal(isCityPositionBlocked(collision, 40, 40), false, 'courtyard hole remains walkable');
   assert.equal(isCityPositionBlocked(collision, 80, 80), true, 'water surface is blocked');
   assert.equal(isCityPositionBlocked(collision, 105, 50), true, 'commune edge is respected');
+  assert.equal(
+    isCityPositionBlocked(collision, 0.2, 50, 0.42),
+    true,
+    'walking capsule must stay entirely inside municipal boundary',
+  );
   const start = findCityWalkStart(city, collision);
   assert.ok(start[0] >= 0 && start[0] <= 100);
   assert.ok(!isCityPositionBlocked(collision, start[0], start[1], 0));
