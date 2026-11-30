@@ -351,7 +351,7 @@ export function migrateGameStateToWorld(state: GameState, world: WorldData): Gam
 
   // Les anciennes sauvegardes plaçaient parfois Claire dans l'appartement
   // commun. Son nouveau domicile est une scène distincte à sa propre adresse.
-  if (worldChanged && next.characters.prof.scene === 'apartment') {
+  if (next.characters.prof.scene === 'apartment') {
     next.characters.prof.scene = 'claireHome';
     next.characters.prof.x = 3.55;
     next.characters.prof.z = 3.05;
