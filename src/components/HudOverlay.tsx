@@ -196,7 +196,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <button
             type="button"
             onClick={onToggleDev}
-            className={`flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-none ${
+            className={`pointer-events-auto flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-none ${
               devState.panelOpen || devState.freeFly ? 'text-[#7cc4ff]' : 'hover:text-[#7cc4ff]'
             }`}
           >
