@@ -6,7 +6,7 @@
  *   pnpm fetch:annecy:terrain
  *
  * Default resolution: 10 m. Respect the public API limit of five requests/second.
- * Output is local and ignored by git; it never replaces the existing world.json.
+ * Output is stored in public/data and can be versioned with the generated city snapshot.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -235,8 +235,54 @@ async function run() {
   const outputPath = path.resolve(process.cwd(), 'public/data/annecy-terrain.bin');
   const manifestPath = path.resolve(process.cwd(), 'public/data/annecy-terrain.json');
   const stepM = Number(process.env.ANNECY_TERRAIN_STEP_M ?? 10);
+  const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1' || process.env.ANNECY_TERRAIN_FORCE === '1';
 
   const city = JSON.parse(await fs.readFile(inputPath, 'utf8'));
+  if (!forceRefresh && city.source?.extractionComplete === true) {
+    try {
+      const existing = await fs.readFile(outputPath);
+      if (existing.length >= 12 && existing.toString('ascii', 0, 8) === MAGIC) {
+        const headerLength = existing.readUInt32LE(8);
+        const headerEnd = 12 + headerLength;
+        if (headerEnd <= existing.length) {
+          const existingHeader = JSON.parse(existing.toString('utf8', 12, headerEnd));
+          const sampleCount = existingHeader.grid?.width * existingHeader.grid?.height;
+          const expectedLength = headerEnd + sampleCount + sampleCount * 4;
+          const sameCity =
+            existingHeader.city?.insee === city.city?.insee &&
+            existingHeader.city?.areaKm2 === city.areaKm2 &&
+            JSON.stringify(existingHeader.grid?.originLambert93) === JSON.stringify(city.frame?.originLambert93);
+          const sameResolution = existingHeader.grid?.stepM === stepM;
+          const validQuality = Number(existingHeader.quality?.validRatio) >= 0.95;
+          if (
+            Number.isInteger(sampleCount) &&
+            expectedLength === existing.length &&
+            sameCity &&
+            sameResolution &&
+            validQuality
+          ) {
+            const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+            if (
+              manifest.city?.insee === city.city.insee &&
+              manifest.grid?.stepM === stepM &&
+              manifest.quality?.validRatio === existingHeader.quality.validRatio
+            ) {
+              console.log(
+                `MNT local déjà complet : ${existingHeader.grid.width} × ${existingHeader.grid.height} points à ${stepM} m (${(100 * existingHeader.quality.validRatio).toFixed(2)} % valides).`,
+              );
+              console.log('Aucun nouvel appel à l’API altimétrique IGN. Pour actualiser, définis ANNECY_FETCH_FORCE=1.');
+              return;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        console.warn('MNT local existant non réutilisable : ' + error.message);
+      }
+    }
+  }
+
   const grid = createTerrainGrid(city, stepM);
   const heights = new Float32Array(grid.width * grid.height);
   heights.fill(NO_DATA);
