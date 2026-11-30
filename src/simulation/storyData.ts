@@ -19,7 +19,7 @@ export const PROTAGONISTS: Record<ProtagonistId, ProtagonistMeta> = {
     firstName: 'Karim',
     fullName: 'Karim Benali',
     role: 'Lycéen · 17 ans',
-    summary: 'Sorti du lycée en fin d’après-midi, il traverse le parc du Val Vert avant de rentrer à l’appartement.',
+    summary: 'Élève au lycée Gabriel Fauré, il termine sa journée avant de rentrer chez lui au 9 rue du Val Vert.',
     coatColor: 0xb5523a,
     trouserColor: 0x262e3a,
     hasBackpack: true,
@@ -29,7 +29,7 @@ export const PROTAGONISTS: Record<ProtagonistId, ProtagonistMeta> = {
     firstName: 'Claire',
     fullName: 'Claire Vasseur',
     role: 'Professeure de lettres',
-    summary: 'Encore en salle de classe après les cours entre copies à terminer, collègues et retour vers le quartier.',
+    summary: 'Professeure de lettres au lycée Gabriel Fauré, elle termine ses copies avant de rentrer chez elle au 5 rue du Val Vert.',
     coatColor: 0x4c6b53,
     trouserColor: 0x2b2c32,
     hasScarf: true,
@@ -55,7 +55,7 @@ export const PHONE_REPLY_OPTIONS: Record<string, PhoneReplyOption[]> = {
     { label: 'Je prends l’air, ne vous inquiétez pas.', effectKey: 'karim_later' },
   ],
   karim_yanis_hangout: [
-    { label: 'Je reste encore un peu vers le parc.', effectKey: 'yanis_stay' },
+    { label: 'Je reste encore un peu vers le lycée.', effectKey: 'yanis_stay' },
     { label: 'Je rentre chez moi ce soir.', effectKey: 'yanis_home' },
   ],
   claire_marc_keys: [
@@ -85,9 +85,9 @@ export function formatPhoneClock(worldTimeSec: number): string {
 export function getSceneLabel(scene: SceneId): string {
   switch (scene) {
     case 'exterior':
-      return 'Parc du Val Vert · Seynod, Annecy';
+      return 'Secteur Val Vert · Seynod, Annecy';
     case 'apartment':
-      return 'Appartement familial';
+      return 'Logement · rue du Val Vert';
     case 'classroom':
       return 'Salle de classe · Lycée';
   }
