@@ -252,6 +252,14 @@ function buildingForAddress(city: City, place: StoryPlace, campus?: Feature): Fe
   return best;
 }
 
+export function resolveStoryBuildingId(
+  city: City,
+  place: StoryPlace,
+  campus?: Feature,
+): string {
+  return buildingForAddress(city, place, campus).id;
+}
+
 function centerOf(feature: Feature): CityPoint {
   if (feature.labelAnchor) return [feature.labelAnchor.x, feature.labelAnchor.z];
   let best: CityPoint[] = [], bestArea = 0;
