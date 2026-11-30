@@ -9,25 +9,26 @@ import {
   type PedestrianRoadFeature,
 } from '../src/engine/cityNavigation';
 
-interface Feature {
-  name?: string | null;
-  nature?: string | null;
-  labelAnchor?: { x: number; z: number } | null;
+interface StoryPlace {
+  id: 'karimHome' | 'claireHome' | 'school';
+  label: string;
+  source: string;
+  score: number;
+  x: number;
+  z: number;
 }
 interface CityData extends CityCollisionData {
   city: { insee: string };
   areaKm2: number;
+  storyPlaces?: {
+    karimHome: StoryPlace;
+    claireHome: StoryPlace;
+    school: StoryPlace;
+  };
   features: {
     roads: Array<PedestrianRoadFeature & { id: string }>;
-    buildings: Array<{ geometry: CityGeometry }>;
-    waterAreas: Array<{ geometry: CityGeometry }>;
-    landmarks: Feature[];
+    buildings: Array<{ id: string; geometry: CityGeometry }>;
   };
-}
-
-function anchor(feature: Feature): [number, number] {
-  if (!feature.labelAnchor) throw new Error(`Point d'ancrage absent pour ${feature.name ?? 'lieu'}.`);
-  return [feature.labelAnchor.x, feature.labelAnchor.z];
 }
 
 function distance(a: [number, number], b: [number, number]): number {
@@ -38,6 +39,16 @@ async function main(): Promise<void> {
   const path = new URL('../public/data/annecy-city.json', import.meta.url);
   const city = JSON.parse(await fs.readFile(path, 'utf8')) as CityData;
   if (city.city.insee !== '74010') throw new Error('Le paquet chargé ne correspond pas à Annecy INSEE 74010.');
+  const places = city.storyPlaces;
+  if (!places?.karimHome || !places?.claireHome || !places?.school) {
+    throw new Error('Les trois adresses narratives BAN (9 rue, 5 rue et lycée Gabriel Fauré) ne sont pas présentes.');
+  }
+
+  for (const place of Object.values(places)) {
+    if (place.source !== 'Géoplateforme Géocodage / Base Adresse Nationale' || place.score < 0.55) {
+      throw new Error(`Adresse BAN non fiable : ${place.label}, score ${place.score}.`);
+    }
+  }
 
   const collision = createCityCollisionIndex(city, 100);
   const startedAt = performance.now();
@@ -71,35 +82,35 @@ async function main(): Promise<void> {
     largestComponent = Math.max(largestComponent, componentSize);
   }
 
-  const park = city.features.landmarks.find((feature) => /parc du val vert/i.test(feature.name ?? ''));
-  const school = city.features.landmarks.find(
-    (feature) =>
-      /école de production saint.?éloi/i.test(feature.name ?? '') &&
-      /lycée/i.test(feature.nature ?? ''),
-  );
-  if (!park || !school) throw new Error('Les points de scénario du Parc du Val Vert ou du lycée sont absents.');
+  const snap = (place: StoryPlace) => {
+    const node = graph.nearestNode(place.x, place.z);
+    if (node < 0) throw new Error(`Aucun nœud piéton pour ${place.label}.`);
+    const point = graph.points[node];
+    const distanceM = distance([place.x, place.z], point);
+    if (distanceM > 150) {
+      throw new Error(`Accroche piéton trop éloignée de ${place.label} : ${distanceM.toFixed(1)} m.`);
+    }
+    return { node, point, distanceM };
+  };
+  const karimHome = snap(places.karimHome);
+  const claireHome = snap(places.claireHome);
+  const school = snap(places.school);
 
-  const parkPoint = anchor(park);
-  const schoolPoint = anchor(school);
-  const parkNode = graph.nearestNode(...parkPoint);
-  const schoolNode = graph.nearestNode(...schoolPoint);
-  if (parkNode < 0 || schoolNode < 0) throw new Error('Un point de scénario ne trouve aucun nœud piéton.');
-  const parkSnap = distance(parkPoint, graph.points[parkNode]);
-  const schoolSnap = distance(schoolPoint, graph.points[schoolNode]);
-  if (parkSnap > 150 || schoolSnap > 150) {
-    throw new Error(`Accroche trop éloignée du réseau : parc ${parkSnap.toFixed(1)} m, lycée ${schoolSnap.toFixed(1)} m.`);
-  }
+  const route = (from: StoryPlace, to: StoryPlace) => {
+    const path = graph.findPath([from.x, from.z], [to.x, to.z]);
+    if (path.length < 2) throw new Error(`Aucun itinéraire piéton A* entre ${from.label} et ${to.label}.`);
+    let lengthM = 0;
+    for (let i = 1; i < path.length; i++) {
+      lengthM += distance(graph.points[path[i - 1]], graph.points[path[i]]);
+    }
+    if (lengthM > 15_000) {
+      throw new Error(`Itinéraire aberrant (${lengthM.toFixed(0)} m) entre ${from.label} et ${to.label}.`);
+    }
+    return { nodes: path.length, lengthM: Math.round(lengthM) };
+  };
 
-  const route = graph.findPath(parkPoint, schoolPoint);
-  if (route.length < 2) throw new Error('Aucun chemin piéton A* ne relie le Parc du Val Vert au lycée.');
-  let routeLengthM = 0;
-  for (let i = 1; i < route.length; i++) {
-    routeLengthM += distance(graph.points[route[i - 1]], graph.points[route[i]]);
-  }
-  if (routeLengthM > 15_000) {
-    throw new Error(`Le trajet parc-lycée est aberrant : ${routeLengthM.toFixed(0)} m.`);
-  }
-
+  const toKarimHome = route(places.school, places.karimHome);
+  const toClaireHome = route(places.school, places.claireHome);
   const reachableRatio = largestComponent / graph.points.length;
   if (reachableRatio < 0.05) {
     throw new Error(`Réseau piéton trop fragmenté : plus grande composante ${(reachableRatio * 100).toFixed(1)} %.`);
@@ -108,6 +119,11 @@ async function main(): Promise<void> {
   console.log(JSON.stringify({
     municipality: city.city.insee,
     areaKm2: city.areaKm2,
+    addresses: {
+      karimHome: { label: places.karimHome.label, score: places.karimHome.score, snapM: Number(karimHome.distanceM.toFixed(1)), buildingFootprints: city.features.buildings.length },
+      claireHome: { label: places.claireHome.label, score: places.claireHome.score, snapM: Number(claireHome.distanceM.toFixed(1)) },
+      school: { label: places.school.label, score: places.school.score, snapM: Number(school.distanceM.toFixed(1)) },
+    },
     graph: {
       nodes: graph.points.length,
       edges: edgeCount,
@@ -116,13 +132,9 @@ async function main(): Promise<void> {
       largestComponentRatio: Number(reachableRatio.toFixed(4)),
       buildDurationMs: Math.round(buildDurationMs),
     },
-    scenarioRoute: {
-      from: park.name,
-      to: school.name,
-      parkSnapM: Number(parkSnap.toFixed(1)),
-      schoolSnapM: Number(schoolSnap.toFixed(1)),
-      nodes: route.length,
-      lengthM: Math.round(routeLengthM),
+    scenarioRoutes: {
+      schoolToKarimHome: { from: places.school.label, to: places.karimHome.label, ...toKarimHome },
+      schoolToClaireHome: { from: places.school.label, to: places.claireHome.label, ...toClaireHome },
     },
   }, null, 2));
 }
