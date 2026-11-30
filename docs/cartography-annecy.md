@@ -30,7 +30,9 @@ La commande enchaîne `pnpm fetch:annecy`, `pnpm fetch:annecy:terrain` et `pnpm 
 
 L'extraction vectorielle conserve chaque étape terminée dans `.cache/annecy-fetch-v1/` : limite communale, trois adresses BAN, chacune des neuf couches IGN et mobilier/arbres OSM. Si Overpass ou une couche échoue, relancer simplement `pnpm cartography:annecy` : les étapes déjà terminées sont reprises depuis le cache et ne sont pas téléchargées une deuxième fois. Le cache est supprimé automatiquement après la création complète du paquet.
 
-Pour forcer une actualisation intégrale depuis les sources, sous PowerShell :
+Après génération complète, les commandes de collecte vérifient les fichiers locaux et réutilisent le snapshot vectoriel, le MNT et les meshes déjà produits : un lancement normal de `pnpm cartography:annecy` ne refait pas les téléchargements réseau ni le baking. Les manifestes sont liés à la date des instantanés sources ; un fichier manquant, invalide ou une résolution différente déclenche sa reconstruction.
+
+Pour forcer une actualisation intégrale depuis les sources IGN et OSM, puis reconstruire le relief et les tuiles 3D, sous PowerShell :
 
 ```powershell
 $env:ANNECY_FETCH_FORCE = "1"
