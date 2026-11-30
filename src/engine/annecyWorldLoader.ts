@@ -632,6 +632,162 @@ function addWorldFurniture(
     estimated: false,
     name: x.name ?? undefined,
   }));
+  const park = city.features.landmarks.find((x) => /parc du val vert/i.test(x.name ?? ''));
+  if (park && benches.length < 5) {
+    const center = centerOf(park);
+    const guesses = [[-25, 8], [22, 16], [45, -24], [-40, -38], [6, -55]];
+    guesses.forEach(([dx, dz], i) => {
+      const road = nearestRoadPoint(city, [center[0] + dx, center[1] + dz]);
+      benches.push({ id: `bench-valvert-estime-${i + 1}`, x: road.p[0], z: road.p[1], ry: road.yaw, estimated: true, name: 'Banc de parc (emplacement estimé)' });
+    });
+  }
+  const lamps = extras.filter((x) => x.kind === 'street-lamp').map((x) => ({ x: x.x, z: x.z, y: sampleHeight(terrain, x.x, x.z) }));
+  if (!lamps.length) {
+    const seen = new Set<string>();
+    for (const road of city.features.roads) {
+      if (!road.urban) continue;
+      for (const path of linePaths(road.geometry)) for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const steps = Math.floor(length / 65);
+        for (let j = 1; j <= steps && lamps.length < 1800; j++) {
+          const t = j / (steps + 1);
+          const dx = b[0] - a[0], dz = b[1] - a[1];
+          const length = Math.hypot(dx, dz) || 1;
+          // Place estimated lamps along one sidewalk edge, never on the road
+          // centreline. Their position remains explicitly estimated.
+          const side = 1;
+          const x = a[0] + dx * t - (dz / length) * 4.2 * side;
+          const z = a[1] + dz * t + (dx / length) * 4.2 * side;
+          if (isCityPositionBlocked(collision, x, z, .2)) continue;
+          const key = `${Math.round(x / 25)}:${Math.round(z / 25)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          lamps.push({ x, z, y: sampleHeight(terrain, x, z) });
+        }
+      }
+    }
+  }
+  const furniture: WorldFurniture[] = extras.filter((x) => ['bus-stop', 'shelter', 'waste-basket', 'bicycle-parking'].includes(x.kind))
+    .map((x) => ({ id: x.id, kind: (x.kind === 'shelter' ? 'bus-stop' : x.kind) as WorldFurniture['kind'], x: x.x, z: x.z, yaw: 0, name: x.name ?? undefined }));
+
+  const dummy = new THREE.Object3D();
+  const benchSeat = new THREE.BoxGeometry(1.65, .1, .4), benchBack = new THREE.BoxGeometry(1.65, .12, .12);
+  const benchIron = new THREE.BoxGeometry(.08, .55, .45);
+  const wood = new THREE.MeshLambertMaterial({ color: 0x785b3e }), iron = new THREE.MeshLambertMaterial({ color: 0x383e42 });
+  const seats = new THREE.InstancedMesh(benchSeat, wood, benches.length);
+  const backs = new THREE.InstancedMesh(benchBack, wood, benches.length);
+  const legs = new THREE.InstancedMesh(benchIron, iron, benches.length * 2);
+  benches.forEach((bench, i) => {
+    const y = sampleHeight(terrain, bench.x, bench.z);
+    dummy.position.set(bench.x, y + .48, bench.z); dummy.rotation.set(0, bench.ry, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); seats.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(bench.x, y + .85, bench.z); dummy.updateMatrix(); backs.setMatrixAt(i, dummy.matrix);
+    for (let side = -1; side <= 1; side += 2) {
+      dummy.position.set(bench.x + Math.cos(bench.ry) * side * .65, y + .25, bench.z - Math.sin(bench.ry) * side * .65);
+      dummy.updateMatrix(); legs.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix);
+    }
+  });
+  [seats, backs, legs].forEach((mesh) => { mesh.instanceMatrix.needsUpdate = true; group.add(mesh); });
+
+  const poleGeo = new THREE.CylinderGeometry(.045, .075, 4, 6), headGeo = new THREE.SphereGeometry(.14, 6, 5);
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0x343b40 }), headMat = new THREE.MeshBasicMaterial({ color: 0xffe6bd });
+  const poles = new THREE.InstancedMesh(poleGeo, poleMat, lamps.length), heads = new THREE.InstancedMesh(headGeo, headMat, lamps.length);
+  lamps.forEach((lamp, i) => {
+    dummy.position.set(lamp.x, lamp.y + 2, lamp.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); poles.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(lamp.x, lamp.y + 4, lamp.z); dummy.updateMatrix(); heads.setMatrixAt(i, dummy.matrix);
+  });
+  poles.instanceMatrix.needsUpdate = true; heads.instanceMatrix.needsUpdate = true; group.add(poles, heads);
+
+  const markerObjects: THREE.Object3D[] = [];
+  for (const item of furniture) {
+    const marker = new THREE.Group(), y = sampleHeight(terrain, item.x, item.z);
+    if (item.kind === 'bus-stop') {
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.2, 1), new THREE.MeshLambertMaterial({ color: 0x52636c }));
+      shell.position.y = 1.1; marker.add(shell);
+    } else if (item.kind === 'waste-basket') {
+      const bin = new THREE.Mesh(new THREE.CylinderGeometry(.23, .2, .7, 8), new THREE.MeshLambertMaterial({ color: 0x435b55 }));
+      bin.position.y = .35; marker.add(bin);
+    } else if (item.kind === 'bicycle-parking') {
+      const rack = new THREE.Mesh(new THREE.TorusGeometry(.35, .035, 5, 10, Math.PI), new THREE.MeshLambertMaterial({ color: 0x72828a }));
+      rack.position.y = .42; rack.rotation.y = Math.PI / 2; marker.add(rack);
+    }
+    marker.position.set(item.x, y, item.z); group.add(marker); markerObjects.push(marker);
+  }
+  return {
+    benches, lamps: lamps.slice(0, 180), furniture,
+    dispose: () => {
+      [benchSeat, benchBack, benchIron, poleGeo, headGeo].forEach((x) => x.dispose());
+      [wood, iron, poleMat, headMat].forEach((x) => x.dispose());
+      markerObjects.forEach((marker) => marker.traverse((o) => {
+        if (o instanceof THREE.Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); }
+      }));
+    },
+  };
+}
+
+function addDoor(group: THREE.Group, terrain: Terrain, anchor: DoorAnchor, width: number, color: number): void {
+  const base = sampleHeight(terrain, anchor.x, anchor.z), door = new THREE.Group();
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x252a2d }), leafMat = new THREE.MeshLambertMaterial({ color });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(width + .3, 2.5, .15), frameMat);
+  frame.position.y = 1.25;
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(width, 2.28, .12), leafMat);
+  leaf.position.y = 1.14;
+  door.add(frame, leaf); door.position.set(anchor.x, base, anchor.z); door.rotation.y = anchor.exitYaw; group.add(door);
+}
+
+export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promise<WorldData> {
+  const [cityRaw, terrainBuffer, manifestRaw] = await Promise.all([
+    json(cityUrl),
+    fetch('/data/annecy-terrain.bin', { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error('MNT Annecy absent. Lance pnpm cartography:annecy.');
+      return response.arrayBuffer();
+    }),
+    json(ROOT + 'manifest.json'),
+  ]);
+  const city = cityRaw as City, terrain = parseTerrain(terrainBuffer), manifest = manifestRaw as TileManifest;
+  if (city.city?.insee !== '74010' || city.frame?.crs !== 'EPSG:2154' || city.areaKm2 < 67 || city.areaKm2 > 72) {
+    throw new Error('Le paquet cartographique ne correspond pas à Annecy (INSEE 74010).');
+  }
+  if (!city.features.roads.length || !city.features.buildings.length || !manifest.tiles?.length || manifest.schemaVersion < 2) {
+    throw new Error('Routes, bâtiments ou tuiles 3D incomplets dans le paquet Annecy.');
+  }
+  const bounds = city.frame.bounds;
+  const maxSpan = Math.ceil(Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
+  const hw = maxSpan + 1;
+  const collision = createCityCollisionIndex(city, 100);
+  const treeCollisionBuckets = new Map<string, TreeSpot[]>();
+  const treeCellSize = 8;
+  const treeBucketKey = (x: number, z: number) =>
+    `${Math.floor(x / treeCellSize)}:${Math.floor(z / treeCellSize)}`;
+  const blockedByCity = (x: number, z: number, radius = .38): boolean => {
+    if (isCityPositionBlocked(collision, x, z, radius)) return true;
+    const cx = Math.floor(x / treeCellSize), cz = Math.floor(z / treeCellSize);
+    const treeRadius = .68 + radius * .15;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = treeCollisionBuckets.get(`${cx + dx}:${cz + dz}`);
+        if (!bucket) continue;
+        for (const tree of bucket) {
+          if ((tree.x - x) ** 2 + (tree.z - z) ** 2 < treeRadius * treeRadius) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const graph = buildPedestrianNetwork(city.features.roads, {
+    sampleSpacingM: 18,
+    snapDistanceM: 8,
+    isBlocked: (x, z, radius = .18) => isCityPositionBlocked(collision, x, z, radius),
+  });
+  const safeAt = (x: number, z: number, maxDistance = 250): CityPoint => {
+    let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
+    for (const p of graph.points) {
+      const d = (p[0] - x) ** 2 + (p[1] - z) ** 2;
+      if (d >= bestD || blockedByCity(p[0], p[1], .42)) continue;
+      bestD = d; best = p;
+    }
+    if (!best) throw new Error(`Aucun accès piéton sûr à moins de ${maxDistance} m de (${Math.round(x)}, ${Math.round(z)}).`);
+    return best;
+  };
   const storyPlaces = city.storyPlaces;
   if (!storyPlaces?.karimHome || !storyPlaces?.claireHome || !storyPlaces?.school) {
     throw new Error(
@@ -654,14 +810,10 @@ function addWorldFurniture(
   const parkCenter = centerOf(park);
   const schoolCenter = centerOf(schoolLandmark);
 
-  // Trois portes géolocalisées indépendamment depuis la BAN, puis rattachées
-  // à la façade du bâtiment BD TOPO le plus proche de chaque numéro.
   const aptDoor = doorAnchor(city, graph, collision, storyPlaces.karimHome);
   const claireHomeDoor = doorAnchor(city, graph, collision, storyPlaces.claireHome);
   const schoolDoor = doorAnchor(city, graph, collision, storyPlaces.school);
 
-  // Karim commence au lycée Gabriel-Fauré ; Claire est déjà dans sa salle
-  // de classe en tant qu'enseignante. Les deux logements restent distincts.
   const start = safeAt(schoolDoor.exitX, schoolDoor.exitZ, 90);
   const startYaw = schoolDoor.exitYaw + Math.PI;
   const pere: CityPoint = [aptDoor.exitX, aptDoor.exitZ];
@@ -674,7 +826,11 @@ function addWorldFurniture(
     pere: { x: pere[0], z: pere[1], yaw: Math.atan2(aptDoor.x - pere[0], aptDoor.z - pere[1]) },
     prof: { x: prof[0], z: prof[1], yaw: schoolDoor.exitYaw + Math.PI },
     karimHome: { x: aptDoor.exitX, z: aptDoor.exitZ, yaw: aptDoor.exitYaw + Math.PI },
-    claireHome: { x: claireHomeDoor.exitX, z: claireHomeDoor.exitZ, yaw: claireHomeDoor.exitYaw + Math.PI },
+    claireHome: {
+      x: claireHomeDoor.exitX,
+      z: claireHomeDoor.exitZ,
+      yaw: claireHomeDoor.exitYaw + Math.PI,
+    },
     school: { x: start[0], z: start[1], yaw: startYaw },
     garnier: { x: garnier[0], z: garnier[1], yaw: startYaw + Math.PI * .55 },
     yanis: { x: yanis[0], z: yanis[1], yaw: schoolDoor.exitYaw },
