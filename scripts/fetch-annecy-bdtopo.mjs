@@ -17,6 +17,7 @@ export const INITIAL_BBOX = [5.9, 45.75, 6.45, 46.05]; // lon/lat, CRS:84
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_FEATURES_PER_LAYER = 250_000;
 const MAX_RETRIES = 3;
+const FETCH_CACHE_VERSION = 1;
 const INTERSECTION_SAMPLE_METRES = 8;
 const WFS_CRS = 'urn:ogc:def:crs:EPSG::4326';
 
@@ -929,15 +930,50 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
   return extras;
 }
 
+async function readCheckpoint(cacheDir, name) {
+  const file = path.join(cacheDir, `${name}.json`);
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    console.warn(`  Point de reprise ${name} illisible : ${error.message}. Il sera retéléchargé.`);
+    await fs.rm(file, { force: true });
+    return null;
+  }
+}
+
+async function writeCheckpoint(cacheDir, name, value) {
+  await fs.mkdir(cacheDir, { recursive: true });
+  const file = path.join(cacheDir, `${name}.json`);
+  const temporary = `${file}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify(value));
+  await fs.rename(temporary, file);
+}
+
 async function run() {
   const output = path.resolve(process.cwd(), 'public/data/annecy-city.json');
-  console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche BDTOPO_V3:commune…`);
-  const communes = await fetchWfsPage('BDTOPO_V3:commune', INITIAL_BBOX, 0, 500);
-  const commune = findAnnecyFeature(communes);
-  if (!commune) {
-    throw new Error(
-      `La commune INSEE ${CITY_CODE} n’a pas été trouvée dans le WFS. Réponse : ${communes.features.length} communes.`,
-    );
+  const cacheDir = path.resolve(process.cwd(), `.cache/annecy-fetch-v${FETCH_CACHE_VERSION}`);
+  if (process.env.ANNECY_FETCH_FORCE === '1') {
+    console.log('ANNECY_FETCH_FORCE=1 : suppression du cache de reprise avant actualisation complète.');
+    await fs.rm(cacheDir, { recursive: true, force: true });
+  }
+  await fs.mkdir(cacheDir, { recursive: true });
+  console.log(`Cache de reprise local : ${cacheDir}`);
+  console.log('En cas d’échec, les couches déjà téléchargées seront conservées pour la prochaine tentative.');
+
+  let commune = await readCheckpoint(cacheDir, 'commune');
+  if (commune?.geometry) {
+    console.log('Limite communale reprise depuis le cache local.');
+  } else {
+    console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche BDTOPO_V3:commune…`);
+    const communes = await fetchWfsPage('BDTOPO_V3:commune', INITIAL_BBOX, 0, 500);
+    commune = findAnnecyFeature(communes);
+    if (!commune) {
+      throw new Error(
+        `La commune INSEE ${CITY_CODE} n’a pas été trouvée dans le WFS. Réponse : ${communes.features.length} communes.`,
+      );
+    }
+    await writeCheckpoint(cacheDir, 'commune', commune);
   }
 
   const bbox = geographicBounds(commune.geometry);
@@ -955,22 +991,42 @@ async function run() {
     (projectedBounds[0] + projectedBounds[2]) / 2,
     (projectedBounds[1] + projectedBounds[3]) / 2,
   ];
-  console.log('Géocodage des trois adresses narratives via la BAN…');
-  const storyPlaces = await fetchStoryPlaces(originLambert93);
+  let storyPlaces = await readCheckpoint(cacheDir, 'story-places');
+  if (storyPlaces?.karimHome && storyPlaces?.claireHome && storyPlaces?.school) {
+    console.log('Adresses BAN reprises depuis le cache local.');
+  } else {
+    console.log('Géocodage des trois adresses narratives via la BAN…');
+    storyPlaces = await fetchStoryPlaces(originLambert93);
+    await writeCheckpoint(cacheDir, 'story-places', storyPlaces);
+  }
 
   // Every configured BD TOPO layer belongs to the complete city snapshot.
   // Never publish a partial package by silently dropping a failed source layer.
   const layerFeatures = {};
   for (const layer of LAYERS) {
+    const cachedLayer = await readCheckpoint(cacheDir, `layer-${layer.key}`);
+    if (Array.isArray(cachedLayer)) {
+      layerFeatures[layer.key] = cachedLayer;
+      console.log(`Reprise de ${layer.typeName} depuis le cache : ${cachedLayer.length} objets candidats.`);
+      continue;
+    }
     console.log(`Téléchargement de ${layer.typeName}…`);
     layerFeatures[layer.key] = await fetchLayer(layer, bbox);
-    console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
+    await writeCheckpoint(cacheDir, `layer-${layer.key}`, layerFeatures[layer.key]);
+    console.log(`  ${layerFeatures[layer.key].length} objets candidats enregistrés dans le cache de reprise.`);
   }
 
-  // The furniture and tree categories are part of the complete snapshot.
-  console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
-  const osmExtras = await fetchOsmFurniture(commune.geometry, originLambert93, bbox);
-  console.log(`  ${osmExtras.length} objets OSM conservés dans la commune.`);
+  // OSM is also checkpointed separately: an Overpass outage must not force a
+  // second download of the nine complete IGN layers on the next attempt.
+  let osmExtras = await readCheckpoint(cacheDir, 'osm-extras');
+  if (Array.isArray(osmExtras)) {
+    console.log(`Reprise du mobilier et des arbres OSM depuis le cache : ${osmExtras.length} objets.`);
+  } else {
+    console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
+    osmExtras = await fetchOsmFurniture(commune.geometry, originLambert93, bbox);
+    await writeCheckpoint(cacheDir, 'osm-extras', osmExtras);
+    console.log(`  ${osmExtras.length} objets OSM conservés et enregistrés dans le cache.`);
+  }
 
   console.log('Construction du paquet vectoriel complet depuis les neuf couches IGN…');
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
@@ -993,6 +1049,10 @@ async function run() {
   await fs.rename(temporaryOutput, output);
   console.log(`Fichier : ${output}`);
   console.log('Le monde jouable world.json n’a pas été modifié.');
+  await fs.rm(cacheDir, { recursive: true, force: true }).catch((error) => {
+    console.warn(`  Cache de reprise conservé (nettoyage impossible) : ${error.message}`);
+  });
+  console.log('Extraction complète : cache de reprise nettoyé.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
