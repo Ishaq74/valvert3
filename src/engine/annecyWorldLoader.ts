@@ -793,15 +793,30 @@ function addDoor(group: THREE.Group, terrain: Terrain, anchor: DoorAnchor, width
   door.add(frame, leaf); door.position.set(anchor.x, base, anchor.z); door.rotation.y = anchor.exitYaw; group.add(door);
 }
 
-export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promise<WorldData> {
-  const [cityRaw, terrainBuffer, manifestRaw] = await Promise.all([
-    json(cityUrl),
-    fetch('/data/annecy-terrain.bin', { cache: 'no-store' }).then(async (response) => {
-      if (!response.ok) throw new Error('MNT Annecy absent. Lance pnpm cartography:annecy.');
-      return response.arrayBuffer();
-    }),
-    json(ROOT + 'manifest.json'),
-  ]);
+export async function loadAnnecyWorld(
+  cityUrl = '/data/annecy-city.json',
+  onProgress?: (message: string) => void,
+): Promise<WorldData> {
+  const report = async (message: string): Promise<void> => {
+    onProgress?.(message);
+    // Let React paint the current stage before the next synchronous geometry pass.
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+  };
+
+  await report('Lecture du paquet vectoriel local : routes, bâtiments, végétation et hydrographie…');
+  const cityRaw = await json(cityUrl);
+
+  await report('Lecture du modèle numérique de terrain local (annecy-terrain.bin)…');
+  const terrainResponse = await fetch('/data/annecy-terrain.bin', { cache: 'no-store' });
+  if (!terrainResponse.ok) {
+    throw new Error(`MNT Annecy absent ou inaccessible (HTTP ${terrainResponse.status}) : /data/annecy-terrain.bin. Lance pnpm cartography:annecy.`);
+  }
+  const terrainBuffer = await terrainResponse.arrayBuffer();
+
+  await report('Lecture du manifeste des tuiles 3D locales…');
+  const manifestRaw = await json(ROOT + 'manifest.json');
+
+  await report('Décodage du paquet vectoriel et du relief…');
   const city = cityRaw as City, terrain = parseTerrain(terrainBuffer), manifest = manifestRaw as TileManifest;
   if (city.city?.insee !== '74010' || city.frame?.crs !== 'EPSG:2154' || city.areaKm2 < 67 || city.areaKm2 > 72) {
     throw new Error('Le paquet cartographique ne correspond pas à Annecy (INSEE 74010).');
@@ -809,6 +824,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   if (!city.features.roads.length || !city.features.buildings.length || !manifest.tiles?.length || manifest.schemaVersion < 2) {
     throw new Error('Routes, bâtiments ou tuiles 3D incomplets dans le paquet Annecy.');
   }
+  await report(`Indexation spatiale des ${city.features.buildings.length.toLocaleString('fr-FR')} bâtiments et surfaces d’eau…`);
   const bounds = city.frame.bounds;
   const maxSpan = Math.ceil(Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
   const hw = maxSpan + 1;
@@ -832,6 +848,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     }
     return false;
   };
+  await report(`Construction du réseau piéton à partir de ${city.features.roads.length.toLocaleString('fr-FR')} tronçons routiers…`);
   const graph = buildPedestrianNetwork(city.features.roads, {
     sampleSpacingM: 18,
     snapDistanceM: 8,
@@ -847,6 +864,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     if (!best) throw new Error(`Aucun accès piéton sûr à moins de ${maxDistance} m de (${Math.round(x)}, ${Math.round(z)}).`);
     return best;
   };
+  await report('Vérification des trois adresses BAN et calcul des accès piétons…');
   const storyPlaces = city.storyPlaces;
   if (!storyPlaces?.karimHome || !storyPlaces?.claireHome || !storyPlaces?.school) {
     throw new Error(
@@ -869,6 +887,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   const parkCenter = centerOf(park);
   const schoolCenter = centerOf(schoolLandmark);
 
+  await report('Positionnement des portes de Karim, Claire et du lycée…');
   const aptDoor = doorAnchor(city, graph, collision, storyPlaces.karimHome);
   const claireHomeDoor = doorAnchor(city, graph, collision, storyPlaces.claireHome);
   const schoolDoor = doorAnchor(city, graph, collision, storyPlaces.school, schoolLandmark);
@@ -923,6 +942,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     return best;
   };
   const isBlocked = (x: number, z: number) => blockedByCity(x, z, .38);
+  await report('Préparation de la mini-carte et de la scène communale…');
   const minimapCanvas = makeMinimap(city), exteriorGroup = new THREE.Group();
   exteriorGroup.name = 'Annecy · commune 74010';
 
@@ -940,14 +960,17 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   };
   for (const [kind, file] of Object.entries(manifest.overviewFiles ?? {})) {
     if (!file) continue;
+    await report(`Chargement du maillage global : ${kind} (${file})…`);
     const geometry = asGeometry(await meshPayload(file));
     const object = kind === 'terrain' || kind === 'water' || kind === 'vegetation'
       ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
       : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
     object.frustumCulled = true; exteriorGroup.add(object);
   }
+  await report(`Préparation des ${manifest.tiles.length.toLocaleString('fr-FR')} tuiles 3D détaillées…`);
   const streamer = new AnnecyTileStreamer(manifest.tiles, materials);
   exteriorGroup.add(streamer.group);
+  await report('Construction des arbres issus des données cartographiques…');
   const forest = treeMeshes(city, terrain, collision);
   for (const tree of forest.spots) {
     const key = treeBucketKey(tree.x, tree.z);
@@ -957,11 +980,13 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
   }
   forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
   forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
+  await report('Placement du mobilier urbain et des lampadaires…');
   const street = addWorldFurniture(city, terrain, exteriorGroup, collision);
   addDoor(exteriorGroup, terrain, aptDoor, 1.5, 0x6f4a32);
   addDoor(exteriorGroup, terrain, claireHomeDoor, 1.5, 0x7b5d86);
   addDoor(exteriorGroup, terrain, schoolDoor, 2, 0x36536b);
 
+  await report('Assemblage final de la scène et des éclairages…');
   const shadowTexture = createSoftShadowTexture();
   const labelsGroup = new THREE.Group(); labelsGroup.name = 'Labels de rues et secteurs'; exteriorGroup.add(labelsGroup);
   const activeLabels = new Map<string, THREE.Sprite>();
@@ -1041,5 +1066,6 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
     findPath: (from, to) => graph.findPath(from, to),
     findSafePosition,
   };
+  await report('Carte d’Annecy chargée : relief, réseau piéton, arbres et bâtiments prêts.');
   return world;
 }
