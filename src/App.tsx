@@ -43,7 +43,7 @@ export default function App() {
   const engineRef = useRef<NarrativeWorldEngine | null>(null);
   const rendererRef = useRef<WorldRenderer | null>(null);
   const worldRef = useRef<WorldData | null>(null);
-  const interiorsRef = useRef<Record<'apartment' | 'classroom', BuiltInterior> | null>(null);
+  const interiorsRef = useRef<Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior> | null>(null);
   const subTimerRef = useRef<number | null>(null);
   const transitionTimersRef = useRef<number[]>([]);
   const lastAutosaveRef = useRef(0);
@@ -134,7 +134,7 @@ export default function App() {
       try {
         // Le moteur 3D (three.js) est chargé à part : l'écran de chargement
         // s'affiche avant le téléchargement des gros chunks.
-        const [{ WorldRenderer }, { loadAnnecyWorld }, { buildApartmentInterior, buildClassroomInterior }] =
+        const [{ WorldRenderer }, { loadAnnecyWorld }, { buildApartmentInterior, buildClassroomInterior, buildClaireHomeInterior }] =
           await Promise.all([
             import('./engine/WorldRenderer'),
             import('./engine/annecyWorldLoader'),
@@ -150,9 +150,10 @@ export default function App() {
         }
         const apartment = buildApartmentInterior();
         const classroom = buildClassroomInterior();
+        const claireHome = buildClaireHomeInterior();
         worldRef.current = world;
         setBakedActive(world.bakedActive);
-        interiorsRef.current = { apartment, classroom };
+        interiorsRef.current = { apartment, classroom, claireHome };
 
         const savedAuto = loadFromSlot(AUTOSAVE_SLOT_ID);
         const initialState = migrateGameStateToWorld(
@@ -169,7 +170,7 @@ export default function App() {
         const engine = new NarrativeWorldEngine(
           initialState,
           world,
-          { apartment, classroom },
+          { apartment, classroom, claireHome },
           {
             onSubtitle: showSubtitle,
             onDialogue: (d) => setDialogue(d),
@@ -200,7 +201,7 @@ export default function App() {
           const wr = new WorldRenderer(
             viewportRef.current,
             world,
-            { apartment, classroom },
+            { apartment, classroom, claireHome },
             engine,
             settings,
             {
@@ -253,6 +254,7 @@ export default function App() {
       worldRef.current = null;
       interiorsRef.current?.apartment.dispose();
       interiorsRef.current?.classroom.dispose();
+      interiorsRef.current?.claireHome.dispose();
       interiorsRef.current = null;
       engineRef.current = null;
     };
@@ -562,7 +564,7 @@ export default function App() {
   };
 
   const handleTeleportPreset = useCallback(
-    (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom') => {
+    (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom' | 'claireHome') => {
       const eng = engineRef.current;
       const world = worldRef.current;
       const interiors = interiorsRef.current;
@@ -584,7 +586,7 @@ export default function App() {
         return;
       }
 
-      if (preset === 'apartment' || preset === 'classroom') {
+      if (preset === 'apartment' || preset === 'classroom' || preset === 'claireHome') {
         const sp = interiors[preset].spawn;
         eng.teleportActive(preset, sp.x, sp.z, sp.yaw);
         renderer.syncActiveSceneVisibility(preset);
