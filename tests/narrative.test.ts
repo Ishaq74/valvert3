@@ -36,14 +36,14 @@ function makeWorld(): SeynodWorldData {
   } as unknown as SeynodWorldData;
 }
 
-function makeEngine(state: GameState, world: SeynodWorldData): NarrativeWorldEngine {
+function makeEngine(state: GameState, world: SeynodWorldData, interiors: Record<'apartment' | 'classroom' | 'claireHome', never> = {} as never): NarrativeWorldEngine {
   const callbacks: EngineCallbacks = {
     onSubtitle: () => {},
     onDialogue: () => {},
     onModeChange: () => {},
     onSceneTransition: (_scene, apply) => apply(),
   };
-  return new NarrativeWorldEngine(state, world, {} as never, callbacks);
+  return new NarrativeWorldEngine(state, world, interiors, callbacks);
 }
 
 function advance(engine: NarrativeWorldEngine, worldSeconds: number, dt = 0.05): void {
@@ -92,6 +92,36 @@ test('Karim commence au lycée Gabriel Fauré et les deux protagonistes ont des 
   assert.equal(home?.x, -365);
   assert.equal(home?.z, 1260);
   assert.match(home?.label ?? '', /5 rue du Val Vert/);
+
+  const interior = (spawn: { x: number; z: number; yaw: number }, props: Array<{ id: string; label: string; x: number; z: number }>) => ({
+    group: {},
+    bounds: { minX: -4.85, maxX: 4.85, minZ: -3.85, maxZ: 3.85 },
+    colliders: [],
+    seats: [],
+    props,
+    spawn,
+    exitDoor: { x: 4.75, z: 3.05 },
+    dispose: () => {},
+  });
+  const sceneEngine = makeEngine(state, world, {
+    apartment: interior({ x: -3.4, z: 3.2, yaw: 0 }, []),
+    classroom: interior({ x: -1.4, z: -3.45, yaw: Math.PI }, []),
+    claireHome: interior(
+      { x: 3.55, z: 3.05, yaw: Math.PI / 2 },
+      [{ id: 'claire-home-exit', label: 'Sortir au 5 rue du Val Vert', x: 4.75, z: 3.05 }],
+    ),
+  } as never);
+  sceneEngine.state.activeProtagonist = 'prof';
+  sceneEngine.state.characters.prof.scene = 'exterior';
+  sceneEngine.getInteractionTargets().find((target) => target.id === 'door-claire-home')?.execute();
+  assert.equal(sceneEngine.getActivePose().scene, 'claireHome');
+  assert.equal(sceneEngine.getActivePose().x, 3.55);
+  const leaveClaireHome = sceneEngine.getInteractionTargets().find((target) => target.id === 'claire-home-exit');
+  assert.ok(leaveClaireHome);
+  leaveClaireHome?.execute();
+  assert.equal(sceneEngine.getActivePose().scene, 'exterior');
+  assert.equal(sceneEngine.getActivePose().x, -362);
+  assert.equal(sceneEngine.getActivePose().z, 1260);
 });
 
 test('19h00 : la sonnerie survit à une sauvegarde et déclenche les SMS suivants', () => {
