@@ -952,8 +952,42 @@ async function writeCheckpoint(cacheDir, name, value) {
 
 async function run() {
   const output = path.resolve(process.cwd(), 'public/data/annecy-city.json');
+  const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1';
+
+  // Once a complete snapshot has been generated, normal runs must reuse it.
+  // Refreshes are explicit so terrain baking never redownloads city source layers.
+  if (!forceRefresh) {
+    try {
+      const current = JSON.parse(await fs.readFile(output, 'utf8'));
+      const hasAllLayers = LAYERS.every((layer) =>
+        Number.isFinite(current.source?.candidatesFetched?.[layer.key]),
+      );
+      if (
+        current.city?.insee === CITY_CODE &&
+        current.source?.extractionComplete === true &&
+        Array.isArray(current.osmExtras) &&
+        hasAllLayers
+      ) {
+        console.log('Snapshot vectoriel complet déjà présent : ' + output);
+        console.log(
+          'Annecy : ' +
+            Object.values(current.source.counts ?? {}).reduce((sum, count) => sum + count, 0) +
+            ' objets IGN retenus ; ' +
+            current.osmExtras.length +
+            ' objets OSM.',
+        );
+        console.log('Aucun téléchargement IGN ou Overpass relancé. Pour actualiser les sources, définis ANNECY_FETCH_FORCE=1.');
+        return;
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        console.warn('Snapshot vectoriel existant non réutilisable : ' + error.message);
+      }
+    }
+  }
+
   const cacheDir = path.resolve(process.cwd(), `.cache/annecy-fetch-v${FETCH_CACHE_VERSION}`);
-  if (process.env.ANNECY_FETCH_FORCE === '1') {
+  if (forceRefresh) {
     console.log('ANNECY_FETCH_FORCE=1 : suppression du cache de reprise avant actualisation complète.');
     await fs.rm(cacheDir, { recursive: true, force: true });
   }
@@ -1032,6 +1066,8 @@ async function run() {
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
   dataset.storyPlaces = storyPlaces;
   dataset.osmExtras = osmExtras;
+  dataset.source.extractionComplete = true;
+  dataset.source.extractionCacheVersion = FETCH_CACHE_VERSION;
   dataset.source.osm = {
     provider: 'OpenStreetMap contributors',
     attribution: '© OpenStreetMap contributors',
