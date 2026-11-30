@@ -688,7 +688,7 @@ export class NarrativeWorldEngine {
       // Porte de la salle de classe (Lycée)
       list.push({
         id: 'door-school',
-        label: 'Entrer au lycée (Salle de classe)',
+        label: 'Entrer au lycée Gabriel Fauré (Salle de classe)',
         x: this.world.schoolDoor.x,
         z: this.world.schoolDoor.z,
         scene: 'exterior',
