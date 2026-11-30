@@ -1,6 +1,6 @@
 {
   "name": "Val Vert II",
-  "description": "Simulation narrative contemporaine en monde ouvert à Seynod (Annecy) — Parc du Val Vert, appartement familial et salle de classe.",
+  "description": "Simulation narrative 3D à Annecy — Karim, élève au lycée Gabriel Fauré, et Claire, professeure au même lycée.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
