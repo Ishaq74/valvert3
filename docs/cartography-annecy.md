@@ -10,7 +10,7 @@ Toutes les couches sont projetées en RGF93 / Lambert-93 (EPSG:2154), puis conve
 
 - **IGN BD TOPO V3.5 / Géoplateforme WFS** : commune, bâtiments, tronçons de route, voies nommées, végétation, hydrographie, lieux et équipements, communes déléguées, toponymie. Les lieux-dits non habités proviennent de la couche différentielle.
 - **IGN Géoplateforme / RGE ALTI** : terrain à 10 m par défaut.
-- **OpenStreetMap** : mobilier et arbres individuels lorsque l'API Overpass fournit des éléments dans l'emprise. Les imports OSM sont facultatifs ; leur nombre et les licences sont conservés dans le paquet. Les absences OSM ne sont pas remplacées par de faux objets présentés comme mesurés.
+- **OpenStreetMap** : mobilier urbain et arbres individuels présents dans les catégories interrogées sur toute l'emprise. Cette source est obligatoire pour publier le snapshot complet ; le script utilise des requêtes POST avec un User-Agent identifié et une seconde instance Overpass en secours. Aucun objet absent des données source n'est inventé.
 
 Références : [IGN BD TOPO](https://geoservices.ign.fr/bdtopo), [Géoplateforme WFS](https://cartes.gouv.fr/aide/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/diffusion/wfs/), [API de calcul altimétrique](https://github.com/IGNF/cartes.gouv.fr-documentation/blob/main/content/fr/guides-utilisateur/utiliser-les-services-de-la-geoplateforme/calcul-altimetrique.md), [descriptif BD TOPO 3.5](https://geoservices.ign.fr/sites/default/files/2025-08/DC_BDTOPO_3-5.pdf).
 
@@ -34,7 +34,7 @@ Le paquet `public/data/annecy-city.json` contient :
 - les empreintes des bâtiments, hauteurs, nombres d'étages, altitude de sol/toiture quand disponibles ;
 - les surfaces de végétation et d'eau, les cours d'eau, équipements, communes déléguées et toponymes ;
 - les labels de rues et de secteurs pour la scène jouable et l'inspecteur ;
-- les mobiliers et arbres OSM ponctuels facultatifs.
+- les mobiliers et arbres OSM ponctuels issus des catégories interrogées.
 
 Les hauteurs sans mesure verticale explicite sont estimées depuis le nombre d'étages ou une valeur par défaut ; le manifeste les distingue des hauteurs sourcées.
 
@@ -46,7 +46,7 @@ Les hauteurs sans mesure verticale explicite sont estimées depuis le nombre d'�
 - des tuiles détaillées de **500 m** : terrain, chaussées, trottoirs et volumes de bâtiments extrudés individuellement ;
 - un aperçu communal global à faible détail : terrain décimé à 50 m, axes routiers, contours de bâtiments, frontière, surfaces d'eau, végétation et cours d'eau.
 
-Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des tuiles afin de supprimer les chevauchements aux joints. Les maillages générés et binaires sont ignorés par Git et restent dans les artefacts CI ou dans `public/data/` localement.
+Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des tuiles afin de supprimer les chevauchements aux joints. Les fichiers complets produits dans `public/data/` sont versionnés avec le projet : après la première génération validée, l'application les lit localement et ne relance aucun téléchargement au démarrage. La commande `pnpm cartography:annecy` reste disponible pour actualiser volontairement ce snapshot.
 
 ## Intégration dans le moteur principal
 
@@ -105,4 +105,4 @@ Le workflow de données réextrait la commune, le MNT et les tuiles, valide la s
 - La génération 3D et les fichiers de données ont déjà réussi un contrôle automatisé complet sur les exécutions antérieures ; une nouvelle exécution est requise après les derniers ajustements OSM et le filtre d'obstacles piétons.
 - Le smoke test lance le monde, puis le logement de Claire et la salle de classe sous Chromium/SwiftShader ; il ne remplace pas un contrôle visuel manuel sur un GPU matériel.
 - Aucun FPS, temps de frame p95 ou budget mémoire n'est revendiqué pour le GPU matériel cible tant qu'un benchmark exécuté sur cette machine n'a pas été réalisé.
-- Les objets de mobilier OSM restent facultatifs. Les éléments générés faute de relevé (arbres de zones boisées, lampadaires estimés et bancs de repli) sont des approximations visibles et ne sont pas comptés comme mobilier IGN mesuré.
+- L'extraction OSM fait partie des conditions de validation du snapshot complet ; seules les occurrences réellement présentes dans les catégories interrogées sont intégrées. Les éléments générés faute de relevé (arbres de zones boisées, lampadaires estimés et bancs de repli) restent des approximations visibles et ne sont pas comptés comme mobilier IGN mesuré.

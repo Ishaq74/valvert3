@@ -4,7 +4,7 @@
  *
  * Run: pnpm fetch:annecy
  *
- * The generated JSON is ignored by git and never replaces the legacy world.json.
+ * The generated city snapshot is versioned in Git and never replaces the legacy world.json.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -475,15 +475,24 @@ function findAnnecyFeature(collection) {
   });
 }
 
-async function fetchResponse(url, label, accept = 'application/json, application/geo+json, application/xml, text/xml') {
+async function fetchResponse(
+  url,
+  label,
+  accept = 'application/json, application/geo+json, application/xml, text/xml',
+  requestOptions = {},
+) {
   let lastError;
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const response = await fetch(url, {
+        ...requestOptions,
         signal: controller.signal,
-        headers: { Accept: accept },
+        headers: {
+          Accept: accept,
+          ...(requestOptions.headers ?? {}),
+        },
       });
       const body = await response.text();
       if (!response.ok) {
@@ -799,16 +808,47 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
     way["highway"="street_lamp"](${south},${west},${north},${east});
     node["natural"="tree"](${south},${west},${north},${east});
   );out center tags;`;
-  const responseBody = await fetchResponse(
-    'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query),
-    'OpenStreetMap Overpass',
-    'application/json',
-  );
+
+  // Overpass rejects generic Node/undici user agents with HTTP 406.
+  // Identify this project and prefer POST instead of putting the query in the URL.
+  const endpoints = [
+    'https://overpass.private.coffee/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
+  ];
+  const failures = [];
+  let responseBody = null;
+  for (const endpoint of endpoints) {
+    try {
+      responseBody = await fetchResponse(
+        endpoint,
+        `OpenStreetMap Overpass (${new URL(endpoint).host})`,
+        'application/json',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': 'ValVertII/0.0.0 (+https://github.com/Ishaq74/valvert3)',
+          },
+          body: new URLSearchParams({ data: query }),
+        },
+      );
+      break;
+    } catch (error) {
+      failures.push(`${endpoint}: ${error.message}`);
+      console.warn(`  Instance Overpass indisponible (${new URL(endpoint).host}) : ${error.message}`);
+    }
+  }
+
+  if (responseBody === null) {
+    throw new Error(`Toutes les instances Overpass ont échoué : ${failures.join(' | ')}`);
+  }
+
   const payload = JSON.parse(responseBody);
   if (!Array.isArray(payload.elements)) {
     throw new Error('Overpass : réponse sans liste elements.');
   }
 
+  console.log(`  ${payload.elements.length} éléments OSM reçus avant contrôle de l'emprise.`);
   const extras = [];
   for (const element of payload.elements) {
     const tags = element.tags ?? {};
@@ -837,7 +877,6 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
       const value = tags[key];
       if (typeof value === 'string' && value.trim()) tagsForOutput[key] = value.trim();
     }
-    if (extras.length >= 50_000) break;
     extras.push({
       id: `osm-${element.type}-${element.id}`,
       source: 'OpenStreetMap',
@@ -871,49 +910,49 @@ async function run() {
     `Limite trouvée : ${property(commune.properties, ['nom']) ?? 'Annecy'} ; emprise ${bbox.map((v) => v.toFixed(6)).join(', ')} ; surface ${areaKm2.toFixed(2)} km².`,
   );
 
+  // Resolve narrative anchors before the large downloads, so a BAN failure
+  // cannot waste a full BD TOPO extraction.
+  const projectedBounds = boundsInLambert93(commune.geometry);
+  const originLambert93 = [
+    (projectedBounds[0] + projectedBounds[2]) / 2,
+    (projectedBounds[1] + projectedBounds[3]) / 2,
+  ];
+  console.log('Géocodage des trois adresses narratives via la BAN…');
+  const storyPlaces = await fetchStoryPlaces(originLambert93);
+
+  // Every configured BD TOPO layer belongs to the complete city snapshot.
+  // Never publish a partial package by silently dropping a failed source layer.
   const layerFeatures = {};
   for (const layer of LAYERS) {
-    try {
-      console.log(`Téléchargement de ${layer.typeName}…`);
-      layerFeatures[layer.key] = await fetchLayer(layer, bbox);
-      console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
-    } catch (error) {
-      if (layer.required) throw error;
-      console.warn(`  Couche facultative ignorée : ${error.message}`);
-      layerFeatures[layer.key] = [];
-    }
+    console.log(`Téléchargement de ${layer.typeName}…`);
+    layerFeatures[layer.key] = await fetchLayer(layer, bbox);
+    console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
   }
 
-  let osmExtras = [];
-  try {
-    console.log('Téléchargement facultatif du mobilier urbain et des arbres OpenStreetMap…');
-    osmExtras = await fetchOsmFurniture(
-      commune.geometry,
-      [
-        (boundsInLambert93(commune.geometry)[0] + boundsInLambert93(commune.geometry)[2]) / 2,
-        (boundsInLambert93(commune.geometry)[1] + boundsInLambert93(commune.geometry)[3]) / 2,
-      ],
-      bbox,
-    );
-  } catch (error) {
-    console.warn(`  Données OSM facultatives indisponibles : ${error.message}`);
-  }
+  // The furniture and tree categories are part of the complete snapshot.
+  console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
+  const osmExtras = await fetchOsmFurniture(commune.geometry, originLambert93, bbox);
+  console.log(`  ${osmExtras.length} objets OSM conservés dans la commune.`);
+
+  console.log('Construction du paquet vectoriel complet depuis les neuf couches IGN…');
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
-  dataset.storyPlaces = await fetchStoryPlaces(dataset.frame.originLambert93);
+  dataset.storyPlaces = storyPlaces;
   dataset.osmExtras = osmExtras;
   dataset.source.osm = {
     provider: 'OpenStreetMap contributors',
     attribution: '© OpenStreetMap contributors',
     license: 'Open Database License (ODbL) 1.0',
     count: osmExtras.length,
-    note: 'Mobilier et arbres OSM ponctuels facultatifs. Les éléments absents des données OSM ne sont pas inventés.',
+    note: 'Mobilier et arbres OSM présents dans les catégories interrogées. Aucun objet absent de la source n’est inventé.',
   };
-  await fs.mkdir(path.dirname(output), { recursive: true });
-  await fs.writeFile(output, JSON.stringify(dataset));
   const totals = Object.values(dataset.source.counts).reduce((sum, count) => sum + count, 0);
   console.log(
-    `Carte Annecy préparée : ${dataset.areaKm2} km² ; ${totals} objets retenus ; ${dataset.labels.streets.length} labels de rues ; ${dataset.labels.sectors.length} labels de secteurs.`,
+    `Carte Annecy préparée : ${dataset.areaKm2} km² ; ${totals} objets IGN retenus ; ${osmExtras.length} objets OSM ; ${dataset.labels.streets.length} labels de rues ; ${dataset.labels.sectors.length} labels de secteurs.`,
   );
+  await fs.mkdir(path.dirname(output), { recursive: true });
+  const temporaryOutput = `${output}.tmp`;
+  await fs.writeFile(temporaryOutput, JSON.stringify(dataset));
+  await fs.rename(temporaryOutput, output);
   console.log(`Fichier : ${output}`);
   console.log('Le monde jouable world.json n’a pas été modifié.');
 }

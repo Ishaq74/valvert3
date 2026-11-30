@@ -7,8 +7,3 @@ coverage/
 .env*
 !.env.example
 
-# Local cartography extract; add only after data QA and asset-budget review.
-/public/data/annecy-city.json
-/public/data/annecy-terrain.bin
-/public/data/annecy-terrain.json
-/public/data/annecy-tiles/
