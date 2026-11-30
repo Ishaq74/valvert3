@@ -89,7 +89,9 @@ export function getSceneLabel(scene: SceneId): string {
     case 'apartment':
       return 'Logement · rue du Val Vert';
     case 'classroom':
-      return 'Salle de classe · Lycée';
+      return 'Salle de classe · Lycée Gabriel Fauré';
+    case 'claireHome':
+      return 'Chez Claire · 5 rue du Val Vert';
   }
 }
 
@@ -346,6 +348,17 @@ export function migrateGameStateToWorld(state: GameState, world: WorldData): Gam
   const targetWorld = world.worldId ?? 'seynod-legacy-v1';
   const worldChanged = next.worldId !== targetWorld;
   const anchors = world.storyAnchors;
+
+  // Les anciennes sauvegardes plaçaient parfois Claire dans l'appartement
+  // commun. Son nouveau domicile est une scène distincte à sa propre adresse.
+  if (worldChanged && next.characters.prof.scene === 'apartment') {
+    next.characters.prof.scene = 'claireHome';
+    next.characters.prof.x = 3.55;
+    next.characters.prof.z = 3.05;
+    next.characters.prof.yaw = Math.PI / 2;
+    next.characters.prof.seatedId = null;
+    next.characters.prof.crouched = false;
+  }
 
   const actorAnchors: Record<ProtagonistId, { x: number; z: number; yaw: number }> = {
     karim: anchors?.karim ?? world.startPos,
