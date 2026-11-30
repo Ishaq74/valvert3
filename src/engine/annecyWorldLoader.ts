@@ -312,9 +312,20 @@ function sampleHeight(terrain: Terrain, x: number, z: number): number {
   return best;
 }
 async function json(url: string): Promise<unknown> {
-  const response = await fetch(url, { cache: 'no-store' });
-  if (!response.ok) throw new Error(`Données Annecy absentes (${response.status}) : ${url}. Lance pnpm cartography:annecy.`);
-  return response.json();
+  let response: Response;
+  try {
+    response = await fetch(url, { cache: 'no-store' });
+  } catch (error) {
+    throw new Error(`Impossible de lire le fichier cartographique local ${url} : ${error instanceof Error ? error.message : String(error)}.`);
+  }
+  if (!response.ok) {
+    throw new Error(`Fichier cartographique local absent ou inaccessible : ${url} (HTTP ${response.status}). Génère les données avec pnpm cartography:annecy.`);
+  }
+  try {
+    return await response.json();
+  } catch (error) {
+    throw new Error(`Le fichier cartographique local ${url} n’est pas un JSON valide : ${error instanceof Error ? error.message : String(error)}.`);
+  }
 }
 function parseTerrain(buffer: ArrayBuffer): Terrain {
   const bytes = new Uint8Array(buffer), view = new DataView(buffer);
