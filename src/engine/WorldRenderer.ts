@@ -37,7 +37,7 @@ export class WorldRenderer {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private world: WorldData;
-  private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
+  private interiors: Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior>;
   private engine: NarrativeWorldEngine;
   private settings: ComfortSettings;
   private cb: RendererCallbacks;
@@ -205,6 +205,7 @@ export class WorldRenderer {
     this.scene.add(this.world.exteriorGroup);
     this.scene.add(this.interiors.apartment.group);
     this.scene.add(this.interiors.classroom.group);
+    this.scene.add(this.interiors.claireHome.group);
     this.scene.add(this.actorRoot);
     this.scene.add(this.sky.group);
     this.scene.add(this.snowPoints);
@@ -379,6 +380,7 @@ export class WorldRenderer {
     this.world.exteriorGroup.visible = isExt;
     this.interiors.apartment.group.visible = sceneId === 'apartment';
     this.interiors.classroom.group.visible = sceneId === 'classroom';
+    this.interiors.claireHome.group.visible = sceneId === 'claireHome';
     this.hemi.visible = isExt;
     this.sun.visible = isExt;
     if (!isExt) {
