@@ -318,7 +318,7 @@ export default function App() {
     saveToSlot(AUTOSAVE_SLOT_ID, fresh, 'Sauvegarde automatique');
     refreshSlots();
     startOrResume('play');
-    showSubtitle('18 h 50. Le parc du Val Vert, après les cours. Ton téléphone est dans ta poche.', 6200);
+    showSubtitle('18 h 50. Fin de journée au lycée Gabriel Fauré. Ton téléphone est dans ta poche.', 6200);
   }, [refreshSlots, showSubtitle, startOrResume]);
 
   const handleSwitchProtagonist = useCallback(
