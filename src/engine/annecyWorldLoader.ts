@@ -180,20 +180,69 @@ function nearestPointOnRing(point: CityPoint, ring: CityPoint[]): { point: CityP
   return { point: best, distance };
 }
 
-function buildingForAddress(city: City, place: StoryPlace): Feature {
+function featureArea(feature: Feature): number {
+  return polygonRings(feature.geometry).reduce((total, polygon) => {
+    const ringArea = (ring: CityPoint[]) => {
+      let twiceArea = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        twiceArea += a[0] * b[1] - b[0] * a[1];
+      }
+      return Math.abs(twiceArea) * 0.5;
+    };
+    return total + Math.max(0, ringArea(polygon[0] ?? []) -
+      polygon.slice(1).reduce((sum, hole) => sum + ringArea(hole), 0));
+  }, 0);
+}
+
+function distanceToBuilding(building: Feature, target: CityPoint): number {
+  let best = Infinity;
+  for (const polygon of polygonRings(building.geometry)) {
+    const outer = polygon[0];
+    if (!outer || outer.length < 4) continue;
+    const inside = containsRing(target, outer) &&
+      !polygon.slice(1).some((hole) => containsRing(target, hole));
+    best = Math.min(best, inside ? 0 : nearestPointOnRing(target, outer).distance);
+  }
+  return best;
+}
+
+/**
+ * A BAN door point can lie on a tiny annex attached to a residential block.
+ * For a home address, prefer the nearest residential footprint to that point.
+ * For a school address, prefer the largest building inside the named school
+ * parcel/campus polygon, rather than a small gatehouse or outbuilding nearest
+ * to the postal-address point.
+ */
+function buildingForAddress(city: City, place: StoryPlace, campus?: Feature): Feature {
   const target: CityPoint = [place.x, place.z];
   let best: Feature | null = null;
   let bestDistance = Infinity;
-  for (const building of city.features.buildings) {
-    for (const polygon of polygonRings(building.geometry)) {
-      const outer = polygon[0];
-      if (!outer || outer.length < 4) continue;
-      const isInside = containsRing(target, outer) && !polygon.slice(1).some((hole) => containsRing(target, hole));
-      const distance = isInside ? 0 : nearestPointOnRing(target, outer).distance;
+
+  if (place.resident) {
+    for (const building of city.features.buildings) {
+      if (!/résidentiel/i.test(building.usage ?? '')) continue;
+      const distance = distanceToBuilding(building, target);
       if (distance < bestDistance) { bestDistance = distance; best = building; }
-      if (distance === 0) break;
     }
-    if (bestDistance === 0) break;
+    if (best && bestDistance <= 45) return best;
+    best = null;
+    bestDistance = Infinity;
+  }
+
+  if (campus) {
+    const campusBuildings = city.features.buildings
+      .filter((building) => featureContainsPoint(campus, centerOf(building)))
+      .filter((building) => featureArea(building) >= 80)
+      .sort((a, b) => featureArea(b) - featureArea(a));
+    if (campusBuildings.length) {
+      return campusBuildings[0];
+    }
+  }
+
+  for (const building of city.features.buildings) {
+    const distance = distanceToBuilding(building, target);
+    if (distance < bestDistance) { bestDistance = distance; best = building; }
   }
   if (!best || bestDistance > 45) {
     throw new Error(
@@ -327,9 +376,10 @@ function doorAnchor(
   graph: ReturnType<typeof buildPedestrianNetwork>,
   collision: ReturnType<typeof createCityCollisionIndex>,
   place: StoryPlace,
+  campus?: Feature,
 ): DoorAnchor {
   const addressPoint: CityPoint = [place.x, place.z];
-  const building = buildingForAddress(city, place);
+  const building = buildingForAddress(city, place, campus);
   const road = nearestRoadPoint(city, addressPoint);
   let facade: CityPoint = addressPoint;
   let facadeDistance = Infinity;
@@ -812,7 +862,7 @@ export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promi
 
   const aptDoor = doorAnchor(city, graph, collision, storyPlaces.karimHome);
   const claireHomeDoor = doorAnchor(city, graph, collision, storyPlaces.claireHome);
-  const schoolDoor = doorAnchor(city, graph, collision, storyPlaces.school);
+  const schoolDoor = doorAnchor(city, graph, collision, storyPlaces.school, schoolLandmark);
 
   const start = safeAt(schoolDoor.exitX, schoolDoor.exitZ, 90);
   const startYaw = schoolDoor.exitYaw + Math.PI;
