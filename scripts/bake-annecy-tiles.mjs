@@ -852,6 +852,59 @@ async function run() {
   const city = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-city.json'), 'utf8'));
   const terrain = parseTerrain(await fs.readFile(path.join(dataDir, 'annecy-terrain.bin')));
   const outputDir = path.join(dataDir, 'annecy-tiles');
+  const manifestPath = path.join(outputDir, 'manifest.json');
+  const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1' || process.env.ANNECY_BAKE_FORCE === '1';
+
+  if (!forceRefresh && city.source?.extractionComplete === true) {
+    try {
+      const current = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+      const requiredOverview = ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways'];
+      const overviewComplete = requiredOverview.every((kind) =>
+        typeof current.overviewFiles?.[kind] === 'string',
+      );
+      const assets = [
+        ...Object.values(current.overviewFiles ?? {}),
+        ...(current.tiles ?? []).flatMap((tile) => Object.values(tile.files ?? {})),
+      ];
+      let assetsComplete = assets.length > 0;
+      for (const file of assets) {
+        try {
+          await fs.access(path.join(outputDir, file));
+        } catch {
+          assetsComplete = false;
+          break;
+        }
+      }
+      const sameSnapshot =
+        current.city?.insee === city.city?.insee &&
+        current.citySnapshotRetrievedAt === city.source?.retrievedAt &&
+        current.terrainSnapshotRequestedAt === terrain.header.source?.requestedAt &&
+        current.terrainStepM === terrain.header.grid.stepM &&
+        JSON.stringify(current.frame?.originLambert93) === JSON.stringify(city.frame?.originLambert93);
+      const hasMeshes =
+        current.schemaVersion >= 2 &&
+        current.tiles?.length > 0 &&
+        current.quality?.tileCount === current.tiles.length &&
+        current.quality?.roadTriangles > 0 &&
+        current.quality?.buildingTriangles > 0;
+      if (sameSnapshot && overviewComplete && assetsComplete && hasMeshes) {
+        console.log(
+          'Tuiles 3D locales déjà complètes : ' +
+            current.tiles.length +
+            ' tuiles et ' +
+            assets.length +
+            ' fichiers vérifiés.',
+        );
+        console.log('Aucun re-bake nécessaire. Pour reconstruire après actualisation, définis ANNECY_FETCH_FORCE=1.');
+        return;
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        console.warn('Maillages locaux existants non réutilisables : ' + error.message);
+      }
+    }
+  }
+
   await fs.rm(outputDir, { recursive: true, force: true });
   await fs.mkdir(outputDir, { recursive: true });
 
@@ -878,6 +931,8 @@ async function run() {
     tileSizeM: TILE_SIZE_M,
     frame: city.frame,
     terrainStepM: terrain.header.grid.stepM,
+    citySnapshotRetrievedAt: city.source?.retrievedAt ?? null,
+    terrainSnapshotRequestedAt: terrain.header.source?.requestedAt ?? null,
     overviewStepM: 50,
     overviewFiles,
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',
@@ -954,7 +1009,7 @@ async function run() {
     estimatedBuildingHeights: buildingStats.estimatedHeights,
     skippedBuildingFootprints: buildingStats.skippedFootprints,
   };
-  await fs.writeFile(path.join(outputDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
   console.log(
     `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; bâtiments ${buildingTriangles} triangles (${buildingStats.measuredHeights} hauteurs mesurées, ${buildingStats.estimatedHeights} estimées).`,
   );
