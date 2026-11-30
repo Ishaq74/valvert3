@@ -49,6 +49,7 @@ export default function App() {
   const lastAutosaveRef = useRef(0);
 
   const [loadingState, setLoadingState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadingMessage, setLoadingMessage] = useState<string>('Préparation du chargement…');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [webglWarning, setWebglWarning] = useState<string>('');
 
@@ -132,6 +133,7 @@ export default function App() {
 
     async function init() {
       try {
+        setLoadingMessage('Chargement des modules 3D et des scènes narratives…');
         // Le moteur 3D (three.js) est chargé à part : l'écran de chargement
         // s'affiche avant le téléchargement des gros chunks.
         const [{ WorldRenderer }, { loadAnnecyWorld }, { buildApartmentInterior, buildClassroomInterior, buildClaireHomeInterior }] =
@@ -143,11 +145,14 @@ export default function App() {
         if (cancelled) return;
         // Le nouveau monde extérieur est l'ensemble de la commune d'Annecy.
         // Les intérieurs narratifs restent des scènes séparées et sont conservés.
-        const world = await loadAnnecyWorld('/data/annecy-city.json');
+        const world = await loadAnnecyWorld('/data/annecy-city.json', (message) => {
+          if (!cancelled) setLoadingMessage(message);
+        });
         if (cancelled) {
           world.dispose();
           return;
         }
+        setLoadingMessage('Construction des intérieurs de Karim, Claire et du lycée…');
         const apartment = buildApartmentInterior();
         const classroom = buildClassroomInterior();
         const claireHome = buildClaireHomeInterior();
@@ -167,6 +172,7 @@ export default function App() {
           }
         }
 
+        setLoadingMessage('Initialisation du moteur narratif et des personnages…');
         const engine = new NarrativeWorldEngine(
           initialState,
           world,
@@ -198,6 +204,7 @@ export default function App() {
         setEngineInstance(engine);
 
         if (viewportRef.current) {
+          setLoadingMessage('Démarrage du rendu 3D et des contrôles…');
           const wr = new WorldRenderer(
             viewportRef.current,
             world,
@@ -653,8 +660,14 @@ export default function App() {
       {loadingState === 'loading' && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e131b] px-6 text-center">
           <h1 className="font-serif text-4xl font-semibold text-[#f1f0e6]">Val Vert II</h1>
-          <p className="mt-2 text-sm text-[#e9eadf]/70">
-            Chargement des données d’Annecy · relief, routes et bâtiments…
+          <div className="mt-7 h-1.5 w-56 overflow-hidden rounded-full bg-white/10">
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-[#b7c69a]" />
+          </div>
+          <p role="status" aria-live="polite" className="mt-5 max-w-xl text-sm leading-6 text-[#e9eadf]/85">
+            {loadingMessage}
+          </p>
+          <p className="mt-3 max-w-lg text-xs leading-5 text-[#e9eadf]/45">
+            Les fichiers cartographiques sont lus depuis public/data. Aucun téléchargement IGN ou OpenStreetMap n’est lancé par pnpm dev.
           </p>
         </div>
       )}
@@ -663,7 +676,15 @@ export default function App() {
       {loadingState === 'error' && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e131b] px-6 text-center">
           <h1 className="font-serif text-3xl font-semibold text-[#e9a46b]">Chargement interrompu</h1>
-          <p className="mt-2 max-w-md text-sm text-[#e9eadf]/80">{errorMessage}</p>
+          <p className="mt-4 max-w-xl text-xs leading-5 text-[#e9eadf]/50">Dernière étape : {loadingMessage}</p>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-[#e9eadf]/85">{errorMessage}</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-7 rounded border border-[#b7c69a]/50 px-5 py-2 text-sm text-[#e9eadf] transition hover:bg-white/10"
+          >
+            Réessayer le chargement
+          </button>
         </div>
       )}
 

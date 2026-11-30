@@ -17,6 +17,7 @@ export const INITIAL_BBOX = [5.9, 45.75, 6.45, 46.05]; // lon/lat, CRS:84
 const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_FEATURES_PER_LAYER = 250_000;
 const MAX_RETRIES = 3;
+const FETCH_CACHE_VERSION = 1;
 const INTERSECTION_SAMPLE_METRES = 8;
 const WFS_CRS = 'urn:ogc:def:crs:EPSG::4326';
 
@@ -480,11 +481,15 @@ async function fetchResponse(
   label,
   accept = 'application/json, application/geo+json, application/xml, text/xml',
   requestOptions = {},
+  limits = {},
 ) {
+  const timeoutMs = limits.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const maxRetries = limits.maxRetries ?? MAX_RETRIES;
+  const stopStatuses = limits.stopStatuses ?? [];
   let lastError;
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(url, {
         ...requestOptions,
@@ -497,14 +502,23 @@ async function fetchResponse(
       const body = await response.text();
       if (!response.ok) {
         const error = new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
-        error.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+        error.status = response.status;
+        error.retryable = !stopStatuses.includes(response.status) &&
+          (response.status === 408 || response.status === 429 || response.status >= 500);
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter) error.retryAfter = retryAfter;
         throw error;
       }
       return body;
     } catch (error) {
       lastError = error;
       if (error?.retryable === false) throw error;
-      if (attempt + 1 < MAX_RETRIES) await new Promise((resolve) => setTimeout(resolve, 600 * 2 ** attempt));
+      if (attempt + 1 < maxRetries) {
+        const retryDelay = error?.retryAfter && /^\\d+$/.test(error.retryAfter)
+          ? Number(error.retryAfter) * 1000
+          : 600 * 2 ** attempt;
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      }
     } finally {
       clearTimeout(timeout);
     }
@@ -809,19 +823,23 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
     node["natural"="tree"](${south},${west},${north},${east});
   );out center tags;`;
 
-  // Overpass rejects generic Node/undici user agents with HTTP 406.
-  // Identify this project and prefer POST instead of putting the query in the URL.
+  // Sequential failover only: never parallelize or spray the same query across
+  // public instances. VK Maps is listed by the OSM wiki as a global instance.
   const endpoints = [
     'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass-api.de/api/interpreter',
   ];
   const failures = [];
-  let responseBody = null;
+  let payload = null;
+
   for (const endpoint of endpoints) {
+    const host = new URL(endpoint).host;
+    console.log(`  Interrogation Overpass : ${host} (une requête, délai client 75 s)…`);
     try {
-      responseBody = await fetchResponse(
+      const responseBody = await fetchResponse(
         endpoint,
-        `OpenStreetMap Overpass (${new URL(endpoint).host})`,
+        `OpenStreetMap Overpass (${host})`,
         'application/json',
         {
           method: 'POST',
@@ -831,21 +849,42 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
           },
           body: new URLSearchParams({ data: query }),
         },
+        {
+          timeoutMs: 75_000,
+          maxRetries: 1,
+          stopStatuses: [429],
+        },
       );
+
+      const candidate = JSON.parse(responseBody);
+      if (!Array.isArray(candidate.elements)) {
+        throw new Error('Réponse Overpass sans tableau elements.');
+      }
+      if (candidate.remark) {
+        throw new Error(`Réponse Overpass incomplète : ${candidate.remark}`);
+      }
+      payload = candidate;
+      console.log(`  Réponse complète reçue de ${host} : ${payload.elements.length} éléments bruts.`);
       break;
     } catch (error) {
-      failures.push(`${endpoint}: ${error.message}`);
-      console.warn(`  Instance Overpass indisponible (${new URL(endpoint).host}) : ${error.message}`);
+      const detail = `${host}: ${error.message}`;
+      failures.push(detail);
+
+      // A 429 is an explicit rate-limit response. Respect it; do not retry on
+      // another public endpoint or risk turning the same block into more load.
+      if (error?.status === 429) {
+        throw new Error(`Overpass a renvoyé HTTP 429 (limite de requêtes). Arrêt sans bascule vers un autre serveur. Détail : ${detail}`);
+      }
+
+      console.warn(`  Échec Overpass sur ${host} : ${error.message}`);
+      if (endpoints.indexOf(endpoint) < endpoints.length - 1) {
+        console.log('  Bascule séquentielle vers l’instance suivante après indisponibilité du serveur.');
+      }
     }
   }
 
-  if (responseBody === null) {
-    throw new Error(`Toutes les instances Overpass ont échoué : ${failures.join(' | ')}`);
-  }
-
-  const payload = JSON.parse(responseBody);
-  if (!Array.isArray(payload.elements)) {
-    throw new Error('Overpass : réponse sans liste elements.');
+  if (!payload) {
+    throw new Error(`Aucune instance Overpass n’a fourni une réponse complète. ${failures.join(' | ')}`);
   }
 
   console.log(`  ${payload.elements.length} éléments OSM reçus avant contrôle de l'emprise.`);
@@ -891,15 +930,84 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
   return extras;
 }
 
+async function readCheckpoint(cacheDir, name) {
+  const file = path.join(cacheDir, `${name}.json`);
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8'));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    console.warn(`  Point de reprise ${name} illisible : ${error.message}. Il sera retéléchargé.`);
+    await fs.rm(file, { force: true });
+    return null;
+  }
+}
+
+async function writeCheckpoint(cacheDir, name, value) {
+  await fs.mkdir(cacheDir, { recursive: true });
+  const file = path.join(cacheDir, `${name}.json`);
+  const temporary = `${file}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify(value));
+  await fs.rename(temporary, file);
+}
+
 async function run() {
   const output = path.resolve(process.cwd(), 'public/data/annecy-city.json');
-  console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche BDTOPO_V3:commune…`);
-  const communes = await fetchWfsPage('BDTOPO_V3:commune', INITIAL_BBOX, 0, 500);
-  const commune = findAnnecyFeature(communes);
-  if (!commune) {
-    throw new Error(
-      `La commune INSEE ${CITY_CODE} n’a pas été trouvée dans le WFS. Réponse : ${communes.features.length} communes.`,
-    );
+  const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1';
+
+  // Once a complete snapshot has been generated, normal runs must reuse it.
+  // Refreshes are explicit so terrain baking never redownloads city source layers.
+  if (!forceRefresh) {
+    try {
+      const current = JSON.parse(await fs.readFile(output, 'utf8'));
+      const hasAllLayers = LAYERS.every((layer) =>
+        Number.isFinite(current.source?.candidatesFetched?.[layer.key]),
+      );
+      if (
+        current.city?.insee === CITY_CODE &&
+        current.source?.extractionComplete === true &&
+        Array.isArray(current.osmExtras) &&
+        hasAllLayers
+      ) {
+        console.log('Snapshot vectoriel complet déjà présent : ' + output);
+        console.log(
+          'Annecy : ' +
+            Object.values(current.source.counts ?? {}).reduce((sum, count) => sum + count, 0) +
+            ' objets IGN retenus ; ' +
+            current.osmExtras.length +
+            ' objets OSM.',
+        );
+        console.log('Aucun téléchargement IGN ou Overpass relancé. Pour actualiser les sources, définis ANNECY_FETCH_FORCE=1.');
+        return;
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        console.warn('Snapshot vectoriel existant non réutilisable : ' + error.message);
+      }
+    }
+  }
+
+  const cacheDir = path.resolve(process.cwd(), `.cache/annecy-fetch-v${FETCH_CACHE_VERSION}`);
+  if (forceRefresh) {
+    console.log('ANNECY_FETCH_FORCE=1 : suppression du cache de reprise avant actualisation complète.');
+    await fs.rm(cacheDir, { recursive: true, force: true });
+  }
+  await fs.mkdir(cacheDir, { recursive: true });
+  console.log(`Cache de reprise local : ${cacheDir}`);
+  console.log('En cas d’échec, les couches déjà téléchargées seront conservées pour la prochaine tentative.');
+
+  let commune = await readCheckpoint(cacheDir, 'commune');
+  if (commune?.geometry) {
+    console.log('Limite communale reprise depuis le cache local.');
+  } else {
+    console.log(`Recherche de la commune INSEE ${CITY_CODE} dans la couche BDTOPO_V3:commune…`);
+    const communes = await fetchWfsPage('BDTOPO_V3:commune', INITIAL_BBOX, 0, 500);
+    commune = findAnnecyFeature(communes);
+    if (!commune) {
+      throw new Error(
+        `La commune INSEE ${CITY_CODE} n’a pas été trouvée dans le WFS. Réponse : ${communes.features.length} communes.`,
+      );
+    }
+    await writeCheckpoint(cacheDir, 'commune', commune);
   }
 
   const bbox = geographicBounds(commune.geometry);
@@ -917,27 +1025,49 @@ async function run() {
     (projectedBounds[0] + projectedBounds[2]) / 2,
     (projectedBounds[1] + projectedBounds[3]) / 2,
   ];
-  console.log('Géocodage des trois adresses narratives via la BAN…');
-  const storyPlaces = await fetchStoryPlaces(originLambert93);
+  let storyPlaces = await readCheckpoint(cacheDir, 'story-places');
+  if (storyPlaces?.karimHome && storyPlaces?.claireHome && storyPlaces?.school) {
+    console.log('Adresses BAN reprises depuis le cache local.');
+  } else {
+    console.log('Géocodage des trois adresses narratives via la BAN…');
+    storyPlaces = await fetchStoryPlaces(originLambert93);
+    await writeCheckpoint(cacheDir, 'story-places', storyPlaces);
+  }
 
   // Every configured BD TOPO layer belongs to the complete city snapshot.
   // Never publish a partial package by silently dropping a failed source layer.
   const layerFeatures = {};
   for (const layer of LAYERS) {
+    const cachedLayer = await readCheckpoint(cacheDir, `layer-${layer.key}`);
+    if (Array.isArray(cachedLayer)) {
+      layerFeatures[layer.key] = cachedLayer;
+      console.log(`Reprise de ${layer.typeName} depuis le cache : ${cachedLayer.length} objets candidats.`);
+      continue;
+    }
     console.log(`Téléchargement de ${layer.typeName}…`);
     layerFeatures[layer.key] = await fetchLayer(layer, bbox);
-    console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
+    await writeCheckpoint(cacheDir, `layer-${layer.key}`, layerFeatures[layer.key]);
+    console.log(`  ${layerFeatures[layer.key].length} objets candidats enregistrés dans le cache de reprise.`);
   }
 
-  // The furniture and tree categories are part of the complete snapshot.
-  console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
-  const osmExtras = await fetchOsmFurniture(commune.geometry, originLambert93, bbox);
-  console.log(`  ${osmExtras.length} objets OSM conservés dans la commune.`);
+  // OSM is also checkpointed separately: an Overpass outage must not force a
+  // second download of the nine complete IGN layers on the next attempt.
+  let osmExtras = await readCheckpoint(cacheDir, 'osm-extras');
+  if (Array.isArray(osmExtras)) {
+    console.log(`Reprise du mobilier et des arbres OSM depuis le cache : ${osmExtras.length} objets.`);
+  } else {
+    console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
+    osmExtras = await fetchOsmFurniture(commune.geometry, originLambert93, bbox);
+    await writeCheckpoint(cacheDir, 'osm-extras', osmExtras);
+    console.log(`  ${osmExtras.length} objets OSM conservés et enregistrés dans le cache.`);
+  }
 
   console.log('Construction du paquet vectoriel complet depuis les neuf couches IGN…');
   const dataset = buildAnnecyCityPackage(commune, layerFeatures);
   dataset.storyPlaces = storyPlaces;
   dataset.osmExtras = osmExtras;
+  dataset.source.extractionComplete = true;
+  dataset.source.extractionCacheVersion = FETCH_CACHE_VERSION;
   dataset.source.osm = {
     provider: 'OpenStreetMap contributors',
     attribution: '© OpenStreetMap contributors',
@@ -955,6 +1085,10 @@ async function run() {
   await fs.rename(temporaryOutput, output);
   console.log(`Fichier : ${output}`);
   console.log('Le monde jouable world.json n’a pas été modifié.');
+  await fs.rm(cacheDir, { recursive: true, force: true }).catch((error) => {
+    console.warn(`  Cache de reprise conservé (nettoyage impossible) : ${error.message}`);
+  });
+  console.log('Extraction complète : cache de reprise nettoyé.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
