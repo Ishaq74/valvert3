@@ -20,30 +20,49 @@ const world = {
 } as unknown as WorldData;
 
 const state = createFreshGameState(world);
-const jsonV4 = exportStateAsJson(state, 'test');
+const jsonV5 = exportStateAsJson(state, 'test');
+const envelopeV5 = JSON.parse(jsonV5) as { version: number; state: Record<string, unknown> };
+const v4State = { ...envelopeV5.state, version: 4 };
+const jsonV4 = JSON.stringify({ ...envelopeV5, version: 4, state: v4State });
+const { worldId: _legacyWorldId, ...legacyFields } = envelopeV5.state;
+const v3State = { ...legacyFields, version: 3 };
+const jsonV3 = JSON.stringify({ ...envelopeV5, version: 3, state: v3State });
+const jsonV2 = JSON.stringify({ ...envelopeV5, version: 2 });
+
 const municipalState = JSON.parse(JSON.stringify(state)) as typeof state;
 municipalState.characters.karim.x = 5_420;
 municipalState.characters.karim.z = -8_120;
 municipalState.npcs.garnier.wpIdx = 125_000;
 const jsonMunicipal = exportStateAsJson(municipalState, 'Annecy — zone nord');
-const envelopeV4 = JSON.parse(jsonV4) as { version: number; state: Record<string, unknown> };
-const { worldId: _legacyWorldId, ...legacyFields } = envelopeV4.state;
-const legacyState = { ...legacyFields, version: 3 };
-const jsonV3 = JSON.stringify({ ...envelopeV4, version: 3, state: legacyState });
-const jsonV2 = JSON.stringify({ ...envelopeV4, version: 2 });
 
-test('les enveloppes courantes sont écrites en version 4 avec un identifiant de monde', () => {
-  assert.equal(SAVE_VERSION, 4);
-  assert.equal(envelopeV4.version, 4);
-  assert.equal(envelopeV4.state.worldId, 'annecy-74010-v1');
+const claireHomeState = JSON.parse(JSON.stringify(state)) as typeof state;
+claireHomeState.characters.prof.scene = 'claireHome';
+claireHomeState.characters.prof.x = 3.55;
+claireHomeState.characters.prof.z = 3.05;
+const jsonClaireHome = exportStateAsJson(claireHomeState, 'Chez Claire');
+
+test('les enveloppes courantes sont écrites en version 5 avec un identifiant de monde', () => {
+  assert.equal(SAVE_VERSION, 5);
+  assert.equal(envelopeV5.version, 5);
+  assert.equal(envelopeV5.state.worldId, 'annecy-74010-v1');
 });
 
-test('une sauvegarde version 3 est migrée vers le format 4 et son monde historique est identifié', () => {
+test('une sauvegarde version 4 est migrée au format 5', () => {
+  const result = parseImportedSaveJson(jsonV4);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.envelope.version, 5);
+    assert.equal(result.envelope.state.version, 5);
+    assert.equal(result.envelope.state.worldId, 'annecy-74010-v1');
+  }
+});
+
+test('une sauvegarde version 3 est migrée au format 5 et son monde historique est identifié', () => {
   const result = parseImportedSaveJson(jsonV3);
   assert.equal(result.ok, true);
   if (result.ok) {
-    assert.equal(result.envelope.version, 4);
-    assert.equal(result.envelope.state.version, 4);
+    assert.equal(result.envelope.version, 5);
+    assert.equal(result.envelope.state.version, 5);
     assert.equal(result.envelope.state.worldId, 'seynod-legacy-v1');
   }
 });
@@ -85,8 +104,16 @@ test('une sauvegarde accepte les coordonnées de toute la commune et les index d
   }
 });
 
+test('une sauvegarde reconnaît la scène de Claire, séparée du logement de Karim', () => {
+  const result = parseImportedSaveJson(jsonClaireHome);
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.equal(result.envelope.state.characters.prof.scene, 'claireHome');
+  }
+});
+
 test('un aller-retour conserve les faits, la narration et la graine', () => {
-  const result = parseImportedSaveJson(jsonV4);
+  const result = parseImportedSaveJson(jsonV5);
   assert.equal(result.ok, true);
   if (result.ok) {
     assert.equal(result.envelope.state.rngSeed, state.rngSeed);
