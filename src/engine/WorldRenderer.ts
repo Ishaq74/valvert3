@@ -119,7 +119,7 @@ export class WorldRenderer {
   constructor(
     container: HTMLElement,
     world: WorldData,
-    interiors: Record<'apartment' | 'classroom', BuiltInterior>,
+    interiors: Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior>,
     engine: NarrativeWorldEngine,
     initialSettings: ComfortSettings,
     callbacks: RendererCallbacks,
