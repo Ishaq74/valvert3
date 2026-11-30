@@ -243,7 +243,7 @@ export function createFreshGameState(world: WorldData): GameState {
         calls: [],
         agenda: [
           { id: 'ka-1', time: '18:50', title: 'Fin de journée au lycée Gabriel Fauré', place: '2 avenue du Rhône · Annecy', done: true },
-          { id: 'ka-2', time: '19:30', title: 'Dîner à la maison', place: 'Appartement familial', done: false },
+          { id: 'ka-2', time: '19:30', title: 'Dîner à la maison', place: '9 rue du Val Vert · chez Karim', done: false },
         ],
         notes: [
           {
@@ -318,8 +318,8 @@ export function createFreshGameState(world: WorldData): GameState {
         ],
         calls: [],
         agenda: [
-          { id: 'ra-1', time: '18:55', title: 'Vérifier le courrier et préparer le dîner', place: 'Appartement familial', done: false },
-          { id: 'ra-2', time: '19:30', title: 'Manger avec Karim avant le retour de Nadia', place: 'Appartement familial', done: false },
+          { id: 'ra-1', time: '18:55', title: 'Vérifier le courrier et préparer le dîner', place: '9 rue du Val Vert · chez Karim et Rachid', done: false },
+          { id: 'ra-2', time: '19:30', title: 'Manger avec Karim avant le retour de Nadia', place: '9 rue du Val Vert · chez Karim', done: false },
         ],
         notes: [
           {
