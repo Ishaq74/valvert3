@@ -21,6 +21,8 @@
     }
   },
   "terrainStepM": 10,
+  "citySnapshotRetrievedAt": "2026-11-30T16:18:59.443Z",
+  "terrainSnapshotRequestedAt": "2026-11-30T14:00:07.061Z",
   "overviewStepM": 50,
   "overviewFiles": {
     "terrain": "terrain-overview.bin",
