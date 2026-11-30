@@ -1,6 +1,6 @@
 # Val Vert II
 
-Val Vert II est un jeu narratif 3D dont le récit est centré sur le secteur du Val Vert à Seynod. Le monde extérieur jouable utilise désormais la géométrie de **toute la commune nouvelle d'Annecy** (code INSEE 74010), dans un repère métrique Lambert-93. Les intérieurs narratifs de l'appartement et du lycée restent des scènes séparées.
+Val Vert II est un jeu narratif 3D dont le récit est centré sur le secteur du Val Vert à Seynod. Le monde extérieur jouable utilise désormais la géométrie de **toute la commune nouvelle d'Annecy** (code INSEE 74010), dans un repère métrique Lambert-93. Les trois intérieurs narratifs — logement de Karim, logement distinct de Claire et salle de classe du lycée — restent des scènes séparées.
 
 ## Installation et premier lancement
 
@@ -23,7 +23,7 @@ Les fichiers sont placés sous `public/data/` et ignorés par Git. La récupéra
 
 Au démarrage, le moteur charge la commune entière d'Annecy : relief IGN, surfaces d'eau et de végétation, axes routiers et tuiles détaillées autour du joueur. Les empreintes de bâtiments sont extrudées individuellement. Les arbres, bancs, lampadaires et éléments de mobilier sont instanciés à partir des données disponibles ou signalés comme estimés.
 
-Le scénario est ancré sur trois adresses géocodées indépendamment par la Base Adresse Nationale : Karim habite au **9 rue du Val Vert**, Claire au **5 rue du Val Vert**, et tous deux sont rattachés au **lycée Gabriel Fauré, 2 avenue du Rhône** (Karim y est élève, Claire y enseigne). Les portes sont reliées aux empreintes de bâtiments BD TOPO correspondantes ; elles ne sont pas déduites d'anciennes coordonnées locales. Les PNJ suivent le réseau piéton construit à partir des routes réelles ; le graphe est contrôlé contre les bâtiments, l'eau et la limite communale. Les anciennes sauvegardes version 3 sont migrées vers le monde Annecy ; les intérieurs conservent leurs coordonnées propres.
+Le scénario est ancré sur trois adresses géocodées indépendamment par la Base Adresse Nationale : Karim habite au **9 rue du Val Vert**, Claire au **5 rue du Val Vert**, et tous deux sont rattachés au **lycée Gabriel Fauré, 2 avenue du Rhône** (Karim y est élève, Claire y enseigne). Les portes sont reliées aux empreintes de bâtiments BD TOPO correspondantes ; elles ne sont pas déduites d'anciennes coordonnées locales. Les PNJ suivent le réseau piéton construit à partir des routes réelles ; le graphe est contrôlé contre les bâtiments, l'eau et la limite communale. Le logement de Claire possède maintenant sa propre scène, son mobilier, sa bibliothèque et son bureau de correction ; il ne réutilise plus l'appartement de Karim. Le format de sauvegarde v5 migre les sauvegardes v3 et v4 ; une Claire qui était enregistrée dans l'ancien appartement commun est replacée dans sa nouvelle scène.
 
 ## Mode développeur
 
@@ -38,7 +38,7 @@ L'inspecteur cartographique sert au diagnostic ; le monde extérieur principal e
 
 ## Validation automatisée
 
-La CI code exécute TypeScript, tests unitaires et build. Le workflow de données extrait Annecy, échantillonne le MNT, génère les tuiles et contrôle la présence du terrain, des routes, des bâtiments, des surfaces, des labels et des trottoirs. Le contrôle de navigation supplémentaire construit le graphe piéton sur les données réelles et mesure deux itinéraires : du lycée Gabriel Fauré au domicile de Karim et à celui de Claire.
+La CI code exécute TypeScript, tests unitaires et build. Le workflow de données extrait Annecy, géocode les trois adresses, échantillonne le MNT, génère les tuiles et contrôle la présence du terrain, des routes, des bâtiments, des surfaces, des labels et des trottoirs. Le smoke test Chromium vérifie la scène extérieure, le logement de Claire et la salle de classe. Le contrôle de navigation supplémentaire construit le graphe piéton sur les données réelles et mesure deux itinéraires : du lycée Gabriel Fauré au domicile de Karim et à celui de Claire.
 
 Les validations automatisées ne remplacent pas une session visuelle WebGL ni un benchmark sur le GPU matériel cible. Les temps de frame et la mémoire doivent encore être mesurés dans un navigateur sur la machine de déploiement.
 
