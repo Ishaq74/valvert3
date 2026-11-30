@@ -50,6 +50,48 @@ function advance(engine: NarrativeWorldEngine, worldSeconds: number, dt = 0.05):
   for (let i = 0; i < steps; i++) engine.stepSimulation(dt, false, 12);
 }
 
+test('Karim commence au lycée Gabriel Fauré et les deux protagonistes ont des portes de domicile distinctes', () => {
+  const world = makeWorld() as SeynodWorldData & {
+    worldId: string;
+    storyAnchors: Record<string, { x: number; z: number; yaw: number }>;
+    claireHomeDoor: { x: number; z: number; exitX: number; exitZ: number; exitYaw: number };
+  };
+  world.worldId = 'annecy-74010-v1';
+  world.storyAnchors = {
+    karim: { x: 510, z: -220, yaw: Math.PI },
+    school: { x: 510, z: -220, yaw: Math.PI },
+    prof: { x: 511, z: -219, yaw: Math.PI },
+    pere: { x: -340, z: 1280, yaw: 0 },
+    karimHome: { x: -340, z: 1280, yaw: 0 },
+    claireHome: { x: -365, z: 1260, yaw: 0 },
+    garnier: { x: 10, z: 10, yaw: 0 },
+    yanis: { x: 515, z: -225, yaw: 0 },
+    marc: { x: 520, z: -230, yaw: 0 },
+  };
+  world.aptDoor = { x: -340, z: 1280, exitX: -337, exitZ: 1280, exitYaw: 0 };
+  world.claireHomeDoor = { x: -365, z: 1260, exitX: -362, exitZ: 1260, exitYaw: 0 };
+
+  const state = createFreshGameState(world);
+  assert.equal(state.characters.karim.x, 510);
+  assert.equal(state.characters.karim.z, -220);
+  assert.equal(state.characters.karim.scene, 'exterior');
+  assert.equal(state.characters.prof.scene, 'classroom');
+
+  const engine = makeEngine(state, world);
+  let home = engine.getInteractionTargets().find((target) => target.id === 'door-karim-home');
+  assert.ok(home);
+  assert.equal(home?.x, -340);
+  assert.equal(home?.z, 1280);
+  assert.match(home?.label ?? '', /9 rue du Val Vert/);
+
+  engine.state.activeProtagonist = 'prof';
+  home = engine.getInteractionTargets().find((target) => target.id === 'door-claire-home');
+  assert.ok(home);
+  assert.equal(home?.x, -365);
+  assert.equal(home?.z, 1260);
+  assert.match(home?.label ?? '', /5 rue du Val Vert/);
+});
+
 test('19h00 : la sonnerie survit à une sauvegarde et déclenche les SMS suivants', () => {
   const world = makeWorld();
   const state = createFreshGameState(world);
