@@ -264,7 +264,10 @@ async function run() {
             const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
             if (
               manifest.city?.insee === city.city.insee &&
+              manifest.city?.areaKm2 === city.areaKm2 &&
+              JSON.stringify(manifest.grid?.originLambert93) === JSON.stringify(city.frame?.originLambert93) &&
               manifest.grid?.stepM === stepM &&
+              manifest.source?.requestedAt === existingHeader.source?.requestedAt &&
               manifest.quality?.validRatio === existingHeader.quality.validRatio
             ) {
               console.log(
