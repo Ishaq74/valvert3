@@ -136,8 +136,7 @@ function describeSaveIssue(rawText: string): string | null {
       isRecord(parsed) &&
       parsed.app === 'val-vert-ii' &&
       typeof parsed.version === 'number' &&
-      parsed.version !== SAVE_VERSION &&
-      parsed.version !== 3
+      ![3, 4, SAVE_VERSION].includes(parsed.version)
     ) {
       return `Sauvegarde de la version ${parsed.version} : cette version n'est pas prise en charge (attendu ${SAVE_VERSION}).`;
     }
@@ -188,7 +187,8 @@ function normalizeEnvelope(envelope: SaveEnvelope): SaveEnvelope {
 const isNum = (v: unknown, min = -Infinity, max = Infinity): boolean =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const isScene = (v: unknown): boolean => v === 'exterior' || v === 'apartment' || v === 'classroom';
+const isScene = (v: unknown): boolean =>
+  v === 'exterior' || v === 'apartment' || v === 'classroom' || v === 'claireHome';
 const isBoolRecord = (v: unknown): boolean =>
   isRecord(v) && Object.values(v).every((entry) => typeof entry === 'boolean');
 const isValidFacts = (v: unknown): boolean =>
@@ -252,7 +252,7 @@ function isValidPhone(v: unknown): boolean {
 
 function isValidSaveEnvelope(value: unknown): value is SaveEnvelope {
   if (!isRecord(value)) return false;
-  if (value.app !== 'val-vert-ii' || (value.version !== SAVE_VERSION && value.version !== 3)) return false;
+  if (value.app !== 'val-vert-ii' || ![3, 4, SAVE_VERSION].includes(value.version as number)) return false;
   if (typeof value.label !== 'string' || typeof value.savedAt !== 'string') return false;
   const st = value.state;
   if (!isRecord(st)) return false;
