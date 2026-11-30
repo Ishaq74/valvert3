@@ -63,7 +63,7 @@ Le nouveau `WorldData` communal fournit :
 - portes d'appartement et de lycée positionnées depuis des empreintes de bâtiments réels ;
 - collisions sur la limite communale, les empreintes de bâtiments, l'eau et les troncs d'arbres.
 
-Les lieux narratifs utilisent les objets identifiés dans BD TOPO : **Parc du Val Vert** et **École de Production Saint-Éloi**. Le bâtiment de résidence et celui du lycée sont référencés par leurs identifiants BD TOPO ; les positions de sortie sont calculées vers le réseau viaire proche.
+Le scénario utilise trois points d'adresse vérifiés par la Base Adresse Nationale : **Karim — 9 rue du Val Vert**, **Claire — 5 rue du Val Vert**, et **Lycée Gabriel Fauré — 2 avenue du Rhône**. Karim est élève du lycée et Claire y enseigne. Chaque point BAN est rattaché à l'empreinte de bâtiment BD TOPO la plus proche (distance maximale contrôlée), puis une porte de façade et une sortie praticable sont calculées vers le réseau viaire. Les deux domiciles restent distincts ; Claire et Karim ne partagent pas la même porte. Le Parc du Val Vert reste une zone explorable du monde communal, mais ce n'est plus le point de départ de Karim.
 
 ## Navigation des PNJ et collisions
 
@@ -80,7 +80,7 @@ Le panneau développeur permet de placer le personnage sur un point piéton sûr
 
 ## Ancres narratives, portes et sauvegardes
 
-Le joueur et les personnages extérieurs sont initialisés depuis les ancres de scénario recalées à Annecy. Les portes d'appartement et du lycée possèdent chacune une position de façade, une orientation et un point de sortie praticable. Les scènes intérieures restent dans leur propre repère local et ne sont pas déformées par l'échelle communale.
+Le joueur et les personnages extérieurs sont initialisés depuis les ancres de scénario recalées à Annecy. Les portes des deux domiciles et du lycée possèdent chacune une position de façade, une orientation et un point de sortie praticable. Les scènes intérieures restent dans leur propre repère local et ne sont pas déformées par l'échelle communale.
 
 La version de sauvegarde passe à **v4** et porte un identifiant de monde `annecy-74010-v1`. Les sauvegardes v3 sont acceptées puis migrées : les personnages extérieurs sont replacés aux ancres de la nouvelle carte, les NPC sont rattachés au graphe, et les poses intérieures sont conservées. Les coordonnées extérieures invalides/bloquées sont replacées sur un point sûr.
 
@@ -98,7 +98,7 @@ Les labels du jeu sont chargés autour du joueur et ne saturent pas toute la com
 
 La CI code exécute TypeScript, tests unitaires et build. Les tests couvrent les projections, les géométries, les intersections du réseau piéton, les collisions, les meshes, les trottoirs et la migration des sauvegardes v3 vers v4.
 
-Le workflow de données réextrait la commune, le MNT et les tuiles, valide la superficie, les couches obligatoires, les labels, la couverture altimétrique, les trottoirs, les meshes globaux et les bâtiments. Il exécute maintenant aussi `pnpm validate:annecy-navigation`, qui mesure le graphe réel et vérifie l'itinéraire Parc du Val Vert ↔ lycée Saint-Éloi.
+Le workflow de données réextrait la commune, le MNT et les tuiles, valide la superficie, les couches obligatoires, les labels, la couverture altimétrique, les trottoirs, les meshes globaux et les bâtiments. Il exécute maintenant aussi `pnpm validate:annecy-navigation`, qui mesure le graphe réel et vérifie les itinéraires Lycée Gabriel Fauré ↔ 9 rue du Val Vert et Lycée Gabriel Fauré ↔ 5 rue du Val Vert.
 
 ## Limites de validation à ce stade
 
