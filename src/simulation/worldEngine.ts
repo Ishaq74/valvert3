@@ -670,12 +670,16 @@ export class NarrativeWorldEngine {
         });
       });
 
-      // Porte de l'appartement familial
+      // Chaque protagoniste possède son propre logement géolocalisé.
+      const claireIsActive = this.state.activeProtagonist === 'prof' && Boolean(this.world.claireHomeDoor);
+      const homeDoor = claireIsActive ? this.world.claireHomeDoor! : this.world.aptDoor;
       list.push({
-        id: 'door-apt',
-        label: 'Entrer dans l’immeuble (Appartement familial)',
-        x: this.world.aptDoor.x,
-        z: this.world.aptDoor.z,
+        id: claireIsActive ? 'door-claire-home' : 'door-karim-home',
+        label: claireIsActive
+          ? 'Entrer chez Claire — 5 rue du Val Vert'
+          : 'Entrer chez Karim — 9 rue du Val Vert',
+        x: homeDoor.x,
+        z: homeDoor.z,
         scene: 'exterior',
         maxDist: 3.4,
         execute: () => this.enterInterior('apartment'),
@@ -794,7 +798,9 @@ export class NarrativeWorldEngine {
       soundEngine.setScene(target);
       this.cb.onSubtitle(
         target === 'apartment'
-          ? 'Appartement familial — l’odeur du repas flotte depuis la cuisine.'
+          ? (this.state.activeProtagonist === 'prof'
+              ? 'Chez Claire, 5 rue du Val Vert.'
+              : 'Chez Karim, 9 rue du Val Vert — l’odeur du repas flotte depuis la cuisine.')
           : 'Salle de classe — le silence de la fin de journée après les cours.',
         4500,
       );
@@ -810,19 +816,23 @@ export class NarrativeWorldEngine {
       pose.seatedId = null;
       pose.pitch = 0;
       if (from === 'apartment') {
-        pose.x = this.world.aptDoor.exitX;
-        pose.z = this.world.aptDoor.exitZ;
-        pose.yaw = this.world.aptDoor.exitYaw + Math.PI;
+        const door =
+          this.state.activeProtagonist === 'prof' && this.world.claireHomeDoor
+            ? this.world.claireHomeDoor
+            : this.world.aptDoor;
+        pose.x = door.exitX;
+        pose.z = door.exitZ;
+        pose.yaw = door.exitYaw + Math.PI;
       } else {
         pose.x = this.world.schoolDoor.exitX;
         pose.z = this.world.schoolDoor.exitZ;
         pose.yaw = this.world.schoolDoor.exitYaw + Math.PI;
         if (this.state.activeProtagonist === 'prof') {
-          this.state.facts.claireEnteredPark = true;
+          this.state.facts.claireLeavingSchool = true;
         }
       }
       soundEngine.setScene('exterior');
-      this.cb.onSubtitle('Dehors, l’air frais de Seynod au crépuscule.', 3600);
+      this.cb.onSubtitle('Dehors, l’air frais d’Annecy au crépuscule.', 3600);
       this.notify();
     });
   }
