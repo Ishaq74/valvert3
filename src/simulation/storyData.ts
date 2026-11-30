@@ -98,7 +98,9 @@ export function createFreshGameState(world: WorldData): GameState {
   const wp12 = world.waypoints[12] ?? [65, 63];
   const wp8 = world.waypoints[8] ?? [59.5, -81.9];
   const anchors = world.storyAnchors;
-  const karimAnchor = anchors?.karim ?? world.startPos;
+  // Karim commence au lycée Gabriel Fauré ; son domicile est ailleurs,
+  // au 9 rue du Val Vert (WorldData.aptDoor). Claire est en classe.
+  const karimAnchor = anchors?.school ?? anchors?.karim ?? world.startPos;
   const pereAnchor = anchors?.pere ?? {
     x: world.aptDoor.exitX + 2.8,
     z: world.aptDoor.exitZ - 3.6,
@@ -238,7 +240,7 @@ export function createFreshGameState(world: WorldData): GameState {
         ],
         calls: [],
         agenda: [
-          { id: 'ka-1', time: '18:50', title: 'Traverser le bois du Val Vert', place: 'Parc du Val Vert · Annecy', done: true },
+          { id: 'ka-1', time: '18:50', title: 'Fin de journée au lycée Gabriel Fauré', place: '2 avenue du Rhône · Annecy', done: true },
           { id: 'ka-2', time: '19:30', title: 'Dîner à la maison', place: 'Appartement familial', done: false },
         ],
         notes: [
