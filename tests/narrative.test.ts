@@ -3,7 +3,7 @@ import { before, test } from 'node:test';
 import { soundEngine } from '../src/engine/audio';
 import type { SeynodWorldData } from '../src/engine/surveyLoader';
 import { exportStateAsJson, parseImportedSaveJson } from '../src/simulation/saveManager';
-import { createFreshGameState } from '../src/simulation/storyData';
+import { createFreshGameState, migrateGameStateToWorld } from '../src/simulation/storyData';
 import { NarrativeWorldEngine, type EngineCallbacks } from '../src/simulation/worldEngine';
 import type { GameState } from '../src/types/game';
 
@@ -30,6 +30,7 @@ function makeWorld(): SeynodWorldData {
     startPos: { x: 0, z: 0, yaw: 0 },
     aptDoor: { x: -24.5, z: 16.1, exitX: -21, exitZ: 16, exitYaw: 0 },
     schoolDoor: { x: 60.8, z: -81.9, exitX: 57.8, exitZ: -81.9, exitYaw: 0 },
+    claireHomeDoor: { x: -40, z: 30, exitX: -38, exitZ: 30, exitYaw: 0 },
     getHeight: () => 0,
     isBlocked: () => false,
   } as unknown as SeynodWorldData;
