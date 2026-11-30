@@ -13,7 +13,7 @@ interface DevOverlayProps {
   onChangeDev: (next: DevControlsState) => void;
   onSetTimeMinutes: (minutes: number) => void;
   onSetSeason: (season: SeasonId) => void;
-  onTeleportPreset: (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom') => void;
+  onTeleportPreset: (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom' | 'claireHome') => void;
   onDropCharacterHere: () => void;
 }
 
@@ -211,6 +211,13 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
               className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
             >
               Salle de classe
+            </button>
+            <button
+              type="button"
+              onClick={() => onTeleportPreset('claireHome')}
+              className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
+            >
+              Chez Claire (5 rue)
             </button>
           </div>
         </div>
