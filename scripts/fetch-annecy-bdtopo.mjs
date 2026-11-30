@@ -34,6 +34,7 @@ export const LAYERS = [
 
 const radians = (degrees) => (degrees * Math.PI) / 180;
 const round = (value) => Math.round(value * 100) / 100;
+const roundCoordinate = (value) => Math.round(value * 10_000_000) / 10_000_000;
 
 /** Convert WGS84 lon/lat to RGF93 / Lambert-93 (EPSG:2154), metres. */
 export function toLambert93(lon, lat) {
@@ -779,8 +780,8 @@ async function fetchStoryPlaces(originLambert93) {
       citycode: CITY_CODE,
       source: 'Géoplateforme Géocodage / Base Adresse Nationale',
       score: match.score,
-      longitude: round(lon),
-      latitude: round(lat),
+      longitude: roundCoordinate(lon),
+      latitude: roundCoordinate(lat),
       x: round(east - originLambert93[0]),
       z: round(originLambert93[1] - north),
       geocoderLabel: match.label,
