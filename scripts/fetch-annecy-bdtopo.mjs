@@ -910,6 +910,16 @@ async function run() {
     `Limite trouvée : ${property(commune.properties, ['nom']) ?? 'Annecy'} ; emprise ${bbox.map((v) => v.toFixed(6)).join(', ')} ; surface ${areaKm2.toFixed(2)} km².`,
   );
 
+  // Resolve narrative anchors before the large downloads, so a BAN failure
+  // cannot waste a full BD TOPO extraction.
+  const projectedBounds = boundsInLambert93(commune.geometry);
+  const originLambert93 = [
+    (projectedBounds[0] + projectedBounds[2]) / 2,
+    (projectedBounds[1] + projectedBounds[3]) / 2,
+  ];
+  console.log('Géocodage des trois adresses narratives via la BAN…');
+  const storyPlaces = await fetchStoryPlaces(originLambert93);
+
   // Every configured BD TOPO layer belongs to the complete city snapshot.
   // Never publish a partial package by silently dropping a failed source layer.
   const layerFeatures = {};
@@ -918,16 +928,6 @@ async function run() {
     layerFeatures[layer.key] = await fetchLayer(layer, bbox);
     console.log(`  ${layerFeatures[layer.key].length} objets candidats dans la boîte englobante.`);
   }
-
-  // Geocode the narrative anchors before downloading the large layers:
-  // a BAN failure must not waste a complete BD TOPO + OSM extraction.
-  const projectedBounds = boundsInLambert93(commune.geometry);
-  const originLambert93 = [
-    (projectedBounds[0] + projectedBounds[2]) / 2,
-    (projectedBounds[1] + projectedBounds[3]) / 2,
-  ];
-  console.log('Géocodage des trois adresses narratives via la BAN…');
-  const storyPlaces = await fetchStoryPlaces(originLambert93);
 
   // The furniture and tree categories are part of the complete snapshot.
   console.log('Téléchargement obligatoire du mobilier urbain et des arbres OpenStreetMap…');
