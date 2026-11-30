@@ -1,11 +1,11 @@
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export const WORLD_EVENT_IDS = ['karimCall1900', 'karimSms1910', 'karimSms1930', 'profSms1915'] as const;
 export type WorldEventId = (typeof WORLD_EVENT_IDS)[number];
 
 export type ProtagonistId = 'karim' | 'prof' | 'pere';
 
-export type SceneId = 'exterior' | 'apartment' | 'classroom';
+export type SceneId = 'exterior' | 'apartment' | 'classroom' | 'claireHome';
 
 export type UiMode = 'menu' | 'play' | 'dialogue' | 'phone';
 
