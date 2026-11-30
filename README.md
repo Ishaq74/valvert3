@@ -23,7 +23,7 @@ Les fichiers sont placés sous `public/data/` et ignorés par Git. La récupéra
 
 Au démarrage, le moteur charge la commune entière d'Annecy : relief IGN, surfaces d'eau et de végétation, axes routiers et tuiles détaillées autour du joueur. Les empreintes de bâtiments sont extrudées individuellement. Les arbres, bancs, lampadaires et éléments de mobilier sont instanciés à partir des données disponibles ou signalés comme estimés.
 
-Le récit reste centré sur le Parc du Val Vert, l'immeuble familial et l'École de Production Saint-Éloi. Ces lieux sont ancrés sur les objets cartographiques identifiés dans BD TOPO, et non translatés depuis les anciennes coordonnées locales. Les PNJ suivent le réseau piéton construit à partir des routes réelles ; le graphe est contrôlé contre les bâtiments, l'eau et la limite communale. Les anciennes sauvegardes version 3 sont migrées vers le monde Annecy ; les intérieurs conservent leurs coordonnées propres.
+Le scénario est ancré sur trois adresses géocodées indépendamment par la Base Adresse Nationale : Karim habite au **9 rue du Val Vert**, Claire au **5 rue du Val Vert**, et tous deux sont rattachés au **lycée Gabriel Fauré, 2 avenue du Rhône** (Karim y est élève, Claire y enseigne). Les portes sont reliées aux empreintes de bâtiments BD TOPO correspondantes ; elles ne sont pas déduites d'anciennes coordonnées locales. Les PNJ suivent le réseau piéton construit à partir des routes réelles ; le graphe est contrôlé contre les bâtiments, l'eau et la limite communale. Les anciennes sauvegardes version 3 sont migrées vers le monde Annecy ; les intérieurs conservent leurs coordonnées propres.
 
 ## Mode développeur
 
@@ -38,7 +38,7 @@ L'inspecteur cartographique sert au diagnostic ; le monde extérieur principal e
 
 ## Validation automatisée
 
-La CI code exécute TypeScript, tests unitaires et build. Le workflow de données extrait Annecy, échantillonne le MNT, génère les tuiles et contrôle la présence du terrain, des routes, des bâtiments, des surfaces, des labels et des trottoirs. Le contrôle de navigation supplémentaire construit le graphe piéton sur les données réelles et mesure un itinéraire entre le Parc du Val Vert et le lycée.
+La CI code exécute TypeScript, tests unitaires et build. Le workflow de données extrait Annecy, échantillonne le MNT, génère les tuiles et contrôle la présence du terrain, des routes, des bâtiments, des surfaces, des labels et des trottoirs. Le contrôle de navigation supplémentaire construit le graphe piéton sur les données réelles et mesure deux itinéraires : du lycée Gabriel Fauré au domicile de Karim et à celui de Claire.
 
 Les validations automatisées ne remplacent pas une session visuelle WebGL ni un benchmark sur le GPU matériel cible. Les temps de frame et la mémoire doivent encore être mesurés dans un navigateur sur la machine de déploiement.
 
