@@ -50,7 +50,7 @@ Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des t
 
 ## Intégration dans le moteur principal
 
-Le moteur extérieur charge maintenant `loadAnnecyWorld('/data/annecy-city.json')` à la place du chargeur de l'ancien petit monde Seynod. Les intérieurs d'appartement et de lycée restent des scènes séparées et sont conservés.
+Le moteur extérieur charge maintenant `loadAnnecyWorld('/data/annecy-city.json')` à la place du chargeur de l'ancien petit monde Seynod. Trois intérieurs indépendants sont chargés : l'appartement de Karim, la salle de classe du lycée et le logement de Claire.
 
 Le nouveau `WorldData` communal fournit :
 - bornes géographiques, altitude et profondeur de caméra adaptées à l'échelle de la commune ;
@@ -80,9 +80,9 @@ Le panneau développeur permet de placer le personnage sur un point piéton sûr
 
 ## Ancres narratives, portes et sauvegardes
 
-Le joueur et les personnages extérieurs sont initialisés depuis les ancres de scénario recalées à Annecy. Les portes des deux domiciles et du lycée possèdent chacune une position de façade, une orientation et un point de sortie praticable. Les scènes intérieures restent dans leur propre repère local et ne sont pas déformées par l'échelle communale.
+Le joueur et les personnages extérieurs sont initialisés depuis les ancres de scénario recalées à Annecy. Les portes des deux domiciles et du lycée possèdent chacune une position de façade, une orientation et un point de sortie praticable. Les trois scènes intérieures ont chacune leur géométrie, leurs collisions, leurs sièges et leurs interactions. Le logement de Claire dispose de son propre séjour, de sa bibliothèque, de son bureau pour les copies et de sa porte de sortie vers le 5 rue du Val Vert. Il n'utilise plus la géométrie de l'appartement de Karim. Les scènes intérieures restent dans leur propre repère local et ne sont pas déformées par l'échelle communale.
 
-La version de sauvegarde passe à **v4** et porte un identifiant de monde `annecy-74010-v1`. Les sauvegardes v3 sont acceptées puis migrées : les personnages extérieurs sont replacés aux ancres de la nouvelle carte, les NPC sont rattachés au graphe, et les poses intérieures sont conservées. Les coordonnées extérieures invalides/bloquées sont replacées sur un point sûr.
+La version de sauvegarde passe à **v5** et porte un identifiant de monde `annecy-74010-v1`. Les sauvegardes v3 et v4 sont acceptées puis migrées : les personnages extérieurs sont replacés aux ancres de la nouvelle carte, les PNJ sont rattachés au graphe, les poses de Karim et des scènes scolaires sont conservées, et une ancienne Claire enregistrée dans l'appartement commun est transférée dans sa nouvelle scène `claireHome`. Les coordonnées extérieures invalides/bloquées sont replacées sur un point sûr.
 
 ## Outils développeur
 
@@ -96,13 +96,13 @@ Les labels du jeu sont chargés autour du joueur et ne saturent pas toute la com
 
 ## Validation automatisée
 
-La CI code exécute TypeScript, tests unitaires et build. Les tests couvrent les projections, les géométries, les intersections du réseau piéton, les collisions, les meshes, les trottoirs et la migration des sauvegardes v3 vers v4.
+La CI code exécute TypeScript, tests unitaires et build. Les tests couvrent les projections, les géométries, les intersections du réseau piéton, les collisions, les meshes, les trottoirs, la migration des sauvegardes v3/v4 vers v5 et la transition entre les domiciles distincts.
 
 Le workflow de données réextrait la commune, le MNT et les tuiles, valide la superficie, les couches obligatoires, les labels, la couverture altimétrique, les trottoirs, les meshes globaux et les bâtiments. Il exécute maintenant aussi `pnpm validate:annecy-navigation`, qui mesure le graphe réel et vérifie les itinéraires Lycée Gabriel Fauré ↔ 9 rue du Val Vert et Lycée Gabriel Fauré ↔ 5 rue du Val Vert.
 
 ## Limites de validation à ce stade
 
 - La génération 3D et les fichiers de données ont déjà réussi un contrôle automatisé complet sur les exécutions antérieures ; une nouvelle exécution est requise après les derniers ajustements OSM et le filtre d'obstacles piétons.
-- Le test de build ne remplace pas un lancement visuel interactif dans un vrai navigateur WebGL.
+- Le smoke test lance le monde, puis le logement de Claire et la salle de classe sous Chromium/SwiftShader ; il ne remplace pas un contrôle visuel manuel sur un GPU matériel.
 - Aucun FPS, temps de frame p95 ou budget mémoire n'est revendiqué pour le GPU matériel cible tant qu'un benchmark exécuté sur cette machine n'a pas été réalisé.
 - Les objets de mobilier OSM restent facultatifs. Les éléments générés faute de relevé (arbres de zones boisées, lampadaires estimés et bancs de repli) sont des approximations visibles et ne sont pas comptés comme mobilier IGN mesuré.
