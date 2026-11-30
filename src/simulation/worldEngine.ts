@@ -30,7 +30,7 @@ export interface EngineCallbacks {
 export class NarrativeWorldEngine {
   public state: GameState;
   private world: WorldData;
-  private interiors: Record<'apartment' | 'classroom', BuiltInterior>;
+  private interiors: Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior>;
   private cb: EngineCallbacks;
   private nextRingBeepAt = 0;
   private callElapsedMs = 0;
@@ -640,6 +640,14 @@ export class NarrativeWorldEngine {
         pose.x = 1.15;
         pose.z = 0.45;
       }
+    } else if (pose.scene === 'claireHome') {
+      if (pose.seatedId === 'claire-home-sofa') {
+        pose.x = -2.25;
+        pose.z = -0.15;
+      } else {
+        pose.x = -0.15;
+        pose.z = 1.9;
+      }
     }
     pose.seatedId = null;
     this.notify();
@@ -682,7 +690,7 @@ export class NarrativeWorldEngine {
         z: homeDoor.z,
         scene: 'exterior',
         maxDist: 3.4,
-        execute: () => this.enterInterior('apartment'),
+        execute: () => this.enterInterior(claireIsActive ? 'claireHome' : 'apartment'),
       });
 
       // Porte de la salle de classe (Lycée)
@@ -778,7 +786,7 @@ export class NarrativeWorldEngine {
     return best;
   }
 
-  private enterInterior(target: 'apartment' | 'classroom'): void {
+  private enterInterior(target: 'apartment' | 'classroom' | 'claireHome'): void {
     soundEngine.playDoorSound();
     this.cb.onSceneTransition(target, () => {
       const pose = this.getActivePose();
@@ -798,17 +806,17 @@ export class NarrativeWorldEngine {
       soundEngine.setScene(target);
       this.cb.onSubtitle(
         target === 'apartment'
-          ? (this.state.activeProtagonist === 'prof'
-              ? 'Chez Claire, 5 rue du Val Vert.'
-              : 'Chez Karim, 9 rue du Val Vert — l’odeur du repas flotte depuis la cuisine.')
-          : 'Salle de classe — le silence de la fin de journée après les cours.',
+          ? 'Chez Karim, 9 rue du Val Vert — l’odeur du repas flotte depuis la cuisine.'
+          : target === 'claireHome'
+            ? 'Chez Claire, 5 rue du Val Vert — les copies attendent encore sur le bureau.'
+            : 'Salle de classe du lycée Gabriel Fauré — le silence de la fin de journée après les cours.',
         4500,
       );
       this.notify();
     });
   }
 
-  private exitInterior(from: 'apartment' | 'classroom'): void {
+  private exitInterior(from: 'apartment' | 'classroom' | 'claireHome'): void {
     soundEngine.playDoorSound();
     this.cb.onSceneTransition('exterior', () => {
       const pose = this.getActivePose();
@@ -816,10 +824,11 @@ export class NarrativeWorldEngine {
       pose.seatedId = null;
       pose.pitch = 0;
       if (from === 'apartment') {
-        const door =
-          this.state.activeProtagonist === 'prof' && this.world.claireHomeDoor
-            ? this.world.claireHomeDoor
-            : this.world.aptDoor;
+        pose.x = this.world.aptDoor.exitX;
+        pose.z = this.world.aptDoor.exitZ;
+        pose.yaw = this.world.aptDoor.exitYaw + Math.PI;
+      } else if (from === 'claireHome') {
+        const door = this.world.claireHomeDoor ?? this.world.aptDoor;
         pose.x = door.exitX;
         pose.z = door.exitZ;
         pose.yaw = door.exitYaw + Math.PI;
@@ -845,6 +854,27 @@ export class NarrativeWorldEngine {
     }
     if (propId === 'class-exit') {
       this.exitInterior('classroom');
+      return;
+    }
+    if (propId === 'claire-home-exit') {
+      this.exitInterior('claireHome');
+      return;
+    }
+    if (propId === 'claire-home-grades') {
+      this.state.facts.claireGradedCopies = true;
+      this.openDialogue({
+        speaker: 'Copies de 2nde 4',
+        text: 'Les copies du lycée Gabriel Fauré sont enfin rangées. Claire peut souffler quelques minutes avant de préparer le lendemain.',
+        choices: [{ label: 'Fermer le dossier et prendre une pause', action: () => this.closeDialogue() }],
+      });
+      return;
+    }
+    if (propId === 'claire-home-books') {
+      this.openDialogue({
+        speaker: 'Bibliothèque de Claire',
+        text: 'Romans, essais et quelques dossiers de cours occupent les étagères. Le dossier de Karim est rangé à part, prêt pour le prochain cours.',
+        choices: [{ label: 'Refermer le dossier', action: () => this.closeDialogue() }],
+      });
       return;
     }
 
