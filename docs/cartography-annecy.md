@@ -26,6 +26,20 @@ pnpm dev
 
 La commande enchaîne `pnpm fetch:annecy`, `pnpm fetch:annecy:terrain` et `pnpm bake:annecy`.
 
+#### Reprise après erreur réseau
+
+L'extraction vectorielle conserve chaque étape terminée dans `.cache/annecy-fetch-v1/` : limite communale, trois adresses BAN, chacune des neuf couches IGN et mobilier/arbres OSM. Si Overpass ou une couche échoue, relancer simplement `pnpm cartography:annecy` : les étapes déjà terminées sont reprises depuis le cache et ne sont pas téléchargées une deuxième fois. Le cache est supprimé automatiquement après la création complète du paquet.
+
+Pour forcer une actualisation intégrale depuis les sources, sous PowerShell :
+
+```powershell
+$env:ANNECY_FETCH_FORCE = "1"
+pnpm cartography:annecy
+Remove-Item Env:ANNECY_FETCH_FORCE
+```
+
+OpenStreetMap Overpass est un service public best-effort : une réponse HTTP 502/503 peut signaler une instance saturée. Le script essaie les instances publiques l'une après l'autre, sans requêtes parallèles ni répétitions rapides sur une instance en échec. Il refuse toute réponse Overpass marquée comme incomplète.
+
 ### Paquet vectoriel
 
 Le paquet `public/data/annecy-city.json` contient :
@@ -46,7 +60,7 @@ Les hauteurs sans mesure verticale explicite sont estimées depuis le nombre d'�
 - des tuiles détaillées de **500 m** : terrain, chaussées, trottoirs et volumes de bâtiments extrudés individuellement ;
 - un aperçu communal global à faible détail : terrain décimé à 50 m, axes routiers, contours de bâtiments, frontière, surfaces d'eau, végétation et cours d'eau.
 
-Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des tuiles afin de supprimer les chevauchements aux joints. Les fichiers complets produits dans `public/data/` sont versionnés avec le projet : après la première génération validée, l'application les lit localement et ne relance aucun téléchargement au démarrage. La commande `pnpm cartography:annecy` reste disponible pour actualiser volontairement ce snapshot.
+Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des tuiles afin de supprimer les chevauchements aux joints. Les fichiers complets produits dans `public/data/` sont versionnés avec le projet : après la première génération validée, l'application les lit localement et ne relance aucun téléchargement au démarrage. L'écran de chargement affiche maintenant la lecture des fichiers, le décodage du relief, l'indexation des bâtiments, la construction du réseau piéton, les maillages globaux, les arbres et l'assemblage de la scène. En cas d'échec, il affiche la dernière étape et l'erreur exacte, avec un bouton de nouvelle tentative. La commande `pnpm cartography:annecy` reste disponible pour actualiser volontairement ce snapshot.
 
 ## Intégration dans le moteur principal
 
