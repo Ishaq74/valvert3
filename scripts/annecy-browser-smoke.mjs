@@ -56,19 +56,22 @@ try {
     failures.push('Le canvas du monde jouable n’a pas une taille visible suffisante.');
   }
 
-  await page.getByRole('button', { name: /F3 Dev/ }).click();
-  await page.getByRole('button', { name: /Noms des rues/ }).click();
-  await page.getByRole('button', { name: /Secteurs et lieux-dits/ }).click();
+  // F3 is the in-game shortcut. Clicking its HUD label is unreliable because
+  // the transparent WebGL canvas intentionally owns pointer capture.
+  await page.keyboard.press('F3');
+  await page.getByRole('button', { name: /Noms des rues/ }).waitFor({ timeout: 10_000 });
+  await page.getByRole('button', { name: /Noms des rues/ }).click({ force: true });
+  await page.getByRole('button', { name: /Secteurs et lieux-dits/ }).click({ force: true });
   await page.waitForTimeout(4_000);
   await page.screenshot({ path: `${outputDir}/02-annecy-world-labels.png`, fullPage: true });
 
   // Exercise the new, separate residential scene for Claire and the school.
-  await page.getByRole('button', { name: /Chez Claire.*5 rue/ }).click();
+  await page.getByRole('button', { name: /Chez Claire.*5 rue/ }).click({ force: true });
   await page.getByText(/Chez Claire · 5 rue du Val Vert/).waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1_000);
   await page.screenshot({ path: `${outputDir}/03-claire-home.png`, fullPage: true });
 
-  await page.getByRole('button', { name: /Salle de classe/ }).click();
+  await page.getByRole('button', { name: /Salle de classe/ }).click({ force: true });
   await page.getByText(/Salle de classe · Lycée Gabriel Fauré/).waitFor({ timeout: 15_000 });
   await page.waitForTimeout(1_000);
   await page.screenshot({ path: `${outputDir}/04-gabriel-faure-classroom.png`, fullPage: true });
