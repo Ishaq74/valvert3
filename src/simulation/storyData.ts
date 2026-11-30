@@ -85,7 +85,7 @@ export function formatPhoneClock(worldTimeSec: number): string {
 export function getSceneLabel(scene: SceneId): string {
   switch (scene) {
     case 'exterior':
-      return 'Secteur Val Vert · Seynod, Annecy';
+      return 'Annecy · monde extérieur';
     case 'apartment':
       return 'Logement · rue du Val Vert';
     case 'classroom':
