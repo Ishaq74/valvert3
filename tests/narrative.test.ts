@@ -124,6 +124,36 @@ test('Karim commence au lycée Gabriel Fauré et les deux protagonistes ont des 
   assert.equal(sceneEngine.getActivePose().z, 1260);
 });
 
+test('une sauvegarde historique qui plaçait Claire dans l’appartement est migrée chez elle', () => {
+  const world = makeWorld() as SeynodWorldData & {
+    worldId: string;
+    storyAnchors: Record<string, { x: number; z: number; yaw: number }>;
+  };
+  world.worldId = 'annecy-74010-v1';
+  world.storyAnchors = {
+    karim: { x: 510, z: -220, yaw: Math.PI },
+    school: { x: 510, z: -220, yaw: Math.PI },
+    prof: { x: 511, z: -219, yaw: Math.PI },
+    pere: { x: -340, z: 1280, yaw: 0 },
+    karimHome: { x: -340, z: 1280, yaw: 0 },
+    claireHome: { x: -365, z: 1260, yaw: 0 },
+    garnier: { x: 10, z: 10, yaw: 0 },
+    yanis: { x: 515, z: -225, yaw: 0 },
+    marc: { x: 520, z: -230, yaw: 0 },
+  };
+  const legacy = createFreshGameState(world);
+  legacy.worldId = 'seynod-legacy-v1';
+  legacy.characters.prof.scene = 'apartment';
+  legacy.characters.prof.x = -1.2;
+  legacy.characters.prof.z = 0.6;
+
+  const migrated = migrateGameStateToWorld(legacy, world);
+  assert.equal(migrated.worldId, 'annecy-74010-v1');
+  assert.equal(migrated.characters.prof.scene, 'claireHome');
+  assert.equal(migrated.characters.prof.x, 3.55);
+  assert.equal(migrated.characters.prof.z, 3.05);
+});
+
 test('19h00 : la sonnerie survit à une sauvegarde et déclenche les SMS suivants', () => {
   const world = makeWorld();
   const state = createFreshGameState(world);
