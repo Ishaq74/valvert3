@@ -124,7 +124,7 @@ test('Karim commence au lycée Gabriel Fauré et les deux protagonistes ont des 
   assert.equal(sceneEngine.getActivePose().z, 1260);
 });
 
-test('une sauvegarde historique qui plaçait Claire dans l’appartement est migrée chez elle', () => {
+test('une sauvegarde v4 du même monde qui plaçait Claire dans l’appartement est migrée chez elle', () => {
   const world = makeWorld() as SeynodWorldData & {
     worldId: string;
     storyAnchors: Record<string, { x: number; z: number; yaw: number }>;
@@ -142,7 +142,7 @@ test('une sauvegarde historique qui plaçait Claire dans l’appartement est mig
     marc: { x: 520, z: -230, yaw: 0 },
   };
   const legacy = createFreshGameState(world);
-  legacy.worldId = 'seynod-legacy-v1';
+  legacy.worldId = 'annecy-74010-v1';
   legacy.characters.prof.scene = 'apartment';
   legacy.characters.prof.x = -1.2;
   legacy.characters.prof.z = 0.6;
