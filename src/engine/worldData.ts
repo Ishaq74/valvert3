@@ -30,6 +30,8 @@ export interface DoorAnchor {
   exitX: number;
   exitZ: number;
   exitYaw: number;
+  buildingId?: string;
+  addressLabel?: string;
 }
 
 export interface BenchSpot {
@@ -37,10 +39,64 @@ export interface BenchSpot {
   x: number;
   z: number;
   ry: number;
+  estimated?: boolean;
+  name?: string;
+}
+
+export interface WorldBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface WorldLabel {
+  id: string;
+  text: string;
+  kind: 'street' | 'sector';
+  x: number;
+  z: number;
+  angle?: number;
+}
+
+export interface WorldFurniture {
+  id: string;
+  kind: 'street-lamp' | 'bus-stop' | 'waste-basket' | 'bicycle-parking' | 'entrance';
+  x: number;
+  z: number;
+  yaw: number;
+  name?: string;
+  buildingId?: string;
+}
+
+export interface WorldStoryAnchors {
+  karim: { x: number; z: number; yaw: number };
+  pere: { x: number; z: number; yaw: number };
+  prof: { x: number; z: number; yaw: number };
+  karimHome?: { x: number; z: number; yaw: number };
+  claireHome?: { x: number; z: number; yaw: number };
+  school?: { x: number; z: number; yaw: number };
+  garnier: { x: number; z: number; yaw: number };
+  yanis: { x: number; z: number; yaw: number };
+  marc: { x: number; z: number; yaw: number };
 }
 
 /** Seam unique entre les données du monde chargées, le rendu et la simulation. */
 export interface WorldData {
+  /** Stable identifier written into saves to prevent loading coordinates in another world. */
+  worldId?: string;
+  bounds?: WorldBounds;
+  farPlane?: number;
+  fogDensity?: number;
+  maxAltitude?: number;
+  storyAnchors?: WorldStoryAnchors;
+  npcPatrols?: Record<string, Array<[number, number]>>;
+  furniture?: WorldFurniture[];
+  devLabelsGroup?: THREE.Group;
+  updateDevLabels?: (x: number, z: number, showStreets: boolean, showSectors: boolean) => void;
+  findPath?: (from: [number, number], to: [number, number]) => number[];
+  nearestWaypoint?: (x: number, z: number) => number;
+  findSafePosition?: (x: number, z: number, radius?: number, maxDistance?: number) => [number, number] | null;
   km: number;
   kv: number;
   hw: number;
@@ -50,8 +106,12 @@ export interface WorldData {
   isBlocked: (x: number, z: number) => boolean;
   benches: BenchSpot[];
   lamps: Array<{ x: number; y: number; z: number }>;
+  /** Home of Karim / family at 9 rue du Val Vert. */
   aptDoor: DoorAnchor;
+  /** Lycée Gabriel Fauré main entrance at 2 avenue du Rhône. */
   schoolDoor: DoorAnchor;
+  /** Separate Claire home at 5 rue du Val Vert. */
+  claireHomeDoor?: DoorAnchor;
   startPos: { x: number; z: number; yaw: number };
   waypoints: Array<[number, number]>;
   adj: number[][];
@@ -115,8 +175,14 @@ export function clampFlyPosition(
   maxAltitude = 240,
 ): { x: number; y: number; z: number } {
   const half = ((world.hw - 1) / 2) * world.km;
-  const cx = Math.max(-half, Math.min(half, x));
-  const cz = Math.max(-half, Math.min(half, z));
+  const bounds = world.bounds;
+  const cx = bounds
+    ? Math.max(bounds.minX, Math.min(bounds.maxX, x))
+    : Math.max(-half, Math.min(half, x));
+  const cz = bounds
+    ? Math.max(bounds.minZ, Math.min(bounds.maxZ, z))
+    : Math.max(-half, Math.min(half, z));
   const ground = groundHeightAt(world, sceneId, cx, cz);
-  return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, maxAltitude)), z: cz };
+  const ceiling = world.maxAltitude ?? maxAltitude;
+  return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, ceiling)), z: cz };
 }

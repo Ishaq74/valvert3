@@ -13,7 +13,12 @@
     "format": "prettier --write . --ignore-path .gitignore",
     "format:check": "prettier --check . --ignore-path .gitignore",
     "test": "tsx --test tests/*.test.ts",
-    "prepare:world": "node scripts/build-world.mjs"
+    "prepare:world": "node scripts/build-world.mjs",
+    "fetch:annecy": "node scripts/fetch-annecy-bdtopo.mjs",
+    "fetch:annecy:terrain": "node scripts/fetch-annecy-terrain.mjs",
+    "bake:annecy": "node scripts/bake-annecy-tiles.mjs",
+    "cartography:annecy": "pnpm fetch:annecy && pnpm fetch:annecy:terrain && pnpm bake:annecy",
+    "validate:annecy-navigation": "tsx scripts/check-annecy-navigation.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

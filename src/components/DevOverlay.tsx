@@ -1,5 +1,6 @@
 import React from 'react';
-import { Clock, Compass, Pause, Play, Snowflake, Sun, Leaf, Flower2, X, Plane } from 'lucide-react';
+import { Clock, Compass, Pause, Play, Snowflake, Sun, Leaf, Flower2, X, Plane, MapPinned } from 'lucide-react';
+import { CartographyDebugPanel } from './CartographyDebugPanel';
 import { formatClock } from '../simulation/storyData';
 import type { DevControlsState, SceneId, SeasonId } from '../types/game';
 
@@ -12,7 +13,7 @@ interface DevOverlayProps {
   onChangeDev: (next: DevControlsState) => void;
   onSetTimeMinutes: (minutes: number) => void;
   onSetSeason: (season: SeasonId) => void;
-  onTeleportPreset: (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom') => void;
+  onTeleportPreset: (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom' | 'claireHome') => void;
   onDropCharacterHere: () => void;
 }
 
@@ -52,11 +53,13 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
   onTeleportPreset,
   onDropCharacterHere,
 }) => {
+  const [cityMapOpen, setCityMapOpen] = React.useState(false);
   if (!devState.panelOpen) return null;
 
   const totalMinutes = Math.floor((worldTimeSec % 86400) / 60);
 
   return (
+    <>
     <div
       className="vv-scroll pointer-events-auto fixed top-14 left-4 z-30 max-h-[calc(100vh-5.5rem)] w-[min(290px,90vw)] overflow-y-auto rounded-lg border border-[#e9eadf]/20 bg-[#10161f]/90 p-3 text-xs text-[#e9eadf] shadow-2xl"
       onMouseDown={(e) => e.stopPropagation()}
@@ -80,6 +83,33 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
         >
           <X className="h-3.5 w-3.5" />
         </button>
+      </div>
+
+      <div className="mb-3 space-y-2 border-b border-[#e9eadf]/10 pb-3">
+        <button
+          type="button"
+          onClick={() => setCityMapOpen(true)}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded border border-[#7cc4ff]/35 bg-[#17283a] px-2.5 py-2 text-[11px] font-medium text-[#b8dcf5] transition-colors hover:border-[#7cc4ff]/70 hover:bg-[#1b334a]"
+        >
+          <MapPinned className="h-3.5 w-3.5" />
+          Inspecter la carte complète d’Annecy
+        </button>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => onChangeDev({ ...devState, showStreetNames: !devState.showStreetNames })}
+            className={`rounded border px-2 py-1 text-[10px] transition-colors ${devState.showStreetNames ? 'border-[#7cc4ff]/65 bg-[#162b40] text-[#b9e1ff]' : 'border-[#e9eadf]/15 bg-[#151c27] text-[#9baab5]'}`}
+          >
+            {devState.showStreetNames ? '✓ ' : ''}Noms des rues
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeDev({ ...devState, showSectorNames: !devState.showSectorNames })}
+            className={`rounded border px-2 py-1 text-[10px] transition-colors ${devState.showSectorNames ? 'border-[#e5c78f]/65 bg-[#2b261d] text-[#f0d7a2]' : 'border-[#e9eadf]/15 bg-[#151c27] text-[#9baab5]'}`}
+          >
+            {devState.showSectorNames ? '✓ ' : ''}Secteurs et lieux-dits
+          </button>
+        </div>
       </div>
 
       {/* Section Vol Libre */}
@@ -182,6 +212,13 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
             >
               Salle de classe
             </button>
+            <button
+              type="button"
+              onClick={() => onTeleportPreset('claireHome')}
+              className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
+            >
+              Chez Claire · 5 rue
+            </button>
           </div>
         </div>
       </div>
@@ -257,7 +294,7 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
 
       {/* Section Saisons */}
       <div>
-        <div className="mb-1.5 font-medium text-[#e9eadf]/90">Saison à Seynod</div>
+        <div className="mb-1.5 font-medium text-[#e9eadf]/90">Saison · Annecy</div>
         <div className="grid grid-cols-2 gap-1">
           {SEASONS.map((s) => {
             const active = season === s.id;
@@ -280,5 +317,7 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
         </div>
       </div>
     </div>
+    {cityMapOpen && <CartographyDebugPanel onClose={() => setCityMapOpen(false)} />}
+    </>
   );
 };

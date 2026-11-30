@@ -1,0 +1,191 @@
+name: Annecy cartography data extraction
+
+on:
+  push:
+    branches:
+      - feat/annecy-city-cartography
+    paths:
+      - "scripts/fetch-annecy-bdtopo.mjs"
+      - "scripts/fetch-annecy-terrain.mjs"
+      - "scripts/bake-annecy-tiles.mjs"
+      - "scripts/check-annecy-navigation.ts"
+      - "scripts/annecy-browser-smoke.mjs"
+      - "src/engine/cityNavigation.ts"
+      - "src/engine/annecyWorldLoader.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/annecy-cartography-data.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: annecy-cartography-data-v3
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    name: Extract IGN city layers and terrain
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Extract full Annecy BD TOPO
+        run: pnpm fetch:annecy
+
+      - name: Report vector extraction coverage
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const city = JSON.parse(fs.readFileSync('public/data/annecy-city.json', 'utf8'));
+          console.log(JSON.stringify({
+            city: city.city,
+            areaKm2: city.areaKm2,
+            frame: city.frame,
+            counts: city.source.counts,
+            streetLabels: city.labels.streets.length,
+            sectorLabels: city.labels.sectors.length,
+            osmExtras: city.osmExtras?.length ?? 0,
+            osmKinds: Object.fromEntries([...new Set((city.osmExtras ?? []).map((item) => item.kind))].map((kind) => [kind, city.osmExtras.filter((item) => item.kind === kind).length])),
+            candidatesFetched: city.source.candidatesFetched,
+            rejectedOutside: city.source.candidatesRejectedOutside,
+          }, null, 2));
+          NODE
+
+      - name: Validate real Annecy pedestrian routing
+        run: pnpm validate:annecy-navigation
+
+      - name: Upload vector-only snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-vector-snapshot
+          path: public/data/annecy-city.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Sample IGN RGE ALTI at 10 m
+        run: pnpm fetch:annecy:terrain
+        env:
+          ANNECY_TERRAIN_STEP_M: "10"
+
+      - name: Bake terrain and road ribbon tiles
+        run: pnpm bake:annecy
+
+      - name: Check generated data manifests and 3D overview
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const city = JSON.parse(fs.readFileSync('public/data/annecy-city.json', 'utf8'));
+          const terrain = JSON.parse(fs.readFileSync('public/data/annecy-terrain.json', 'utf8'));
+          const tiles = JSON.parse(fs.readFileSync('public/data/annecy-tiles/manifest.json', 'utf8'));
+          const requiredLayers = ['roads', 'buildings'];
+          for (const layer of requiredLayers) {
+            if (!(city.source.counts[layer] > 0)) throw new Error(`Required layer ${layer} is empty`);
+          }
+          // IGN cadastral area (~66.94 km²) excludes lakes > 1 km².
+          // The administrative polygon used for rendering includes the municipal
+          // share of Lake Annecy and is expected to be about 69.76 km².
+          if (city.areaKm2 < 67 || city.areaKm2 > 72) {
+            throw new Error(`Unexpected administrative polygon area ${city.areaKm2} km²`);
+          }
+          if (terrain.quality.validRatio < 0.95) {
+            throw new Error(`Terrain coverage too low: ${terrain.quality.validRatio}`);
+          }
+          for (const kind of ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways']) {
+            const file = tiles.overviewFiles?.[kind];
+            if (!file || !fs.existsSync(`public/data/annecy-tiles/${file}`)) {
+              throw new Error(`Overview mesh missing: ${kind}`);
+            }
+          }
+          if (!(tiles.quality?.terrainTriangles > 0) || !(tiles.quality?.roadSegments > 0)) {
+            throw new Error('Overview terrain or road mesh is empty');
+          }
+          if (!(tiles.quality?.buildingTriangles > 0) || !(tiles.quality?.buildingParts > 0)) {
+            throw new Error('No extruded building footprints were generated');
+          }
+          if (!(tiles.quality?.sidewalkSegments > 0)) {
+            throw new Error('Urban street classification did not produce any sidewalks');
+          }
+          if (tiles.quality?.skippedBuildingFootprints !== 0) {
+            throw new Error(`Some building footprints could not be extruded: ${tiles.quality.skippedBuildingFootprints}`);
+          }
+          if (!(city.labels.streets.length > 0) || !(city.labels.sectors.length > 0)) {
+            throw new Error('Street or sector labels are empty');
+          }
+          console.log(JSON.stringify({
+            city: city.city,
+            areaKm2: city.areaKm2,
+            counts: city.source.counts,
+            streetLabels: city.labels.streets.length,
+            sectorLabels: city.labels.sectors.length,
+            terrain: terrain.quality,
+            grid: terrain.grid,
+            overview: tiles.overviewFiles,
+            tileQuality: tiles.quality,
+          }, null, 2));
+          NODE
+
+      - name: Build playable application
+        run: pnpm build
+
+      - name: Install isolated Chromium smoke-test runner
+        run: |
+          npm install --prefix /tmp/valvert-browser-tools --no-save --package-lock=false playwright@1.58.2
+          /tmp/valvert-browser-tools/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Launch Vite preview
+        run: |
+          pnpm preview --host 127.0.0.1 --port 4173 > /tmp/valvert-preview.log 2>&1 &
+          echo $! > /tmp/valvert-preview.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/valvert-preview.log
+          exit 1
+
+      - name: Test full Annecy game world in headless Chromium
+        run: node scripts/annecy-browser-smoke.mjs
+        env:
+          ANNECY_SMOKE_URL: http://127.0.0.1:4173
+          ANNECY_SMOKE_OUTPUT: artifacts/annecy-browser
+          PLAYWRIGHT_MODULE_PATH: /tmp/valvert-browser-tools/node_modules/playwright/index.mjs
+
+      - name: Upload visual smoke-test captures and frame metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-browser-visual-smoke
+          path: artifacts/annecy-browser/**
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Upload city cartography snapshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: annecy-cartography-snapshot
+          path: |
+            public/data/annecy-city.json
+            public/data/annecy-terrain.bin
+            public/data/annecy-terrain.json
+            public/data/annecy-tiles/**
+          retention-days: 7
+          if-no-files-found: error

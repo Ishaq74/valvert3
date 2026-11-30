@@ -1,0 +1,1045 @@
+import * as THREE from 'three';
+import { createSoftShadowTexture } from './skyDome';
+import {
+  buildPedestrianNetwork,
+  createCityCollisionIndex,
+  isCityPositionBlocked,
+  type CityCollisionData,
+  type CityGeometry,
+  type CityPoint,
+} from './cityNavigation';
+import type {
+  BenchSpot,
+  BakedStreamerView,
+  DoorAnchor,
+  TreeMeshes,
+  TreeSpot,
+  WorldBounds,
+  WorldData,
+  WorldFurniture,
+  WorldLabel,
+  WorldStoryAnchors,
+} from './worldData';
+import type { SeasonId } from '../types/game';
+
+interface Feature {
+  id: string;
+  name?: string | null;
+  nature?: string | null;
+  usage?: string | null;
+  widthM?: number | null;
+  urban?: boolean;
+  heightM?: number | null;
+  floorCount?: number | null;
+  geometry: CityGeometry;
+  labelAnchor?: { x: number; z: number; angle?: number } | null;
+}
+interface StoryPlace {
+  id: 'karimHome' | 'claireHome' | 'school';
+  label: string;
+  resident?: string | null;
+  name?: string | null;
+  number: string;
+  street: string;
+  citycode: string;
+  source: string;
+  score: number;
+  longitude: number;
+  latitude: number;
+  x: number;
+  z: number;
+  geocoderLabel: string;
+}
+interface Extra {
+  id: string;
+  kind: string;
+  x: number;
+  z: number;
+  name?: string | null;
+  tags?: Record<string, string>;
+}
+interface City extends CityCollisionData {
+  schemaVersion: number;
+  city: { name: string; insee: string };
+  areaKm2: number;
+  frame: CityCollisionData['frame'] & { crs: string; units: string; originLambert93: [number, number] };
+  features: {
+    roads: Feature[];
+    namedRoads: Feature[];
+    buildings: Feature[];
+    vegetation: Feature[];
+    waterAreas: Feature[];
+    waterways: Feature[];
+    landmarks: Feature[];
+    delegatedCommunes: Feature[];
+    toponyms: Feature[];
+  };
+  labels: { streets: WorldLabel[]; sectors: WorldLabel[] };
+  storyPlaces?: {
+    karimHome: StoryPlace;
+    claireHome: StoryPlace;
+    school: StoryPlace;
+  };
+  osmExtras?: Extra[];
+}
+interface TerrainHeader {
+  grid: {
+    width: number; height: number; stepM: number;
+    originX: number; originZ: number; noData: number;
+  };
+  quality?: { validRatio?: number };
+}
+interface Terrain {
+  header: TerrainHeader;
+  mask: Uint8Array;
+  heights: Float32Array;
+}
+interface Mesh {
+  header: { vertexCount: number; indexCount: number; kind: string };
+  positions: Float32Array;
+  normals: Float32Array;
+  indices: Uint32Array;
+}
+interface Tile {
+  id: string; x: number; z: number;
+  files: Partial<Record<'terrain' | 'roads' | 'sidewalks' | 'buildings', string>>;
+}
+interface TileManifest {
+  schemaVersion: number;
+  tileSizeM: number;
+  frame: { bounds: WorldBounds };
+  overviewFiles: Partial<Record<'terrain' | 'roads' | 'buildings' | 'boundary' | 'water' | 'vegetation' | 'waterways', string>>;
+  tiles: Tile[];
+}
+const ROOT = '/data/annecy-tiles/';
+const WORLD_ID = 'annecy-74010-v1';
+const TILE_LIMIT = 48;
+const MAX_PENDING = 4;
+const MAX_TREES = 7000;
+const TREE_BUCKET = 3;
+
+const isPoint = (value: unknown): value is CityPoint =>
+  Array.isArray(value) && value.length >= 2 &&
+  typeof value[0] === 'number' && typeof value[1] === 'number' &&
+  Number.isFinite(value[0]) && Number.isFinite(value[1]);
+
+function polygonRings(geometry: CityGeometry | null | undefined): CityPoint[][][] {
+  if (!geometry) return [];
+  if (geometry.type === 'Polygon') {
+    return [((geometry.coordinates ?? []) as unknown[]).map((ring) => Array.isArray(ring) ? ring.filter(isPoint) : [])];
+  }
+  if (geometry.type === 'MultiPolygon') {
+    return ((geometry.coordinates ?? []) as unknown[]).map((polygon) =>
+      Array.isArray(polygon) ? polygon.map((ring) => Array.isArray(ring) ? ring.filter(isPoint) : []) : [],
+    );
+  }
+  if (geometry.type === 'GeometryCollection') return (geometry.geometries ?? []).flatMap(polygonRings);
+  return [];
+}
+function linePaths(geometry: CityGeometry | null | undefined): CityPoint[][] {
+  if (!geometry) return [];
+  if (geometry.type === 'LineString') return [((geometry.coordinates ?? []) as unknown[]).filter(isPoint)];
+  if (geometry.type === 'MultiLineString') {
+    return ((geometry.coordinates ?? []) as unknown[]).map((line) => Array.isArray(line) ? line.filter(isPoint) : []);
+  }
+  if (geometry.type === 'GeometryCollection') return (geometry.geometries ?? []).flatMap(linePaths);
+  return [];
+}
+function containsRing(point: CityPoint, ring: CityPoint[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > point[1]) !== (b[1] > point[1])) {
+      const cross = ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0];
+      if (point[0] < cross) inside = !inside;
+    }
+  }
+  return inside;
+}
+function featureContainsPoint(feature: Feature, point: CityPoint): boolean {
+  return polygonRings(feature.geometry).some((polygon) =>
+    polygon.length > 0 &&
+    containsRing(point, polygon[0]) &&
+    !polygon.slice(1).some((hole) => containsRing(point, hole)),
+  );
+}
+
+function nearestPointOnRing(point: CityPoint, ring: CityPoint[]): { point: CityPoint; distance: number } {
+  let best: CityPoint = ring[0] ?? point;
+  let distance = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1], b = ring[i];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 1e-8
+      ? THREE.MathUtils.clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / lengthSq, 0, 1)
+      : 0;
+    const candidate: CityPoint = [a[0] + dx * t, a[1] + dz * t];
+    const d = Math.hypot(candidate[0] - point[0], candidate[1] - point[1]);
+    if (d < distance) { distance = d; best = candidate; }
+  }
+  return { point: best, distance };
+}
+
+function featureArea(feature: Feature): number {
+  return polygonRings(feature.geometry).reduce((total, polygon) => {
+    const ringArea = (ring: CityPoint[]) => {
+      let twiceArea = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], b = ring[(i + 1) % ring.length];
+        twiceArea += a[0] * b[1] - b[0] * a[1];
+      }
+      return Math.abs(twiceArea) * 0.5;
+    };
+    return total + Math.max(0, ringArea(polygon[0] ?? []) -
+      polygon.slice(1).reduce((sum, hole) => sum + ringArea(hole), 0));
+  }, 0);
+}
+
+function distanceToBuilding(building: Feature, target: CityPoint): number {
+  let best = Infinity;
+  for (const polygon of polygonRings(building.geometry)) {
+    const outer = polygon[0];
+    if (!outer || outer.length < 4) continue;
+    const inside = containsRing(target, outer) &&
+      !polygon.slice(1).some((hole) => containsRing(target, hole));
+    best = Math.min(best, inside ? 0 : nearestPointOnRing(target, outer).distance);
+  }
+  return best;
+}
+
+/**
+ * A BAN door point can lie on a tiny annex attached to a residential block.
+ * For a home address, prefer the nearest residential footprint to that point.
+ * For a school address, prefer the largest building inside the named school
+ * parcel/campus polygon, rather than a small gatehouse or outbuilding nearest
+ * to the postal-address point.
+ */
+function buildingForAddress(city: City, place: StoryPlace, campus?: Feature): Feature {
+  const target: CityPoint = [place.x, place.z];
+  let best: Feature | null = null;
+  let bestDistance = Infinity;
+
+  if (place.resident) {
+    for (const building of city.features.buildings) {
+      if (!/résidentiel/i.test(building.usage ?? '')) continue;
+      const distance = distanceToBuilding(building, target);
+      if (distance < bestDistance) { bestDistance = distance; best = building; }
+    }
+    if (best && bestDistance <= 45) return best;
+    best = null;
+    bestDistance = Infinity;
+  }
+
+  if (campus) {
+    const campusBuildings = city.features.buildings
+      .filter((building) => featureContainsPoint(campus, centerOf(building)))
+      .filter((building) => featureArea(building) >= 80)
+      .sort((a, b) => featureArea(b) - featureArea(a));
+    if (campusBuildings.length) {
+      return campusBuildings[0];
+    }
+  }
+
+  for (const building of city.features.buildings) {
+    const distance = distanceToBuilding(building, target);
+    if (distance < bestDistance) { bestDistance = distance; best = building; }
+  }
+  if (!best || bestDistance > 45) {
+    throw new Error(
+      `Aucune empreinte de bâtiment BD TOPO fiable à proximité de l'adresse ${place.label} (distance ${bestDistance.toFixed(1)} m).`,
+    );
+  }
+  return best;
+}
+
+export function resolveStoryBuildingId(
+  city: City,
+  place: StoryPlace,
+  campus?: Feature,
+): string {
+  return buildingForAddress(city, place, campus).id;
+}
+
+function centerOf(feature: Feature): CityPoint {
+  if (feature.labelAnchor) return [feature.labelAnchor.x, feature.labelAnchor.z];
+  let best: CityPoint[] = [], bestArea = 0;
+  for (const polygon of polygonRings(feature.geometry)) {
+    const ring = polygon[0];
+    if (!ring || ring.length < 4) continue;
+    let area = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      area += a[0] * b[1] - b[0] * a[1];
+    }
+    if (Math.abs(area) > bestArea) { best = ring; bestArea = Math.abs(area); }
+  }
+  if (best.length) {
+    let area = 0, x = 0, z = 0;
+    for (let i = 0; i < best.length; i++) {
+      const a = best[i], b = best[(i + 1) % best.length];
+      const cross = a[0] * b[1] - b[0] * a[1];
+      area += cross; x += (a[0] + b[0]) * cross; z += (a[1] + b[1]) * cross;
+    }
+    if (Math.abs(area) > 1e-8) return [x / (3 * area), z / (3 * area)];
+  }
+  return best[0] ?? [0, 0];
+}
+function sampleHeight(terrain: Terrain, x: number, z: number): number {
+  const g = terrain.header.grid;
+  const fx = (x - g.originX) / g.stepM, fz = (z - g.originZ) / g.stepM;
+  if (fx < 0 || fz < 0 || fx > g.width - 1 || fz > g.height - 1) return 0;
+  const c0 = Math.min(g.width - 1, Math.floor(fx)), r0 = Math.min(g.height - 1, Math.floor(fz));
+  const c1 = Math.min(g.width - 1, c0 + 1), r1 = Math.min(g.height - 1, r0 + 1);
+  const at = (c: number, r: number) => r * g.width + c;
+  const ids = [at(c0, r0), at(c1, r0), at(c0, r1), at(c1, r1)];
+  const values = ids.map((i) => terrain.mask[i] === 1 && terrain.heights[i] > g.noData
+    ? terrain.heights[i] : NaN);
+  if (values.every(Number.isFinite)) {
+    const tx = fx - c0, tz = fz - r0;
+    return values[0] * (1 - tx) * (1 - tz) + values[1] * tx * (1 - tz) +
+      values[2] * (1 - tx) * tz + values[3] * tx * tz;
+  }
+  let best = 0, bestDistance = Infinity;
+  for (let r = Math.max(0, r0 - 3); r <= Math.min(g.height - 1, r0 + 3); r++) {
+    for (let c = Math.max(0, c0 - 3); c <= Math.min(g.width - 1, c0 + 3); c++) {
+      const i = at(c, r), value = terrain.heights[i];
+      if (terrain.mask[i] !== 1 || !Number.isFinite(value) || value <= g.noData) continue;
+      const d = (c - fx) ** 2 + (r - fz) ** 2;
+      if (d < bestDistance) { bestDistance = d; best = value; }
+    }
+  }
+  return best;
+}
+async function json(url: string): Promise<unknown> {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`Données Annecy absentes (${response.status}) : ${url}. Lance pnpm cartography:annecy.`);
+  return response.json();
+}
+function parseTerrain(buffer: ArrayBuffer): Terrain {
+  const bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  if (buffer.byteLength < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'VVTERRA1') {
+    throw new Error('Signature du MNT Annecy invalide.');
+  }
+  const headerSize = view.getUint32(8, true);
+  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + headerSize))) as TerrainHeader;
+  const count = header.grid.width * header.grid.height;
+  const maskStart = 12 + headerSize, heightStart = maskStart + count;
+  if (heightStart + count * 4 !== buffer.byteLength) throw new Error('Longueur du MNT Annecy invalide.');
+  const mask = bytes.slice(maskStart, heightStart), heights = new Float32Array(count);
+  for (let i = 0; i < count; i++) heights[i] = view.getFloat32(heightStart + i * 4, true);
+  return { header, mask, heights };
+}
+async function meshPayload(file: string): Promise<Mesh> {
+  const response = await fetch(ROOT + file, { cache: 'force-cache' });
+  if (!response.ok) throw new Error(`Mesh ${file} indisponible (HTTP ${response.status}).`);
+  const buffer = await response.arrayBuffer(), bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  if (buffer.byteLength < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'VVTILE01') {
+    throw new Error(`Signature invalide pour ${file}.`);
+  }
+  const headerSize = view.getUint32(8, true), end = 12 + headerSize;
+  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, end))) as Mesh['header'];
+  const n = header.vertexCount, m = header.indexCount;
+  if (!Number.isInteger(n) || n < 0 || !Number.isInteger(m) || m < 0 ||
+      end + n * 24 + m * 4 !== buffer.byteLength) throw new Error(`Mesh tronqué ${file}.`);
+  const positions = new Float32Array(n * 3), normals = new Float32Array(n * 3), indices = new Uint32Array(m);
+  const ns = end + n * 12, is = ns + n * 12;
+  for (let i = 0; i < n * 3; i++) {
+    positions[i] = view.getFloat32(end + i * 4, true);
+    normals[i] = view.getFloat32(ns + i * 4, true);
+    if (!Number.isFinite(positions[i]) || !Number.isFinite(normals[i])) throw new Error(`Sommet invalide dans ${file}.`);
+  }
+  for (let i = 0; i < m; i++) {
+    indices[i] = view.getUint32(is + i * 4, true);
+    if (indices[i] >= n) throw new Error(`Indice invalide dans ${file}.`);
+  }
+  return { header, positions, normals, indices };
+}
+function asGeometry(payload: Mesh): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(payload.positions, 3));
+  if (payload.normals.length) geometry.setAttribute('normal', new THREE.BufferAttribute(payload.normals, 3));
+  if (payload.indices.length) geometry.setIndex(new THREE.BufferAttribute(payload.indices, 1));
+  if (!geometry.getAttribute('normal') && payload.indices.length) geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+function nearestRoadPoint(city: City, point: CityPoint): { p: CityPoint; yaw: number } {
+  let best: CityPoint = point, yaw = 0, distance = Infinity;
+  for (const road of city.features.roads) {
+    for (const path of linePaths(road.geometry)) {
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i];
+        const dx = b[0] - a[0], dz = b[1] - a[1], l2 = dx * dx + dz * dz;
+        const t = l2 > 1e-8 ? THREE.MathUtils.clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / l2, 0, 1) : 0;
+        const candidate: CityPoint = [a[0] + dx * t, a[1] + dz * t];
+        const d = Math.hypot(candidate[0] - point[0], candidate[1] - point[1]);
+        if (d < distance) { distance = d; best = candidate; yaw = Math.atan2(dx, dz); }
+      }
+    }
+  }
+  return { p: best, yaw };
+}
+function doorAnchor(
+  city: City,
+  graph: ReturnType<typeof buildPedestrianNetwork>,
+  collision: ReturnType<typeof createCityCollisionIndex>,
+  place: StoryPlace,
+  campus?: Feature,
+): DoorAnchor {
+  const addressPoint: CityPoint = [place.x, place.z];
+  const building = buildingForAddress(city, place, campus);
+  const road = nearestRoadPoint(city, addressPoint);
+  let facade: CityPoint = addressPoint;
+  let facadeDistance = Infinity;
+  for (const polygon of polygonRings(building.geometry)) {
+    const ring = polygon[0];
+    if (!ring || ring.length < 4) continue;
+    const nearest = nearestPointOnRing(road.p, ring);
+    if (nearest.distance < facadeDistance) {
+      facadeDistance = nearest.distance;
+      facade = nearest.point;
+    }
+  }
+
+  let nx = road.p[0] - facade[0], nz = road.p[1] - facade[1];
+  const length = Math.hypot(nx, nz);
+  if (length < 0.1) {
+    nx = road.p[0] - addressPoint[0];
+    nz = road.p[1] - addressPoint[1];
+  }
+  const normalizedLength = Math.hypot(nx, nz) || 1;
+  nx /= normalizedLength;
+  nz /= normalizedLength;
+
+  const outside: CityPoint = [facade[0] + nx * 3.2, facade[1] + nz * 3.2];
+  const node = graph.nearestNode(outside[0], outside[1]);
+  const candidate = node >= 0 ? graph.points[node] : road.p;
+  const safe = !isCityPositionBlocked(collision, candidate[0], candidate[1], 0.42)
+    ? candidate
+    : outside;
+
+  return {
+    x: facade[0],
+    z: facade[1],
+    exitX: safe[0],
+    exitZ: safe[1],
+    exitYaw: Math.atan2(nx, nz),
+    buildingId: building.id,
+    addressLabel: place.label,
+  };
+}
+
+function makeMinimap(city: City): HTMLCanvasElement {
+  const canvas = document.createElement('canvas'); canvas.width = 1024; canvas.height = 1024;
+  const ctx = canvas.getContext('2d'); if (!ctx) return canvas;
+  const b = city.frame.bounds, sx = b.maxX - b.minX, sz = b.maxZ - b.minZ;
+  const scale = 1024 / Math.max(sx, sz), ox = (1024 - sx * scale) / 2, oz = (1024 - sz * scale) / 2;
+  const project = (p: CityPoint): CityPoint => [ox + (p[0] - b.minX) * scale, oz + (p[1] - b.minZ) * scale];
+  ctx.fillStyle = '#9b9d88'; ctx.fillRect(0, 0, 1024, 1024);
+  const fill = (features: Feature[], color: string) => {
+    ctx.fillStyle = color;
+    for (const f of features) for (const polygon of polygonRings(f.geometry)) {
+      if (!polygon[0]?.length) continue;
+      ctx.beginPath();
+      polygon[0].forEach((p, i) => { const q = project(p); if (!i) ctx.moveTo(...q); else ctx.lineTo(...q); });
+      ctx.closePath();
+      polygon.slice(1).forEach((hole) => { hole.forEach((p, i) => { const q = project(p); if (!i) ctx.moveTo(...q); else ctx.lineTo(...q); }); ctx.closePath(); });
+      ctx.fill('evenodd');
+    }
+  };
+  fill(city.features.vegetation, '#66865d'); fill(city.features.waterAreas, '#5d91ac');
+  ctx.strokeStyle = '#c9c5b7'; ctx.lineWidth = Math.max(0.35, scale * 5);
+  for (const road of city.features.roads) {
+    ctx.beginPath();
+    for (const path of linePaths(road.geometry)) path.forEach((p, i) => { const q = project(p); if (!i) ctx.moveTo(...q); else ctx.lineTo(...q); });
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#eadfc6'; ctx.lineWidth = 2;
+  for (const polygon of polygonRings(city.boundary)) for (const ring of polygon) {
+    ctx.beginPath(); ring.forEach((p, i) => { const q = project(p); if (!i) ctx.moveTo(...q); else ctx.lineTo(...q); });
+    ctx.closePath(); ctx.stroke();
+  }
+  return canvas;
+}
+
+class AnnecyTileStreamer implements BakedStreamerView {
+  readonly group = new THREE.Group();
+  private active = new Map<string, THREE.Group>();
+  private pending = new Set<string>();
+  private lastX = Infinity; private lastZ = Infinity; private lastAt = 0;
+  private disposed = false; private generation = 0; private radius = 420;
+  constructor(private tiles: Tile[], private materials: Record<string, THREE.Material>) {}
+  get pendingCount(): number { return this.pending.size; }
+  setRadius(radius: number): void { this.radius = THREE.MathUtils.clamp(radius, 320, 900); }
+  update(pos: THREE.Vector3): void {
+    if (this.disposed) return;
+    const now = performance.now();
+    if (now - this.lastAt < 400 && (pos.x - this.lastX) ** 2 + (pos.z - this.lastZ) ** 2 < 625) return;
+    this.lastAt = now; this.lastX = pos.x; this.lastZ = pos.z;
+    const near = this.tiles.map((tile) => {
+      const x0 = tile.x * 500, z0 = tile.z * 500;
+      const x = THREE.MathUtils.clamp(pos.x, x0, x0 + 500);
+      const z = THREE.MathUtils.clamp(pos.z, z0, z0 + 500);
+      return { tile, d: Math.hypot(x - pos.x, z - pos.z) };
+    }).filter((entry) => entry.d <= this.radius + 100).sort((a, b) => a.d - b.d);
+    const desired = new Set(near.map((entry) => entry.tile.id));
+    for (const [id, group] of this.active) if (!desired.has(id)) {
+      this.group.remove(group); group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+      this.active.delete(id);
+    }
+    const queue = near.map((entry) => entry.tile).filter((tile) => !this.active.has(tile.id) && !this.pending.has(tile.id));
+    let cursor = 0;
+    const pump = () => {
+      if (this.disposed || cursor >= queue.length || this.pending.size >= 4) return;
+      void this.load(queue[cursor++]).finally(pump);
+    };
+    for (let i = 0; i < 4; i++) pump();
+  }
+  private async load(tile: Tile): Promise<void> {
+    if (this.disposed || this.pending.has(tile.id) || this.active.has(tile.id)) return;
+    this.pending.add(tile.id); const generation = this.generation; const group = new THREE.Group();
+    try {
+      for (const [kind, file] of Object.entries(tile.files)) {
+        if (!file || !this.materials[kind]) continue;
+        const payload = await meshPayload(file), geometry = asGeometry(payload);
+        group.add(new THREE.Mesh(geometry, this.materials[kind]));
+      }
+      if (this.disposed || generation !== this.generation) {
+        group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+        return;
+      }
+      this.active.set(tile.id, group); this.group.add(group);
+      while (this.active.size > 48) {
+        const oldest = this.active.entries().next().value as [string, THREE.Group] | undefined;
+        if (!oldest) break;
+        this.group.remove(oldest[1]); oldest[1].traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+        this.active.delete(oldest[0]);
+      }
+    } catch (error) { console.warn('Tuile Annecy indisponible', tile.id, error); }
+    finally { this.pending.delete(tile.id); }
+  }
+  dispose(): void {
+    this.disposed = true; this.generation++;
+    for (const group of this.active.values()) group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.active.clear(); this.pending.clear();
+  }
+}
+
+function labelSprite(label: WorldLabel, y: number): THREE.Sprite {
+  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const sector = label.kind === 'sector';
+    ctx.fillStyle = sector ? 'rgba(25,31,37,.88)' : 'rgba(18,28,38,.85)';
+    ctx.strokeStyle = sector ? '#e5c78f' : '#b9d6e8'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(2, 2, 508, 92, 15); ctx.fill(); ctx.stroke();
+    ctx.font = sector ? 'bold 42px system-ui' : '600 35px system-ui';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,.9)';
+    ctx.fillStyle = sector ? '#f5dcae' : '#e5f1fb';
+    ctx.strokeText(label.text, 256, 48, 475); ctx.fillText(label.text, 256, 48, 475);
+  }
+  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
+  sprite.position.set(label.x, y, label.z); sprite.material.rotation = -(label.angle ?? 0);
+  sprite.scale.set(label.kind === 'sector' ? 120 : 82, label.kind === 'sector' ? 23 : 15, 1);
+  sprite.renderOrder = 20; return sprite;
+}
+
+function createRoadClearance(city: City, clearanceM = 5): (x: number, z: number) => boolean {
+  const cellSize = 32;
+  const buckets = new Map<string, Array<{ a: CityPoint; b: CityPoint }>>();
+  const key = (x: number, z: number) => `${x}:${z}`;
+  for (const road of city.features.roads) {
+    for (const path of linePaths(road.geometry)) {
+      for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i];
+        const minX = Math.floor((Math.min(a[0], b[0]) - clearanceM) / cellSize);
+        const maxX = Math.floor((Math.max(a[0], b[0]) + clearanceM) / cellSize);
+        const minZ = Math.floor((Math.min(a[1], b[1]) - clearanceM) / cellSize);
+        const maxZ = Math.floor((Math.max(a[1], b[1]) + clearanceM) / cellSize);
+        const segment = { a, b };
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          for (let cx = minX; cx <= maxX; cx++) {
+            const bucketKey = key(cx, cz);
+            const bucket = buckets.get(bucketKey);
+            if (bucket) bucket.push(segment);
+            else buckets.set(bucketKey, [segment]);
+          }
+        }
+      }
+    }
+  }
+
+  return (x: number, z: number) => {
+    const cx = Math.floor(x / cellSize), cz = Math.floor(z / cellSize);
+    const candidates = new Set<Array<{ a: CityPoint; b: CityPoint }>[number]>();
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = buckets.get(key(cx + dx, cz + dz));
+        if (bucket) for (const segment of bucket) candidates.add(segment);
+      }
+    }
+    const limitSq = clearanceM * clearanceM;
+    for (const segment of candidates) {
+      const { a, b } = segment;
+      const dx = b[0] - a[0], dz = b[1] - a[1];
+      const lengthSq = dx * dx + dz * dz;
+      const t = lengthSq > 1e-8
+        ? THREE.MathUtils.clamp(((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq, 0, 1)
+        : 0;
+      const nearestX = a[0] + dx * t, nearestZ = a[1] + dz * t;
+      if ((x - nearestX) ** 2 + (z - nearestZ) ** 2 < limitSq) return true;
+    }
+    return false;
+  };
+}
+
+function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof createCityCollisionIndex>): {
+  spots: TreeSpot[]; meshes: TreeMeshes; dispose: () => void;
+} {
+  let seed = 0x2f6e2b1;
+  const random = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 0x100000000; };
+  const spots: TreeSpot[] = [], occupied = new Set<string>();
+  const nearRoad = createRoadClearance(city, 5);
+  const add = (x: number, z: number, kind?: number, mappedPoint = false) => {
+    if (
+      spots.length >= 7000 ||
+      isCityPositionBlocked(collision, x, z, 0.25) ||
+      (!mappedPoint && nearRoad(x, z))
+    ) return;
+    const key = `${Math.round(x / 3)}:${Math.round(z / 3)}`;
+    if (occupied.has(key)) return;
+    occupied.add(key);
+    spots.push({ x, z, y: sampleHeight(terrain, x, z), kind: kind ?? (random() < .18 ? 0 : random() < .25 ? 2 : 1), s: .78 + random() * .52 });
+  };
+  for (const item of city.osmExtras ?? []) if (item.kind === 'tree') add(item.x, item.z, undefined, true);
+  for (const feature of city.features.vegetation) {
+    if (spots.length >= 7000) break;
+    if (!/forêt|bois|alignement|haie|verger|bosquet|parc arboré/i.test(feature.nature ?? '')) continue;
+    for (const polygon of polygonRings(feature.geometry)) {
+      const ring = polygon[0]; if (!ring || ring.length < 4) continue;
+      const minX = Math.min(...ring.map((p) => p[0])), maxX = Math.max(...ring.map((p) => p[0]));
+      const minZ = Math.min(...ring.map((p) => p[1])), maxZ = Math.max(...ring.map((p) => p[1]));
+      const area = Math.abs(ring.reduce((sum, a, i) => { const b = ring[(i + 1) % ring.length]; return sum + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
+      const target = Math.min(180, Math.max(1, Math.floor(area / 125)));
+      let accepted = 0;
+      for (let attempt = 0; attempt < target * 9 + 12 && accepted < target; attempt++) {
+        const x = minX + random() * (maxX - minX), z = minZ + random() * (maxZ - minZ);
+        if (!containsRing([x, z], ring) || polygon.slice(1).some((hole) => containsRing([x, z], hole))) continue;
+        const before = spots.length; add(x, z); if (spots.length > before) accepted++;
+        if (spots.length >= 7000) break;
+      }
+    }
+  }
+  const crownGeometries = [
+    new THREE.SphereGeometry(1.55, 7, 5),
+    new THREE.IcosahedronGeometry(2.0, 0),
+    new THREE.ConeGeometry(1.6, 4.4, 6),
+  ];
+  const trunkGeometry = new THREE.CylinderGeometry(.12, .18, 3.5, 5);
+  const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x66513a });
+  const crownMaterials = [
+    new THREE.MeshLambertMaterial({ color: 0x65934e }),
+    new THREE.MeshLambertMaterial({ color: 0x4e7e45 }),
+    new THREE.MeshLambertMaterial({ color: 0x315e3d }),
+  ];
+  const counts = [0, 0, 0]; spots.forEach((spot) => counts[spot.kind]++);
+  const trunks: THREE.InstancedMesh[] = [], crowns: THREE.InstancedMesh[] = [];
+  const slots = [0, 0, 0], slotsBySpot: number[] = [];
+  for (let kind = 0; kind < 3; kind++) {
+    const capacity = Math.max(1, counts[kind]);
+    const trunk = new THREE.InstancedMesh(trunkGeometry, trunkMaterial, capacity);
+    const crown = new THREE.InstancedMesh(crownGeometries[kind], crownMaterials[kind], capacity);
+    trunk.count = counts[kind]; crown.count = counts[kind]; trunks.push(trunk); crowns.push(crown);
+  }
+  const dummy = new THREE.Object3D();
+  spots.forEach((spot) => {
+    const slot = slots[spot.kind]++; slotsBySpot.push(slot);
+    dummy.position.set(spot.x, spot.y + 1.75 * spot.s, spot.z);
+    dummy.rotation.set(0, random() * Math.PI * 2, 0);
+    dummy.scale.set(spot.s, spot.s, spot.s); dummy.updateMatrix();
+    trunks[spot.kind].setMatrixAt(slot, dummy.matrix);
+    dummy.position.set(spot.x, spot.y + (spot.kind === 2 ? 4.25 : 6) * spot.s, spot.z);
+    dummy.scale.set(spot.s * 1.25, spot.s, spot.s * 1.25); dummy.updateMatrix();
+    crowns[spot.kind].setMatrixAt(slot, dummy.matrix);
+    crowns[spot.kind].setColorAt(slot, new THREE.Color([0x65934e, 0x4e7e45, 0x315e3d][spot.kind]));
+  });
+  trunks.forEach((mesh) => { mesh.instanceMatrix.needsUpdate = true; mesh.computeBoundingSphere(); });
+  crowns.forEach((mesh) => { mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; mesh.computeBoundingSphere(); });
+  return {
+    spots, meshes: { trunks, crowns, slotsBySpot },
+    dispose: () => { crownGeometries.forEach((g) => g.dispose()); trunkGeometry.dispose(); trunkMaterial.dispose(); crownMaterials.forEach((m) => m.dispose()); },
+  };
+}
+
+function addWorldFurniture(
+  city: City,
+  terrain: Terrain,
+  group: THREE.Group,
+  collision: ReturnType<typeof createCityCollisionIndex>,
+): {
+  benches: BenchSpot[]; lamps: Array<{ x: number; y: number; z: number }>; furniture: WorldFurniture[]; dispose: () => void;
+} {
+  const extras = city.osmExtras ?? [];
+  const benches = extras.filter((x) => x.kind === 'bench').map((x) => ({
+    id: x.id,
+    x: x.x,
+    z: x.z,
+    ry: Number.isFinite(Number(x.tags?.direction)) ? (Number(x.tags?.direction) * Math.PI) / 180 : 0,
+    estimated: false,
+    name: x.name ?? undefined,
+  }));
+  const park = city.features.landmarks.find((x) => /parc du val vert/i.test(x.name ?? ''));
+  if (park && benches.length < 5) {
+    const center = centerOf(park);
+    const guesses = [[-25, 8], [22, 16], [45, -24], [-40, -38], [6, -55]];
+    guesses.forEach(([dx, dz], i) => {
+      const road = nearestRoadPoint(city, [center[0] + dx, center[1] + dz]);
+      benches.push({ id: `bench-valvert-estime-${i + 1}`, x: road.p[0], z: road.p[1], ry: road.yaw, estimated: true, name: 'Banc de parc (emplacement estimé)' });
+    });
+  }
+  const lamps = extras.filter((x) => x.kind === 'street-lamp').map((x) => ({ x: x.x, z: x.z, y: sampleHeight(terrain, x.x, x.z) }));
+  if (!lamps.length) {
+    const seen = new Set<string>();
+    for (const road of city.features.roads) {
+      if (!road.urban) continue;
+      for (const path of linePaths(road.geometry)) for (let i = 1; i < path.length; i++) {
+        const a = path[i - 1], b = path[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const steps = Math.floor(length / 65);
+        for (let j = 1; j <= steps && lamps.length < 1800; j++) {
+          const t = j / (steps + 1);
+          const dx = b[0] - a[0], dz = b[1] - a[1];
+          const length = Math.hypot(dx, dz) || 1;
+          // Place estimated lamps along one sidewalk edge, never on the road
+          // centreline. Their position remains explicitly estimated.
+          const side = 1;
+          const x = a[0] + dx * t - (dz / length) * 4.2 * side;
+          const z = a[1] + dz * t + (dx / length) * 4.2 * side;
+          if (isCityPositionBlocked(collision, x, z, .2)) continue;
+          const key = `${Math.round(x / 25)}:${Math.round(z / 25)}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          lamps.push({ x, z, y: sampleHeight(terrain, x, z) });
+        }
+      }
+    }
+  }
+  const furniture: WorldFurniture[] = extras.filter((x) => ['bus-stop', 'shelter', 'waste-basket', 'bicycle-parking'].includes(x.kind))
+    .map((x) => ({ id: x.id, kind: (x.kind === 'shelter' ? 'bus-stop' : x.kind) as WorldFurniture['kind'], x: x.x, z: x.z, yaw: 0, name: x.name ?? undefined }));
+
+  const dummy = new THREE.Object3D();
+  const benchSeat = new THREE.BoxGeometry(1.65, .1, .4), benchBack = new THREE.BoxGeometry(1.65, .12, .12);
+  const benchIron = new THREE.BoxGeometry(.08, .55, .45);
+  const wood = new THREE.MeshLambertMaterial({ color: 0x785b3e }), iron = new THREE.MeshLambertMaterial({ color: 0x383e42 });
+  const seats = new THREE.InstancedMesh(benchSeat, wood, benches.length);
+  const backs = new THREE.InstancedMesh(benchBack, wood, benches.length);
+  const legs = new THREE.InstancedMesh(benchIron, iron, benches.length * 2);
+  benches.forEach((bench, i) => {
+    const y = sampleHeight(terrain, bench.x, bench.z);
+    dummy.position.set(bench.x, y + .48, bench.z); dummy.rotation.set(0, bench.ry, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); seats.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(bench.x, y + .85, bench.z); dummy.updateMatrix(); backs.setMatrixAt(i, dummy.matrix);
+    for (let side = -1; side <= 1; side += 2) {
+      dummy.position.set(bench.x + Math.cos(bench.ry) * side * .65, y + .25, bench.z - Math.sin(bench.ry) * side * .65);
+      dummy.updateMatrix(); legs.setMatrixAt(i * 2 + (side > 0 ? 1 : 0), dummy.matrix);
+    }
+  });
+  [seats, backs, legs].forEach((mesh) => { mesh.instanceMatrix.needsUpdate = true; group.add(mesh); });
+
+  const poleGeo = new THREE.CylinderGeometry(.045, .075, 4, 6), headGeo = new THREE.SphereGeometry(.14, 6, 5);
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0x343b40 }), headMat = new THREE.MeshBasicMaterial({ color: 0xffe6bd });
+  const poles = new THREE.InstancedMesh(poleGeo, poleMat, lamps.length), heads = new THREE.InstancedMesh(headGeo, headMat, lamps.length);
+  lamps.forEach((lamp, i) => {
+    dummy.position.set(lamp.x, lamp.y + 2, lamp.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); poles.setMatrixAt(i, dummy.matrix);
+    dummy.position.set(lamp.x, lamp.y + 4, lamp.z); dummy.updateMatrix(); heads.setMatrixAt(i, dummy.matrix);
+  });
+  poles.instanceMatrix.needsUpdate = true; heads.instanceMatrix.needsUpdate = true; group.add(poles, heads);
+
+  const markerObjects: THREE.Object3D[] = [];
+  for (const item of furniture) {
+    const marker = new THREE.Group(), y = sampleHeight(terrain, item.x, item.z);
+    if (item.kind === 'bus-stop') {
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.2, 1), new THREE.MeshLambertMaterial({ color: 0x52636c }));
+      shell.position.y = 1.1; marker.add(shell);
+    } else if (item.kind === 'waste-basket') {
+      const bin = new THREE.Mesh(new THREE.CylinderGeometry(.23, .2, .7, 8), new THREE.MeshLambertMaterial({ color: 0x435b55 }));
+      bin.position.y = .35; marker.add(bin);
+    } else if (item.kind === 'bicycle-parking') {
+      const rack = new THREE.Mesh(new THREE.TorusGeometry(.35, .035, 5, 10, Math.PI), new THREE.MeshLambertMaterial({ color: 0x72828a }));
+      rack.position.y = .42; rack.rotation.y = Math.PI / 2; marker.add(rack);
+    }
+    marker.position.set(item.x, y, item.z); group.add(marker); markerObjects.push(marker);
+  }
+  return {
+    benches, lamps: lamps.slice(0, 180), furniture,
+    dispose: () => {
+      [benchSeat, benchBack, benchIron, poleGeo, headGeo].forEach((x) => x.dispose());
+      [wood, iron, poleMat, headMat].forEach((x) => x.dispose());
+      markerObjects.forEach((marker) => marker.traverse((o) => {
+        if (o instanceof THREE.Mesh) { o.geometry.dispose(); (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => m.dispose()); }
+      }));
+    },
+  };
+}
+
+function addDoor(group: THREE.Group, terrain: Terrain, anchor: DoorAnchor, width: number, color: number): void {
+  const base = sampleHeight(terrain, anchor.x, anchor.z), door = new THREE.Group();
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0x252a2d }), leafMat = new THREE.MeshLambertMaterial({ color });
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(width + .3, 2.5, .15), frameMat);
+  frame.position.y = 1.25;
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(width, 2.28, .12), leafMat);
+  leaf.position.y = 1.14;
+  door.add(frame, leaf); door.position.set(anchor.x, base, anchor.z); door.rotation.y = anchor.exitYaw; group.add(door);
+}
+
+export async function loadAnnecyWorld(cityUrl = '/data/annecy-city.json'): Promise<WorldData> {
+  const [cityRaw, terrainBuffer, manifestRaw] = await Promise.all([
+    json(cityUrl),
+    fetch('/data/annecy-terrain.bin', { cache: 'no-store' }).then(async (response) => {
+      if (!response.ok) throw new Error('MNT Annecy absent. Lance pnpm cartography:annecy.');
+      return response.arrayBuffer();
+    }),
+    json(ROOT + 'manifest.json'),
+  ]);
+  const city = cityRaw as City, terrain = parseTerrain(terrainBuffer), manifest = manifestRaw as TileManifest;
+  if (city.city?.insee !== '74010' || city.frame?.crs !== 'EPSG:2154' || city.areaKm2 < 67 || city.areaKm2 > 72) {
+    throw new Error('Le paquet cartographique ne correspond pas à Annecy (INSEE 74010).');
+  }
+  if (!city.features.roads.length || !city.features.buildings.length || !manifest.tiles?.length || manifest.schemaVersion < 2) {
+    throw new Error('Routes, bâtiments ou tuiles 3D incomplets dans le paquet Annecy.');
+  }
+  const bounds = city.frame.bounds;
+  const maxSpan = Math.ceil(Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
+  const hw = maxSpan + 1;
+  const collision = createCityCollisionIndex(city, 100);
+  const treeCollisionBuckets = new Map<string, TreeSpot[]>();
+  const treeCellSize = 8;
+  const treeBucketKey = (x: number, z: number) =>
+    `${Math.floor(x / treeCellSize)}:${Math.floor(z / treeCellSize)}`;
+  const blockedByCity = (x: number, z: number, radius = .38): boolean => {
+    if (isCityPositionBlocked(collision, x, z, radius)) return true;
+    const cx = Math.floor(x / treeCellSize), cz = Math.floor(z / treeCellSize);
+    const treeRadius = .68 + radius * .15;
+    for (let dz = -1; dz <= 1; dz++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const bucket = treeCollisionBuckets.get(`${cx + dx}:${cz + dz}`);
+        if (!bucket) continue;
+        for (const tree of bucket) {
+          if ((tree.x - x) ** 2 + (tree.z - z) ** 2 < treeRadius * treeRadius) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const graph = buildPedestrianNetwork(city.features.roads, {
+    sampleSpacingM: 18,
+    snapDistanceM: 8,
+    isBlocked: (x, z, radius = .18) => isCityPositionBlocked(collision, x, z, radius),
+  });
+  const safeAt = (x: number, z: number, maxDistance = 250): CityPoint => {
+    let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
+    for (const p of graph.points) {
+      const d = (p[0] - x) ** 2 + (p[1] - z) ** 2;
+      if (d >= bestD || blockedByCity(p[0], p[1], .42)) continue;
+      bestD = d; best = p;
+    }
+    if (!best) throw new Error(`Aucun accès piéton sûr à moins de ${maxDistance} m de (${Math.round(x)}, ${Math.round(z)}).`);
+    return best;
+  };
+  const storyPlaces = city.storyPlaces;
+  if (!storyPlaces?.karimHome || !storyPlaces?.claireHome || !storyPlaces?.school) {
+    throw new Error(
+      'Adresses narratives exactes manquantes : le paquet doit géocoder le 9 rue du Val Vert, le 5 rue du Val Vert et le lycée Gabriel Fauré.',
+    );
+  }
+  for (const place of Object.values(storyPlaces)) {
+    if (place.citycode !== '74010' || place.score < 0.55) {
+      throw new Error(`Géocodage trop faible pour ${place.label} (score ${place.score}).`);
+    }
+  }
+
+  const park = city.features.landmarks.find((x) => /parc du val vert/i.test(x.name ?? ''));
+  const schoolLandmark = city.features.landmarks.find(
+    (x) => /lycée gabriel fauré/i.test(x.name ?? '') && /lycée/i.test(x.nature ?? ''),
+  );
+  if (!park || !schoolLandmark) {
+    throw new Error('Les lieux BD TOPO du Parc du Val Vert ou du Lycée Gabriel Fauré sont absents.');
+  }
+  const parkCenter = centerOf(park);
+  const schoolCenter = centerOf(schoolLandmark);
+
+  const aptDoor = doorAnchor(city, graph, collision, storyPlaces.karimHome);
+  const claireHomeDoor = doorAnchor(city, graph, collision, storyPlaces.claireHome);
+  const schoolDoor = doorAnchor(city, graph, collision, storyPlaces.school, schoolLandmark);
+
+  const start = safeAt(schoolDoor.exitX, schoolDoor.exitZ, 90);
+  const startYaw = schoolDoor.exitYaw + Math.PI;
+  const pere: CityPoint = [aptDoor.exitX, aptDoor.exitZ];
+  const prof = safeAt(schoolDoor.exitX, schoolDoor.exitZ, 90);
+  const garnier = safeAt(parkCenter[0] + 35, parkCenter[1] - 15, 100);
+  const yanis = safeAt(schoolCenter[0] + 20, schoolCenter[1] + 5, 120);
+  const marc = safeAt(schoolCenter[0] - 35, schoolCenter[1] + 25, 120);
+  const storyAnchors: WorldStoryAnchors = {
+    karim: { x: start[0], z: start[1], yaw: startYaw },
+    pere: { x: pere[0], z: pere[1], yaw: Math.atan2(aptDoor.x - pere[0], aptDoor.z - pere[1]) },
+    prof: { x: prof[0], z: prof[1], yaw: schoolDoor.exitYaw + Math.PI },
+    karimHome: { x: aptDoor.exitX, z: aptDoor.exitZ, yaw: aptDoor.exitYaw + Math.PI },
+    claireHome: {
+      x: claireHomeDoor.exitX,
+      z: claireHomeDoor.exitZ,
+      yaw: claireHomeDoor.exitYaw + Math.PI,
+    },
+    school: { x: start[0], z: start[1], yaw: startYaw },
+    garnier: { x: garnier[0], z: garnier[1], yaw: startYaw + Math.PI * .55 },
+    yanis: { x: yanis[0], z: yanis[1], yaw: schoolDoor.exitYaw },
+    marc: { x: marc[0], z: marc[1], yaw: schoolDoor.exitYaw + Math.PI },
+  };
+  const safePatrol = (points: CityPoint[]) => points.map((p) => safeAt(p[0], p[1], 300) as [number, number]);
+  const npcPatrols: Record<string, [number, number][]> = {
+    garnier: safePatrol([
+      [parkCenter[0] + 35, parkCenter[1] - 15],
+      [parkCenter[0] + 65, parkCenter[1] + 5],
+      [parkCenter[0] - 12, parkCenter[1] + 35],
+    ]),
+    yanis: safePatrol([
+      [schoolCenter[0] + 20, schoolCenter[1] + 5],
+      [schoolCenter[0] + 55, schoolCenter[1] - 20],
+      [schoolCenter[0] - 35, schoolCenter[1] + 25],
+    ]),
+    marc: safePatrol([
+      [schoolCenter[0] - 35, schoolCenter[1] + 25],
+      [schoolCenter[0] + 20, schoolCenter[1] + 5],
+      [parkCenter[0] + 45, parkCenter[1] - 25],
+    ]),
+  };
+  const findSafePosition = (x: number, z: number, radius = .42, maxDistance = 250): CityPoint | null => {
+    let best: CityPoint | null = null, bestD = maxDistance * maxDistance;
+    for (const p of graph.points) {
+      const d = (p[0] - x) ** 2 + (p[1] - z) ** 2;
+      if (d >= bestD || blockedByCity(p[0], p[1], radius)) continue;
+      bestD = d; best = p;
+    }
+    return best;
+  };
+  const isBlocked = (x: number, z: number) => blockedByCity(x, z, .38);
+  const minimapCanvas = makeMinimap(city), exteriorGroup = new THREE.Group();
+  exteriorGroup.name = 'Annecy · commune 74010';
+
+  const materials: Record<string, THREE.Material> = {
+    terrain: new THREE.MeshStandardMaterial({ color: 0x81916f, roughness: 1 }),
+    roads: new THREE.MeshStandardMaterial({ color: 0x44484a, roughness: .96 }),
+    sidewalks: new THREE.MeshStandardMaterial({ color: 0xb9b7aa, roughness: 1 }),
+    buildings: new THREE.MeshStandardMaterial({ color: 0xc3b9a5, roughness: .92 }),
+    'roads-overview': new THREE.LineBasicMaterial({ color: 0xb49b77, transparent: true, opacity: .86 }),
+    'buildings-overview': new THREE.LineBasicMaterial({ color: 0x3d4548, transparent: true, opacity: .76 }),
+    'boundary-overview': new THREE.LineBasicMaterial({ color: 0xf0d4a0, transparent: true, opacity: .96 }),
+    'water-overview': new THREE.MeshStandardMaterial({ color: 0x397f9d, roughness: .54, transparent: true, opacity: .9 }),
+    'vegetation-overview': new THREE.MeshStandardMaterial({ color: 0x537d50, roughness: 1, transparent: true, opacity: .94 }),
+    'waterways-overview': new THREE.LineBasicMaterial({ color: 0x73c2df, transparent: true, opacity: .9 }),
+  };
+  for (const [kind, file] of Object.entries(manifest.overviewFiles ?? {})) {
+    if (!file) continue;
+    const geometry = asGeometry(await meshPayload(file));
+    const object = kind === 'terrain' || kind === 'water' || kind === 'vegetation'
+      ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
+      : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
+    object.frustumCulled = true; exteriorGroup.add(object);
+  }
+  const streamer = new AnnecyTileStreamer(manifest.tiles, materials);
+  exteriorGroup.add(streamer.group);
+  const forest = treeMeshes(city, terrain, collision);
+  for (const tree of forest.spots) {
+    const key = treeBucketKey(tree.x, tree.z);
+    const bucket = treeCollisionBuckets.get(key);
+    if (bucket) bucket.push(tree);
+    else treeCollisionBuckets.set(key, [tree]);
+  }
+  forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
+  forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
+  const street = addWorldFurniture(city, terrain, exteriorGroup, collision);
+  addDoor(exteriorGroup, terrain, aptDoor, 1.5, 0x6f4a32);
+  addDoor(exteriorGroup, terrain, claireHomeDoor, 1.5, 0x7b5d86);
+  addDoor(exteriorGroup, terrain, schoolDoor, 2, 0x36536b);
+
+  const shadowTexture = createSoftShadowTexture();
+  const labelsGroup = new THREE.Group(); labelsGroup.name = 'Labels de rues et secteurs'; exteriorGroup.add(labelsGroup);
+  const activeLabels = new Map<string, THREE.Sprite>();
+  const updateDevLabels = (x: number, z: number, showStreets: boolean, showSectors: boolean) => {
+    const wanted = new Map<string, WorldLabel>();
+    const choose = (labels: WorldLabel[], enabled: boolean, max: number) => {
+      if (!enabled) return;
+      labels.map((label) => ({ label, d: (label.x - x) ** 2 + (label.z - z) ** 2 }))
+        .filter((entry) => entry.d < 1500 * 1500).sort((a, b) => a.d - b.d).slice(0, max)
+        .forEach((entry) => wanted.set(entry.label.id, entry.label));
+    };
+    choose(city.labels.streets, showStreets, 180); choose(city.labels.sectors, showSectors, 50);
+    for (const [id, sprite] of activeLabels) if (!wanted.has(id)) {
+      labelsGroup.remove(sprite); sprite.material.map?.dispose(); sprite.material.dispose(); activeLabels.delete(id);
+    }
+    for (const [id, label] of wanted) if (!activeLabels.has(id)) {
+      const ground = sampleHeight(terrain, label.x, label.z);
+      const sprite = labelSprite(label, ground + (label.kind === 'sector' ? 36 : 11));
+      activeLabels.set(id, sprite); labelsGroup.add(sprite);
+    }
+  };
+
+  const seasonPalettes: Record<SeasonId, number[]> = {
+    spring: [0xb4c982, 0x72a75a, 0x4f864f],
+    summer: [0x4f8d43, 0x3d7540, 0x2f6242],
+    autumn: [0xb58a45, 0x8f7040, 0x355d42],
+    winter: [0x9ca9ad, 0x87908d, 0x345341],
+  };
+  const applySeason = (season: SeasonId) => {
+    const colors = seasonPalettes[season];
+    forest.meshes.crowns.forEach((mesh, kind) => {
+      for (let slot = 0; slot < mesh.count; slot++) mesh.setColorAt(slot, new THREE.Color(colors[kind]));
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
+  };
+  applySeason('autumn');
+  const lampHead = exteriorGroup.children.find((child) =>
+    child instanceof THREE.InstancedMesh && child.material instanceof THREE.MeshBasicMaterial,
+  );
+  const setLampGlow = (night: number) => {
+    if (lampHead instanceof THREE.InstancedMesh && lampHead.material instanceof THREE.MeshBasicMaterial) {
+      lampHead.material.color.setRGB(1, .8 + night * .12, .58 + night * .24);
+  }
+  };
+  const dynamicLamps = street.lamps.slice(0, 180);
+  const dispose = () => {
+    streamer.dispose(); forest.dispose(); street.dispose(); shadowTexture.dispose();
+    labelsGroup.traverse((object) => {
+      if (object instanceof THREE.Sprite) { object.material.map?.dispose(); object.material.dispose(); }
+    });
+    Object.values(materials).forEach((material) => material.dispose());
+    minimapCanvas.width = 0; minimapCanvas.height = 0;
+  };
+  const world: WorldData = {
+    worldId: WORLD_ID,
+    bounds,
+    farPlane: 28_000,
+    fogDensity: .00008,
+    maxAltitude: 1_300,
+    km: 1, kv: 1, hw,
+    rr: graph.points.length, cel: 1,
+    getHeight: (x, z) => sampleHeight(terrain, x, z),
+    isBlocked,
+    benches: street.benches,
+    lamps: dynamicLamps,
+    aptDoor, schoolDoor, claireHomeDoor,
+    startPos: { x: storyAnchors.karim.x, z: storyAnchors.karim.z, yaw: storyAnchors.karim.yaw },
+    waypoints: graph.points,
+    adj: graph.adjacency,
+    minimapCanvas, shadowTexture, exteriorGroup,
+    applySeason, setLampGlow, dispose,
+    treeSpots: forest.spots, treeMeshes: forest.meshes,
+    bakedStreamer: streamer, bakedActive: true,
+    storyAnchors, npcPatrols, furniture: street.furniture,
+    devLabelsGroup: labelsGroup, updateDevLabels,
+    nearestWaypoint: (x, z) => graph.nearestNode(x, z),
+    findPath: (from, to) => graph.findPath(from, to),
+    findSafePosition,
+  };
+  return world;
+}

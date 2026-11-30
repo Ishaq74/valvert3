@@ -55,7 +55,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div>
             <h1 className="font-serif text-4xl font-semibold tracking-tight text-[#f1f0e6]">Val Vert II</h1>
             <p className="mt-1 text-sm text-[#e9eadf]/70">
-              Seynod, agglomération annécienne · Simulation narrative du quotidien
+              Seynod et Annecy · Simulation narrative du quotidien
             </p>
           </div>
           {hasActiveSession && (
@@ -112,7 +112,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {section === 'main' && (
           <div className="flex flex-col gap-6">
             <p className="font-serif text-lg leading-relaxed text-[#e9eadf]/85">
-              Trois quotidiens traversent le bois du Val Vert, l’appartement familial et la salle de classe à la tombée du soir. Les habitants suivent leurs habitudes et ne savent que ce qu’ils ont observé ou appris.
+              Karim est élève au lycée Gabriel Fauré ; Claire y enseigne. Karim rentre au 9 rue du Val Vert, Claire au 5 rue du Val Vert. Les habitants suivent leurs habitudes et ne savent que ce qu’ils ont observé ou appris.
             </p>
 
             <div className="flex flex-col gap-2.5">

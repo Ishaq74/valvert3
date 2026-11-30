@@ -26,7 +26,7 @@ import {
   saveComfortSettings,
   saveToSlot,
 } from './simulation/saveManager';
-import { createFreshGameState, formatClock, PROTAGONISTS } from './simulation/storyData';
+import { createFreshGameState, formatClock, migrateGameStateToWorld, PROTAGONISTS } from './simulation/storyData';
 import { NarrativeWorldEngine } from './simulation/worldEngine';
 import type {
   ActiveDialogue,
@@ -43,7 +43,7 @@ export default function App() {
   const engineRef = useRef<NarrativeWorldEngine | null>(null);
   const rendererRef = useRef<WorldRenderer | null>(null);
   const worldRef = useRef<WorldData | null>(null);
-  const interiorsRef = useRef<Record<'apartment' | 'classroom', BuiltInterior> | null>(null);
+  const interiorsRef = useRef<Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior> | null>(null);
   const subTimerRef = useRef<number | null>(null);
   const transitionTimersRef = useRef<number[]>([]);
   const lastAutosaveRef = useRef(0);
@@ -65,6 +65,8 @@ export default function App() {
     flySpeed: 18,
     timePaused: false,
     timeScale: 12,
+    showStreetNames: false,
+    showSectorNames: false,
   });
   const devStateRef = useRef<DevControlsState>(devState);
   devStateRef.current = devState;
@@ -124,7 +126,7 @@ export default function App() {
     engineRef.current?.setUiMode(nextMode);
   }, []);
 
-  // Initialisation du monde de Seynod, des intérieurs et du moteur 3D
+  // Initialisation du territoire communal d'Annecy, des intérieurs narratifs et du moteur 3D
   useEffect(() => {
     let cancelled = false;
 
@@ -132,35 +134,43 @@ export default function App() {
       try {
         // Le moteur 3D (three.js) est chargé à part : l'écran de chargement
         // s'affiche avant le téléchargement des gros chunks.
-        const [{ WorldRenderer }, { loadSeynodWorld }, { buildApartmentInterior, buildClassroomInterior }] =
+        const [{ WorldRenderer }, { loadAnnecyWorld }, { buildApartmentInterior, buildClassroomInterior, buildClaireHomeInterior }] =
           await Promise.all([
             import('./engine/WorldRenderer'),
-            import('./engine/surveyLoader'),
+            import('./engine/annecyWorldLoader'),
             import('./engine/interiors'),
           ]);
         if (cancelled) return;
-        // Un seul monde continu, produit directement à partir des deux sources.
-        const world = await loadSeynodWorld('/data/world.json');
+        // Le nouveau monde extérieur est l'ensemble de la commune d'Annecy.
+        // Les intérieurs narratifs restent des scènes séparées et sont conservés.
+        const world = await loadAnnecyWorld('/data/annecy-city.json');
         if (cancelled) {
           world.dispose();
           return;
         }
         const apartment = buildApartmentInterior();
         const classroom = buildClassroomInterior();
+        const claireHome = buildClaireHomeInterior();
         worldRef.current = world;
         setBakedActive(world.bakedActive);
-        interiorsRef.current = { apartment, classroom };
+        interiorsRef.current = { apartment, classroom, claireHome };
 
         const savedAuto = loadFromSlot(AUTOSAVE_SLOT_ID);
-        const initialState = savedAuto ? savedAuto.state : createFreshGameState(world);
+        const initialState = migrateGameStateToWorld(
+          savedAuto ? savedAuto.state : createFreshGameState(world),
+          world,
+        );
         if (savedAuto) {
           setHasSession(true);
+          if (savedAuto.state.worldId !== initialState.worldId) {
+            saveToSlot(AUTOSAVE_SLOT_ID, initialState, 'Sauvegarde migrée vers Annecy');
+          }
         }
 
         const engine = new NarrativeWorldEngine(
           initialState,
           world,
-          { apartment, classroom },
+          { apartment, classroom, claireHome },
           {
             onSubtitle: showSubtitle,
             onDialogue: (d) => setDialogue(d),
@@ -191,7 +201,7 @@ export default function App() {
           const wr = new WorldRenderer(
             viewportRef.current,
             world,
-            { apartment, classroom },
+            { apartment, classroom, claireHome },
             engine,
             settings,
             {
@@ -244,6 +254,7 @@ export default function App() {
       worldRef.current = null;
       interiorsRef.current?.apartment.dispose();
       interiorsRef.current?.classroom.dispose();
+      interiorsRef.current?.claireHome.dispose();
       interiorsRef.current = null;
       engineRef.current = null;
     };
@@ -309,7 +320,7 @@ export default function App() {
     saveToSlot(AUTOSAVE_SLOT_ID, fresh, 'Sauvegarde automatique');
     refreshSlots();
     startOrResume('play');
-    showSubtitle('18 h 50. Le parc du Val Vert, après les cours. Ton téléphone est dans ta poche.', 6200);
+    showSubtitle('18 h 50. Fin de journée au lycée Gabriel Fauré. Ton téléphone est dans ta poche.', 6200);
   }, [refreshSlots, showSubtitle, startOrResume]);
 
   const handleSwitchProtagonist = useCallback(
@@ -506,11 +517,14 @@ export default function App() {
       return;
     }
     const env = loadFromSlot(slotId);
-    if (!env || !engineRef.current) return;
-    engineRef.current.replaceState(env.state);
+    const world = worldRef.current;
+    if (!env || !engineRef.current || !world) return;
+    const migrated = migrateGameStateToWorld(env.state, world);
+    engineRef.current.replaceState(migrated);
+    if (migrated.worldId !== env.state.worldId) saveToSlot(slotId, migrated, env.label);
     rendererRef.current?.syncActiveSceneVisibility(engineRef.current.getActivePose().scene);
     startOrResume('play');
-    showSubtitle(`Partie chargée · ${PROTAGONISTS[env.state.activeProtagonist].firstName}.`, 3500);
+    showSubtitle(`Partie chargée dans Annecy · ${PROTAGONISTS[migrated.activeProtagonist].firstName}.`, 3500);
   };
 
   const handleDeleteSlot = (slotId: string) => {
@@ -537,9 +551,11 @@ export default function App() {
   const handleImportJson = (rawText: string): string | null => {
     const parsed = parseImportedSaveJson(rawText);
     if (!parsed.ok) return parsed.error;
-    if (!engineRef.current) return 'Le moteur de jeu n’est pas encore prêt.';
-    engineRef.current.replaceState(parsed.envelope.state);
-    saveToSlot(AUTOSAVE_SLOT_ID, parsed.envelope.state, parsed.envelope.label);
+    const world = worldRef.current;
+    if (!engineRef.current || !world) return 'Le moteur de jeu n’est pas encore prêt.';
+    const migrated = migrateGameStateToWorld(parsed.envelope.state, world);
+    engineRef.current.replaceState(migrated);
+    saveToSlot(AUTOSAVE_SLOT_ID, migrated, parsed.envelope.label);
     refreshSlots();
     rendererRef.current?.syncActiveSceneVisibility(engineRef.current.getActivePose().scene);
     startOrResume('play');
@@ -548,7 +564,7 @@ export default function App() {
   };
 
   const handleTeleportPreset = useCallback(
-    (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom') => {
+    (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom' | 'claireHome') => {
       const eng = engineRef.current;
       const world = worldRef.current;
       const interiors = interiorsRef.current;
@@ -560,11 +576,17 @@ export default function App() {
         renderer.syncActiveSceneVisibility('exterior');
         const nextDev = { ...devStateRef.current, freeFly: true };
         handleChangeDev(nextDev);
-        renderer.moveFlyCameraTo(0, 65, 35, 0, -0.58);
+        renderer.moveFlyCameraTo(
+          world.startPos.x,
+          world.getHeight(world.startPos.x, world.startPos.z) + 115,
+          world.startPos.z,
+          world.startPos.yaw,
+          -0.58,
+        );
         return;
       }
 
-      if (preset === 'apartment' || preset === 'classroom') {
+      if (preset === 'apartment' || preset === 'classroom' || preset === 'claireHome') {
         const sp = interiors[preset].spawn;
         eng.teleportActive(preset, sp.x, sp.z, sp.yaw);
         renderer.syncActiveSceneVisibility(preset);
@@ -594,14 +616,20 @@ export default function App() {
   const handleDropCharacterHere = useCallback(() => {
     const eng = engineRef.current;
     const renderer = rendererRef.current;
-    if (!eng || !renderer) return;
+    const world = worldRef.current;
+    if (!eng || !renderer || !world) return;
     const fp = renderer.getFlyPose();
     const curScene = eng.getActivePose().scene;
     let safeX = fp.x;
     let safeZ = fp.z;
     if (curScene === 'exterior') {
-      safeX = Math.max(-215, Math.min(215, safeX));
-      safeZ = Math.max(-215, Math.min(215, safeZ));
+      const safe = world.findSafePosition?.(safeX, safeZ, 0.42, 40);
+      if (!safe) {
+        showSubtitle('Aucun emplacement praticable assez proche. Choisis une route ou une zone dégagée.', 3600);
+        return;
+      }
+      safeX = safe[0];
+      safeZ = safe[1];
     } else if (interiorsRef.current) {
       const b = interiorsRef.current[curScene].bounds;
       safeX = Math.max(b.minX + 0.5, Math.min(b.maxX - 0.5, safeX));
@@ -609,7 +637,7 @@ export default function App() {
     }
     eng.teleportActive(curScene, safeX, safeZ, fp.yaw);
     handleChangeDev({ ...devStateRef.current, freeFly: false });
-  }, [handleChangeDev]);
+  }, [handleChangeDev, showSubtitle]);
 
   const activeId = engine?.state.activeProtagonist ?? 'karim';
   const activePose = engine?.getActivePose();
@@ -621,12 +649,12 @@ export default function App() {
       {/* Scène WebGL plein écran */}
       <div ref={viewportRef} className="h-full w-full" />
 
-      {/* Écran de chargement du relevé réel */}
+      {/* Écran de chargement de la commune d’Annecy */}
       {loadingState === 'loading' && (
         <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0e131b] px-6 text-center">
           <h1 className="font-serif text-4xl font-semibold text-[#f1f0e6]">Val Vert II</h1>
           <p className="mt-2 text-sm text-[#e9eadf]/70">
-            Chargement du relevé de Seynod et du bois du Val Vert…
+            Chargement des données d’Annecy · relief, routes et bâtiments…
           </p>
         </div>
       )}

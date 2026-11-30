@@ -392,3 +392,146 @@ export function buildClassroomInterior(): BuiltInterior {
     },
   };
 }
+
+
+/**
+ * Logement distinct de Claire, au 5 rue du Val Vert.
+ * Il ne réutilise ni la géométrie ni les interactions de l'appartement Benali.
+ */
+export function buildClaireHomeInterior(): BuiltInterior {
+  const group = new THREE.Group();
+  const disposables: Array<{ dispose: () => void }> = [];
+  const colliders: Aabb2D[] = [];
+
+  const floorTex = makeWoodFloorTexture();
+  const rugTex = makeRugTexture();
+  const floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
+  const wallMat = new THREE.MeshLambertMaterial({ color: 0xd8d9d0 });
+  const trimMat = new THREE.MeshLambertMaterial({ color: 0x46433e });
+  const sageMat = new THREE.MeshLambertMaterial({ color: 0x788b78 });
+  const woodMat = new THREE.MeshLambertMaterial({ color: 0x876b50 });
+  const paleWoodMat = new THREE.MeshLambertMaterial({ color: 0xb69b78 });
+  const paperMat = new THREE.MeshLambertMaterial({ color: 0xf2eee4 });
+  const fabricMat = new THREE.MeshLambertMaterial({ color: 0x6a6674 });
+  const curtainMat = new THREE.MeshLambertMaterial({ color: 0xaaa19a });
+  const windowMat = new THREE.MeshBasicMaterial({ color: 0x293d5d });
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffdfb1 });
+  const rugMat = new THREE.MeshLambertMaterial({ map: rugTex });
+
+  disposables.push(
+    floorTex,
+    rugTex,
+    floorMat,
+    wallMat,
+    trimMat,
+    sageMat,
+    woodMat,
+    paleWoodMat,
+    paperMat,
+    fabricMat,
+    curtainMat,
+    windowMat,
+    lampMat,
+    rugMat,
+  );
+
+  const W = 10.4;
+  const D = 8.4;
+  const H = 2.85;
+  addBox(group, W, 0.14, D, 0, -0.07, 0, floorMat, disposables);
+  addBox(group, W, 0.12, D, 0, H + 0.06, 0, wallMat, disposables);
+  addBox(group, W, H, 0.2, 0, H / 2, -4.2, wallMat, disposables);
+  addBox(group, W, H, 0.2, 0, H / 2, 4.2, wallMat, disposables);
+  addBox(group, 0.2, H, D, -5.2, H / 2, 0, wallMat, disposables);
+  addBox(group, 0.2, H, D, 5.2, H / 2, 0, wallMat, disposables);
+
+  // Entrée et petit vestibule séparé du séjour.
+  addBox(group, 1.18, 2.2, 0.1, 4.96, 1.1, 3.05, woodMat, disposables);
+  addBox(group, 1.3, 2.28, 0.08, 5.02, 1.14, 3.05, trimMat, disposables);
+  addBox(group, 0.12, H, 2.5, 2.9, H / 2, 2.95, wallMat, disposables);
+  addBox(group, 0.12, 1.05, 1.45, 2.9, 2.32, 1.05, wallMat, disposables);
+  colliders.push({ minX: 2.72, maxX: 3.08, minZ: 1.7, maxZ: 4.2 });
+
+  // Fenêtre, voilages et bibliothèque côté séjour.
+  addBox(group, 2.45, 1.45, 0.08, -1.65, 1.58, -4.08, windowMat, disposables);
+  addBox(group, 0.28, 1.85, 0.12, -2.95, 1.5, -4.01, curtainMat, disposables);
+  addBox(group, 0.28, 1.85, 0.12, -0.35, 1.5, -4.01, curtainMat, disposables);
+
+  addBox(group, 1.65, 2.05, 0.38, 4.25, 1.03, -2.95, sageMat, disposables);
+  for (const y of [0.55, 1.12, 1.68]) {
+    addBox(group, 1.52, 0.06, 0.42, 4.25, y, -2.72, paleWoodMat, disposables);
+  }
+  for (let i = 0; i < 9; i++) {
+    const x = 3.62 + (i % 5) * 0.28;
+    const y = 0.83 + Math.floor(i / 5) * 0.57;
+    const h = 0.38 + (i % 3) * 0.06;
+    addBox(group, 0.19, h, 0.17, x, y, -2.92, i % 2 ? fabricMat : woodMat, disposables);
+  }
+  colliders.push({ minX: 3.32, maxX: 5.05, minZ: -3.2, maxZ: -2.48 });
+
+  // Canapé et tapis du séjour.
+  addBox(group, 3.2, 0.02, 2.25, -2.35, 0.01, -0.6, rugMat, disposables);
+  addBox(group, 2.35, 0.42, 0.92, -2.25, 0.22, -1.72, fabricMat, disposables);
+  addBox(group, 2.35, 0.45, 0.2, -2.25, 0.62, -2.08, fabricMat, disposables);
+  addBox(group, 0.18, 0.55, 0.92, -3.34, 0.34, -1.72, fabricMat, disposables);
+  addBox(group, 0.18, 0.55, 0.92, -1.16, 0.34, -1.72, fabricMat, disposables);
+  colliders.push({ minX: -3.55, maxX: -0.95, minZ: -2.2, maxZ: -1.2 });
+
+  // Table basse et tasse.
+  addBox(group, 1.35, 0.06, 0.78, -2.15, 0.42, 0.05, paleWoodMat, disposables);
+  addBox(group, 0.07, 0.4, 0.07, -2.72, 0.2, -0.22, woodMat, disposables);
+  addBox(group, 0.07, 0.4, 0.07, -1.58, 0.2, -0.22, woodMat, disposables);
+  addBox(group, 0.07, 0.4, 0.07, -2.72, 0.2, 0.32, woodMat, disposables);
+  addBox(group, 0.07, 0.4, 0.07, -1.58, 0.2, 0.32, woodMat, disposables);
+  colliders.push({ minX: -2.92, maxX: -1.38, minZ: -0.42, maxZ: 0.52 });
+
+  // Bureau de travail de Claire : copies, livres et lampe.
+  addBox(group, 1.85, 0.07, 0.82, -0.15, 0.76, 2.78, paleWoodMat, disposables);
+  addBox(group, 0.08, 0.72, 0.72, -0.98, 0.36, 2.78, woodMat, disposables);
+  addBox(group, 0.08, 0.72, 0.72, 0.68, 0.36, 2.78, woodMat, disposables);
+  addBox(group, 0.42, 0.025, 0.3, -0.42, 0.81, 2.7, paperMat, disposables);
+  addBox(group, 0.37, 0.025, 0.28, 0.06, 0.84, 2.74, paperMat, disposables);
+  addBox(group, 0.28, 0.025, 0.22, -0.1, 0.87, 2.8, sageMat, disposables);
+  addBox(group, 0.08, 1.35, 0.08, 0.95, 0.68, 2.4, trimMat, disposables);
+  addBox(group, 0.38, 0.18, 0.38, 0.95, 1.39, 2.4, lampMat, disposables);
+  colliders.push({ minX: -1.2, maxX: 0.85, minZ: 2.32, maxZ: 3.23 });
+
+  // Petite chambre indépendante, séparée par une cloison.
+  addBox(group, 0.14, H, 3.25, -4.05, H / 2, 2.55, wallMat, disposables);
+  addBox(group, 0.14, 0.85, 1.45, -4.05, 2.42, -0.15, wallMat, disposables);
+  colliders.push({ minX: -4.23, maxX: -3.87, minZ: -4.2, maxZ: 0.85 });
+  addBox(group, 2.45, 0.3, 1.72, -2.42, 0.3, 2.95, fabricMat, disposables);
+  addBox(group, 2.45, 0.64, 0.22, -2.42, 0.68, 3.68, fabricMat, disposables);
+  addBox(group, 2.55, 0.08, 1.82, -2.42, 0.49, 2.96, paperMat, disposables);
+  colliders.push({ minX: -3.78, maxX: -1.05, minZ: 2.05, maxZ: 3.88 });
+
+  // Éclairage feutré et végétal décoratif.
+  addBox(group, 0.07, 1.65, 0.07, 1.65, 0.82, -1.0, trimMat, disposables);
+  addBox(group, 0.34, 0.26, 0.34, 1.65, 1.72, -1.0, lampMat, disposables);
+  const hemi = new THREE.HemisphereLight(0xdce5df, 0x554b47, 0.98);
+  const deskLight = new THREE.PointLight(0xffdcae, 1.7, 10, 1.4);
+  deskLight.position.set(-0.15, 2.35, 2.6);
+  const livingLight = new THREE.PointLight(0xffd3a0, 1.45, 12, 1.4);
+  livingLight.position.set(-2.2, 2.25, -0.8);
+  group.add(hemi, deskLight, livingLight);
+
+  return {
+    group,
+    bounds: { minX: -4.85, maxX: 4.85, minZ: -3.85, maxZ: 3.85 },
+    colliders,
+    seats: [
+      { id: 'claire-home-sofa', label: 'S’asseoir dans le séjour', x: -2.25, z: -1.0, ry: 0 },
+      { id: 'claire-home-desk-chair', label: 'S’asseoir au bureau de Claire', x: -0.15, z: 1.75, ry: Math.PI },
+    ],
+    props: [
+      { id: 'claire-home-grades', label: 'Ranger les copies du lycée Gabriel Fauré', x: -0.25, z: 2.7, maxDist: 2.2 },
+      { id: 'claire-home-books', label: 'Consulter la bibliothèque de Claire', x: 4.05, z: -2.6, maxDist: 2.4 },
+      { id: 'claire-home-exit', label: 'Sortir au 5 rue du Val Vert', x: 4.75, z: 3.05, maxDist: 2.2 },
+    ],
+    spawn: { x: 3.55, z: 3.05, yaw: Math.PI / 2 },
+    exitDoor: { x: 4.75, z: 3.05 },
+    dispose: () => {
+      disposables.forEach((disposable) => disposable.dispose());
+    },
+  };
+}
