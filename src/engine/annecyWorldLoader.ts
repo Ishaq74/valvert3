@@ -26,6 +26,7 @@ interface Feature {
   id: string;
   name?: string | null;
   nature?: string | null;
+  usage?: string | null;
   widthM?: number | null;
   urban?: boolean;
   heightM?: number | null;
