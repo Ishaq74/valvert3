@@ -85,6 +85,7 @@ test('Karim commence au lycée Gabriel Fauré et les deux protagonistes ont des 
   assert.match(home?.label ?? '', /9 rue du Val Vert/);
 
   engine.state.activeProtagonist = 'prof';
+  engine.state.characters.prof.scene = 'exterior';
   home = engine.getInteractionTargets().find((target) => target.id === 'door-claire-home');
   assert.ok(home);
   assert.equal(home?.x, -365);
