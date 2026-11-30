@@ -480,11 +480,15 @@ async function fetchResponse(
   label,
   accept = 'application/json, application/geo+json, application/xml, text/xml',
   requestOptions = {},
+  limits = {},
 ) {
+  const timeoutMs = limits.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const maxRetries = limits.maxRetries ?? MAX_RETRIES;
+  const stopStatuses = limits.stopStatuses ?? [];
   let lastError;
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(url, {
         ...requestOptions,
@@ -497,14 +501,23 @@ async function fetchResponse(
       const body = await response.text();
       if (!response.ok) {
         const error = new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
-        error.retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+        error.status = response.status;
+        error.retryable = !stopStatuses.includes(response.status) &&
+          (response.status === 408 || response.status === 429 || response.status >= 500);
+        const retryAfter = response.headers.get('retry-after');
+        if (retryAfter) error.retryAfter = retryAfter;
         throw error;
       }
       return body;
     } catch (error) {
       lastError = error;
       if (error?.retryable === false) throw error;
-      if (attempt + 1 < MAX_RETRIES) await new Promise((resolve) => setTimeout(resolve, 600 * 2 ** attempt));
+      if (attempt + 1 < maxRetries) {
+        const retryDelay = error?.retryAfter && /^\\d+$/.test(error.retryAfter)
+          ? Number(error.retryAfter) * 1000
+          : 600 * 2 ** attempt;
+        await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      }
     } finally {
       clearTimeout(timeout);
     }
@@ -809,19 +822,23 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
     node["natural"="tree"](${south},${west},${north},${east});
   );out center tags;`;
 
-  // Overpass rejects generic Node/undici user agents with HTTP 406.
-  // Identify this project and prefer POST instead of putting the query in the URL.
+  // Sequential failover only: never parallelize or spray the same query across
+  // public instances. VK Maps is listed by the OSM wiki as a global instance.
   const endpoints = [
     'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass-api.de/api/interpreter',
   ];
   const failures = [];
-  let responseBody = null;
+  let payload = null;
+
   for (const endpoint of endpoints) {
+    const host = new URL(endpoint).host;
+    console.log(`  Interrogation Overpass : ${host} (une requête, délai client 75 s)…`);
     try {
-      responseBody = await fetchResponse(
+      const responseBody = await fetchResponse(
         endpoint,
-        `OpenStreetMap Overpass (${new URL(endpoint).host})`,
+        `OpenStreetMap Overpass (${host})`,
         'application/json',
         {
           method: 'POST',
@@ -831,21 +848,42 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
           },
           body: new URLSearchParams({ data: query }),
         },
+        {
+          timeoutMs: 75_000,
+          maxRetries: 1,
+          stopStatuses: [429],
+        },
       );
+
+      const candidate = JSON.parse(responseBody);
+      if (!Array.isArray(candidate.elements)) {
+        throw new Error('Réponse Overpass sans tableau elements.');
+      }
+      if (candidate.remark) {
+        throw new Error(`Réponse Overpass incomplète : ${candidate.remark}`);
+      }
+      payload = candidate;
+      console.log(`  Réponse complète reçue de ${host} : ${payload.elements.length} éléments bruts.`);
       break;
     } catch (error) {
-      failures.push(`${endpoint}: ${error.message}`);
-      console.warn(`  Instance Overpass indisponible (${new URL(endpoint).host}) : ${error.message}`);
+      const detail = `${host}: ${error.message}`;
+      failures.push(detail);
+
+      // A 429 is an explicit rate-limit response. Respect it; do not retry on
+      // another public endpoint or risk turning the same block into more load.
+      if (error?.status === 429) {
+        throw new Error(`Overpass a renvoyé HTTP 429 (limite de requêtes). Arrêt sans bascule vers un autre serveur. Détail : ${detail}`);
+      }
+
+      console.warn(`  Échec Overpass sur ${host} : ${error.message}`);
+      if (endpoints.indexOf(endpoint) < endpoints.length - 1) {
+        console.log('  Bascule séquentielle vers l’instance suivante après indisponibilité du serveur.');
+      }
     }
   }
 
-  if (responseBody === null) {
-    throw new Error(`Toutes les instances Overpass ont échoué : ${failures.join(' | ')}`);
-  }
-
-  const payload = JSON.parse(responseBody);
-  if (!Array.isArray(payload.elements)) {
-    throw new Error('Overpass : réponse sans liste elements.');
+  if (!payload) {
+    throw new Error(`Aucune instance Overpass n’a fourni une réponse complète. ${failures.join(' | ')}`);
   }
 
   console.log(`  ${payload.elements.length} éléments OSM reçus avant contrôle de l'emprise.`);
