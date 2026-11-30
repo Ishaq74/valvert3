@@ -62,6 +62,17 @@ try {
   await page.waitForTimeout(4_000);
   await page.screenshot({ path: `${outputDir}/02-annecy-world-labels.png`, fullPage: true });
 
+  // Exercise the new, separate residential scene for Claire and the school.
+  await page.getByRole('button', { name: /Chez Claire.*5 rue/ }).click();
+  await page.getByText(/Chez Claire · 5 rue du Val Vert/).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(1_000);
+  await page.screenshot({ path: `${outputDir}/03-claire-home.png`, fullPage: true });
+
+  await page.getByRole('button', { name: /Salle de classe/ }).click();
+  await page.getByText(/Salle de classe · Lycée Gabriel Fauré/).waitFor({ timeout: 15_000 });
+  await page.waitForTimeout(1_000);
+  await page.screenshot({ path: `${outputDir}/04-gabriel-faure-classroom.png`, fullPage: true });
+
   const frameStats = await page.evaluate(async () => {
     const values = [];
     let last = performance.now();
