@@ -219,13 +219,6 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
             >
               Chez Claire · 5 rue
             </button>
-            <button
-              type="button"
-              onClick={() => onTeleportPreset('claireHome')}
-              className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
-            >
-              Chez Claire (5 rue)
-            </button>
           </div>
         </div>
       </div>
