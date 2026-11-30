@@ -47,7 +47,7 @@ export class NarrativeWorldEngine {
   constructor(
     initialState: GameState,
     world: WorldData,
-    interiors: Record<'apartment' | 'classroom', BuiltInterior>,
+    interiors: Record<'apartment' | 'classroom' | 'claireHome', BuiltInterior>,
     callbacks: EngineCallbacks,
   ) {
     this.state = initialState;
