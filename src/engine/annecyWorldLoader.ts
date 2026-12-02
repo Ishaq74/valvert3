@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSoftShadowTexture } from './skyDome';
+import { createSoftShadowTexture, createBuildingFacadeTexture } from './skyDome';
 import {
   buildPedestrianNetwork,
   createCityCollisionIndex,
@@ -375,6 +375,59 @@ function asGeometry(payload: Mesh): THREE.BufferGeometry {
   geometry.computeBoundingSphere();
   return geometry;
 }
+
+/** Texture de grain (herbe / bitume / dalle) : multiplie la couleur du matériau, évite l'aplat uni. */
+function createGrainTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#e4e4e4'; ctx.fillRect(0, 0, 128, 128);
+  let seed = 7; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 2600; i++) {
+    const v = 190 + Math.floor(rnd() * 65);
+    ctx.fillStyle = `rgba(${v},${v},${v},${0.25 + rnd() * 0.3})`;
+    ctx.fillRect(Math.floor(rnd() * 128), Math.floor(rnd() * 128), 1 + Math.floor(rnd() * 2), 1 + Math.floor(rnd() * 2));
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 1;
+  return t;
+}
+/**
+ * Les tuiles cuites ne contiennent que positions + normales (pas d'UV). On génère
+ * ici des UV monde (planaires) + couleurs de sommet pour pouvoir texturer sans coût GPU notable.
+ */
+function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string): void {
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!pos) return;
+  const n = pos.count, uv = new Float32Array(n * 2);
+  if (kind !== 'buildings' || !nor) {
+    const k = kind === 'terrain' ? 1 / 5 : kind === 'roads' ? 1 / 5 : 1 / 3;
+    for (let i = 0; i < n; i++) { uv[i * 2] = pos.getX(i) * k; uv[i * 2 + 1] = pos.getZ(i) * k; }
+    geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    return;
+  }
+  const BAY = 2.2 * 4, STOREY = 3.1;
+  const colors = new Float32Array(n * 3);
+  const base = new Map<string, number>();
+  const key = (i: number) => `${Math.round(pos.getX(i) * 10)}:${Math.round(pos.getZ(i) * 10)}`;
+  for (let i = 0; i < n; i++) if (Math.abs(nor.getY(i)) < 0.5) {
+    const kk = key(i), y = pos.getY(i); const b = base.get(kk);
+    if (b === undefined || y < b) base.set(kk, y);
+  }
+  const wall = new THREE.Color(0xd9ccb4), roof = new THREE.Color(0x8d7468);
+  for (let i = 0; i < n; i++) {
+    const nx = nor.getX(i), nz = nor.getZ(i), isWall = Math.abs(nor.getY(i)) < 0.5;
+    const c = isWall ? wall : roof;
+    colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    if (isWall) {
+      const l = Math.hypot(nx, nz) || 1, tx = nz / l, tz = -nx / l;
+      uv[i * 2] = (pos.getX(i) * tx + pos.getZ(i) * tz) / BAY;
+      uv[i * 2 + 1] = (pos.getY(i) - (base.get(key(i)) ?? pos.getY(i))) / STOREY;
+    } else { uv[i * 2] = pos.getX(i) / 9; uv[i * 2 + 1] = 0.05 + (Math.abs(pos.getZ(i) * 0.37) % 0.12); }
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
 function nearestRoadPoint(city: City, point: CityPoint): { p: CityPoint; yaw: number } {
   let best: CityPoint = point, yaw = 0, distance = Infinity;
   for (const road of city.features.roads) {
@@ -514,6 +567,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
       for (const [kind, file] of Object.entries(tile.files)) {
         if (!file || !this.materials[kind]) continue;
         const payload = await meshPayload(file), geometry = asGeometry(payload);
+        decorateTileGeometry(geometry, kind);
         group.add(new THREE.Mesh(geometry, this.materials[kind]));
       }
       if (this.disposed || generation !== this.generation) {
@@ -957,11 +1011,12 @@ export async function loadAnnecyWorld(
   const minimapCanvas = makeMinimap(city), exteriorGroup = new THREE.Group();
   exteriorGroup.name = 'Annecy · commune 74010';
 
+  const grain = createGrainTexture();
   const materials: Record<string, THREE.Material> = {
-    terrain: new THREE.MeshStandardMaterial({ color: 0x81916f, roughness: 1 }),
-    roads: new THREE.MeshStandardMaterial({ color: 0x44484a, roughness: .96 }),
-    sidewalks: new THREE.MeshStandardMaterial({ color: 0xb9b7aa, roughness: 1 }),
-    buildings: new THREE.MeshStandardMaterial({ color: 0xc3b9a5, roughness: .92 }),
+    terrain: new THREE.MeshLambertMaterial({ color: 0x8fa070, map: grain }),
+    roads: new THREE.MeshLambertMaterial({ color: 0x55595b, map: grain }),
+    sidewalks: new THREE.MeshLambertMaterial({ color: 0xc2c0b3, map: grain }),
+    buildings: new THREE.MeshLambertMaterial({ color: 0xffffff, map: createBuildingFacadeTexture(), vertexColors: true }),
     'roads-overview': new THREE.LineBasicMaterial({ color: 0xb49b77, transparent: true, opacity: .86 }),
     'buildings-overview': new THREE.LineBasicMaterial({ color: 0x3d4548, transparent: true, opacity: .76 }),
     'boundary-overview': new THREE.LineBasicMaterial({ color: 0xf0d4a0, transparent: true, opacity: .96 }),
@@ -976,6 +1031,7 @@ export async function loadAnnecyWorld(
     const object = kind === 'terrain' || kind === 'water' || kind === 'vegetation'
       ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
       : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
+    if (kind === 'terrain') object.position.y = -4; // évite que le maillage 50 m recouvre routes/trottoirs/bâtiments des tuiles détaillées
     object.frustumCulled = true; exteriorGroup.add(object);
   }
   await report(`Préparation des ${manifest.tiles.length.toLocaleString('fr-FR')} tuiles 3D détaillées…`);
@@ -1055,7 +1111,7 @@ export async function loadAnnecyWorld(
     worldId: WORLD_ID,
     bounds,
     farPlane: 28_000,
-    fogDensity: .00008,
+    fogDensity: .0004,
     maxAltitude: 1_300,
     km: 1, kv: 1, hw,
     rr: graph.points.length, cel: 1,

@@ -19,6 +19,10 @@ import { createTwilightSky, type SkySystem } from './skyDome';
 import { createDistantHorizon } from './distantHorizon';
 import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
+
+const SOFTWARE_DPR_CAP = 1.0;
+const SOFTWARE_DPR_FLOOR = 0.85;
+const LOW_END_DPR_CAP = 0.85;
 export interface RendererCallbacks {
   onPromptChange: (label: string | null) => void;
   onPauseRequest: () => void;
@@ -92,6 +96,7 @@ export class WorldRenderer {
   private lastMiniScene: SceneId | null = null;
   private lastPrompt: string | null = null;
   private lowEndGpu = false;
+  private softwareRenderer = false;
   private treeImpostors: THREE.InstancedMesh[] = [];
   private treeBaseMatrices: { trunks: Float32Array[]; crowns: Float32Array[]; zeroTrunks: Float32Array[]; zeroCrowns: Float32Array[] } | null = null;
   private impostorGeo: THREE.PlaneGeometry | null = null;
@@ -145,7 +150,8 @@ export class WorldRenderer {
     const gl = this.renderer.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
     const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-    this.lowEndGpu = /Intel|SwiftShader|llvmpipe|Basic Render|Mali|Adreno|PowerVR/i.test(name);
+    this.softwareRenderer = /SwiftShader|llvmpipe|softpipe|Basic Render|Software/i.test(name);
+    this.lowEndGpu = this.softwareRenderer || /Intel|Mali|Adreno|PowerVR/i.test(name);
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -201,7 +207,8 @@ export class WorldRenderer {
     this.snowPoints.frustumCulled = false;
     this.snowPoints.visible = false;
 
-    // Géométrie opaque d'abord, puis ciel (early-Z hardware élimine les pixels cachés)
+    // Le ciel a renderOrder -1000 et depthTest désactivé : il est peint en premier, en fond,
+    // puis la géométrie opaque le recouvre (il ne peut plus masquer le relief lointain).
     this.scene.add(this.world.exteriorGroup);
     this.scene.add(this.interiors.apartment.group);
     this.scene.add(this.interiors.classroom.group);
@@ -357,7 +364,15 @@ export class WorldRenderer {
     const dpr = window.devicePixelRatio || 1;
     const presetCap = this.settings.quality === 'low' ? 0.7 : this.settings.quality === 'medium' ? 0.92 : 1.25;
     const tier = QUALITY_TIERS[this.qualityState.tier];
-    const cap = this.lowEndGpu ? Math.min(dpr, 0.7, tier.dprCap) : Math.min(dpr, presetCap, tier.dprCap);
+    // Rendu logiciel (sans GPU) : le coût n'est presque pas lié au nombre de pixels
+    // (mesuré : 0,7 → 1,0 DPR = +15 % de temps/image), alors que l'image étirée devient floue.
+    // On garde donc la pleine résolution (plancher 0,85 même au palier le plus sobre).
+    // iGPU (Intel/Mali/Adreno/PowerVR) : plafond 0,85, réduit par les paliers.
+    const cap = this.softwareRenderer
+      ? Math.min(dpr, SOFTWARE_DPR_CAP, Math.max(SOFTWARE_DPR_FLOOR, tier.dprCap))
+      : this.lowEndGpu
+        ? Math.min(dpr, LOW_END_DPR_CAP, tier.dprCap)
+        : Math.min(dpr, presetCap, tier.dprCap);
     this.renderer.setPixelRatio(Math.max(0.4, cap));
     this.world.bakedStreamer?.setRadius(tier.streamRadius);
     this.treeLodLimit = this.lowEndGpu ? Math.min(32, tier.treeLodDistance) : tier.treeLodDistance;
@@ -509,31 +524,44 @@ export class WorldRenderer {
     const trunkArrays = meshes.trunks.map((mesh) => mesh.instanceMatrix.array as Float32Array);
     const crownArrays = meshes.crowns.map((mesh) => mesh.instanceMatrix.array as Float32Array);
     const counters = [0, 0, 0];
+    const nearCounters = [0, 0, 0];
     const dummy = new THREE.Object3D();
     const exterior = this.activeRenderedScene === 'exterior';
 
+    // Compactage : seuls les arbres proches restent en géométrie 3D (mesh.count),
+    // les lointains passent en imposteur. Avant, tous les arbres étaient dessinés
+    // avec une matrice à échelle 0 : le CPU/GPU traitait quand même 7000 x 2 meshes.
     for (let i = 0; i < spots.length; i++) {
       const spot = spots[i];
       const far =
         exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
       const kind = ((spot.kind % 3) + 3) % 3;
       const off = meshes.slotsBySpot[i] * 16;
-      const srcTrunk = far ? base.zeroTrunks[kind] : base.trunks[kind];
-      const srcCrown = far ? base.zeroCrowns[kind] : base.crowns[kind];
-      const trunkArr = trunkArrays[kind];
-      const crownArr = crownArrays[kind];
-      for (let k = 0; k < 16; k++) {
-        trunkArr[off + k] = srcTrunk[off + k];
-        crownArr[off + k] = srcCrown[off + k];
+      if (!far) {
+        const dst = nearCounters[kind]++ * 16;
+        const trunkArr = trunkArrays[kind];
+        const crownArr = crownArrays[kind];
+        for (let k = 0; k < 16; k++) {
+          trunkArr[dst + k] = base.trunks[kind][off + k];
+          crownArr[dst + k] = base.crowns[kind][off + k];
+        }
       }
       const mesh = this.treeImpostors[kind];
-      if (!mesh) continue;
+      if (!mesh || !far) continue;
       const idx = counters[kind]++;
       dummy.position.set(spot.x, spot.y, spot.z);
       dummy.rotation.set(0, this.camera.rotation.y, 0);
-      dummy.scale.setScalar(far ? spot.s : 0);
+      dummy.scale.setScalar(spot.s);
       dummy.updateMatrix();
       mesh.setMatrixAt(idx, dummy.matrix);
+    }
+    for (let kind = 0; kind < 3; kind++) {
+      meshes.trunks[kind].count = nearCounters[kind];
+      meshes.crowns[kind].count = nearCounters[kind];
+      meshes.trunks[kind].frustumCulled = false;
+      meshes.crowns[kind].frustumCulled = false;
+      const imp = this.treeImpostors[kind];
+      if (imp) imp.count = counters[kind];
     }
     for (const mesh of meshes.trunks) mesh.instanceMatrix.needsUpdate = true;
     for (const mesh of meshes.crowns) mesh.instanceMatrix.needsUpdate = true;
@@ -1013,6 +1041,7 @@ export class WorldRenderer {
     const hour = (this.engine.state.worldTimeSec / 3600) % 24;
     const atmo = this.sky.update(hour, season, px, pz);
     this.horizon.position.set(px, 0, pz);
+    this.sky.group.position.y = this.camera.position.y;
 
     this.scene.background = atmo.horizonColor;
     if (this.scene.fog instanceof THREE.FogExp2) {

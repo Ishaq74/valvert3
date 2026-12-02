@@ -106,6 +106,7 @@ export function createTwilightSky(): SkySystem {
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: false,
     fog: false,
     vertexShader: `
       varying vec3 vWorldDir;
@@ -167,7 +168,7 @@ export function createTwilightSky(): SkySystem {
   });
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.frustumCulled = false;
-  skyMesh.renderOrder = 50;
+  skyMesh.renderOrder = -1000; // peint en premier, sans test de profondeur (le dôme ne doit jamais recouvrir le relief)
   group.add(skyMesh);
   disposables.push(skyGeo, skyMat);
 
