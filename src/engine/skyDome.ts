@@ -163,6 +163,8 @@ export function createTwilightSky(): SkySystem {
         }
 
         gl_FragColor = vec4(col, 1.0);
+        // Les uniformes THREE.Color sont en linéaire : conversion vers l'espace de sortie (sRGB).
+        #include <colorspace_fragment>
       }
     `,
   });

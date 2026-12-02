@@ -374,7 +374,9 @@ export class WorldRenderer {
         ? Math.min(dpr, LOW_END_DPR_CAP, tier.dprCap)
         : Math.min(dpr, presetCap, tier.dprCap);
     this.renderer.setPixelRatio(Math.max(0.4, cap));
-    this.world.bakedStreamer?.setRadius(tier.streamRadius);
+    // Rendu logiciel : le nombre de tuiles chargées ne pèse presque pas sur le temps/image
+    // (mesuré), alors que réduire le rayon fait disparaître les bâtiments : rayon plancher 280 m.
+    this.world.bakedStreamer?.setRadius(this.softwareRenderer ? Math.max(280, tier.streamRadius) : tier.streamRadius);
     this.treeLodLimit = this.lowEndGpu ? Math.min(32, tier.treeLodDistance) : tier.treeLodDistance;
     this.lastLodMs = 0;
   }
@@ -891,7 +893,14 @@ export class WorldRenderer {
       const rig = this.protagonistRigs[pid];
       const sameScene = pState.scene === pose.scene;
       const isSelfFirstPerson = pid === activeId && !this.settings.thirdPerson && !this.devState.freeFly;
-      rig.group.visible = sameScene && !isSelfFirstPerson;
+      // En vol libre, la caméra démarre dans la tête du protagoniste actif : son modèle,
+      // coupé par le plan proche, apparaissait comme une courbe noire flottante.
+      const cameraInsideSelf =
+        pid === activeId &&
+        this.devState.freeFly &&
+        Math.hypot(this.camera.position.x - pState.x, this.camera.position.z - pState.z) < 1.5 &&
+        Math.abs(this.camera.position.y - groundHeightAt(this.world, pState.scene, pState.x, pState.z) - 1) < 2.5;
+      rig.group.visible = sameScene && !isSelfFirstPerson && !cameraInsideSelf;
       if (rig.group.visible) {
         const py = groundHeightAt(this.world, pState.scene, pState.x, pState.z);
         rig.group.position.set(pState.x, py, pState.z);
@@ -1019,10 +1028,11 @@ export class WorldRenderer {
       });
       this.cb.onPerfUpdate?.(stats);
       const next = nextQualityState(stats, this.qualityState);
-      if (next.tier !== this.qualityState.tier || next.mode !== this.qualityState.mode) {
-        this.qualityState = next;
-        this.applyQuality();
-      }
+      const tierChanged = next.tier !== this.qualityState.tier || next.mode !== this.qualityState.mode;
+      // Toujours conserver l'état : les compteurs d'hystérésis (aboveBudget/belowBudget)
+      // doivent s'accumuler d'une fenêtre à l'autre, sinon le palier ne change jamais.
+      this.qualityState = next;
+      if (tierChanged) this.applyQuality();
       this.cb.onQualityUpdate?.(this.qualityState);
     }
   };

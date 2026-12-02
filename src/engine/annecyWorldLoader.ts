@@ -527,15 +527,70 @@ function makeMinimap(city: City): HTMLCanvasElement {
   return canvas;
 }
 
+/**
+ * Masque des tuiles détaillées chargées (1 texel = 1 tuile) : le maillage global 50 m
+ * et ses lignes y sont écartés par un discard dans le fragment shader (1 lecture de texture).
+ */
+function createTileMask(tiles: Tile[], tileSize: number) {
+  const xs = tiles.map((t) => t.x), zs = tiles.map((t) => t.z);
+  const minX = Math.min(...xs), minZ = Math.min(...zs);
+  const w = Math.max(...xs) - minX + 1, h = Math.max(...zs) - minZ + 1;
+  const data = new Uint8Array(w * h);
+  const texture = new THREE.DataTexture(data, w, h, THREE.RedFormat, THREE.UnsignedByteType);
+  texture.magFilter = THREE.NearestFilter; texture.minFilter = THREE.NearestFilter; texture.needsUpdate = true;
+  const uniforms = {
+    uTileMask: { value: texture },
+    uTileMaskOrigin: { value: new THREE.Vector2(minX * tileSize, minZ * tileSize) },
+    uTileMaskSize: { value: new THREE.Vector2(w * tileSize, h * tileSize) },
+  };
+  return {
+    set(tile: Tile, loaded: boolean) {
+      if (!tile.files.terrain) return;
+      data[(tile.z - minZ) * w + (tile.x - minX)] = loaded ? 255 : 0;
+      texture.needsUpdate = true;
+    },
+    apply(material: THREE.Material) {
+      material.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, uniforms);
+        shader.vertexShader = 'varying vec2 vTileMaskXZ;\n' + shader.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\n  vTileMaskXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        );
+        shader.fragmentShader =
+          'uniform sampler2D uTileMask;\nuniform vec2 uTileMaskOrigin;\nuniform vec2 uTileMaskSize;\nvarying vec2 vTileMaskXZ;\n' +
+          shader.fragmentShader.replace(
+            'void main() {',
+            'void main() {\n  vec2 tileMaskUv = (vTileMaskXZ - uTileMaskOrigin) / uTileMaskSize;\n' +
+              '  if (all(greaterThanEqual(tileMaskUv, vec2(0.0))) && all(lessThan(tileMaskUv, vec2(1.0))) &&\n' +
+              '      texture2D(uTileMask, tileMaskUv).r > 0.5) discard;',
+          );
+      };
+      material.customProgramCacheKey = () => 'annecy-tile-mask';
+    },
+    dispose() { texture.dispose(); },
+  };
+}
+
 class AnnecyTileStreamer implements BakedStreamerView {
   readonly group = new THREE.Group();
   private active = new Map<string, THREE.Group>();
   private pending = new Set<string>();
   private lastX = Infinity; private lastZ = Infinity; private lastAt = 0;
   private disposed = false; private generation = 0; private radius = 420;
-  constructor(private tiles: Tile[], private materials: Record<string, THREE.Material>) {}
+  private byId: Map<string, Tile>;
+  constructor(
+    private tiles: Tile[],
+    private materials: Record<string, THREE.Material>,
+    private onTileChange?: (tile: Tile, loaded: boolean) => void,
+  ) { this.byId = new Map(tiles.map((tile) => [tile.id, tile])); }
+  private unload(id: string, group: THREE.Group): void {
+    this.group.remove(group); group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
+    this.active.delete(id);
+    const tile = this.byId.get(id); if (tile) this.onTileChange?.(tile, false);
+  }
   get pendingCount(): number { return this.pending.size; }
-  setRadius(radius: number): void { this.radius = THREE.MathUtils.clamp(radius, 320, 900); }
+  // Le plancher était 320 m : les paliers de qualité (130–280 m) n'avaient aucun effet.
+  setRadius(radius: number): void { this.radius = THREE.MathUtils.clamp(radius, 100, 900); }
   update(pos: THREE.Vector3): void {
     if (this.disposed) return;
     const now = performance.now();
@@ -548,10 +603,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
       return { tile, d: Math.hypot(x - pos.x, z - pos.z) };
     }).filter((entry) => entry.d <= this.radius + 100).sort((a, b) => a.d - b.d);
     const desired = new Set(near.map((entry) => entry.tile.id));
-    for (const [id, group] of this.active) if (!desired.has(id)) {
-      this.group.remove(group); group.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-      this.active.delete(id);
-    }
+    for (const [id, group] of this.active) if (!desired.has(id)) this.unload(id, group);
     const queue = near.map((entry) => entry.tile).filter((tile) => !this.active.has(tile.id) && !this.pending.has(tile.id));
     let cursor = 0;
     const pump = () => {
@@ -575,11 +627,11 @@ class AnnecyTileStreamer implements BakedStreamerView {
         return;
       }
       this.active.set(tile.id, group); this.group.add(group);
+      this.onTileChange?.(tile, true);
       while (this.active.size > 48) {
         const oldest = this.active.entries().next().value as [string, THREE.Group] | undefined;
         if (!oldest) break;
-        this.group.remove(oldest[1]); oldest[1].traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
-        this.active.delete(oldest[0]);
+        this.unload(oldest[0], oldest[1]);
       }
     } catch (error) { console.warn('Tuile Annecy indisponible', tile.id, error); }
     finally { this.pending.delete(tile.id); }
@@ -1012,6 +1064,7 @@ export async function loadAnnecyWorld(
   exteriorGroup.name = 'Annecy · commune 74010';
 
   const grain = createGrainTexture();
+  const tileMask = createTileMask(manifest.tiles, manifest.tileSizeM ?? 500);
   const materials: Record<string, THREE.Material> = {
     terrain: new THREE.MeshLambertMaterial({ color: 0x8fa070, map: grain }),
     roads: new THREE.MeshLambertMaterial({ color: 0x55595b, map: grain }),
@@ -1031,11 +1084,15 @@ export async function loadAnnecyWorld(
     const object = kind === 'terrain' || kind === 'water' || kind === 'vegetation'
       ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
       : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
-    if (kind === 'terrain') object.position.y = -4; // évite que le maillage 50 m recouvre routes/trottoirs/bâtiments des tuiles détaillées
+    // Le maillage global (50 m) est masqué là où une tuile détaillée est chargée,
+    // sinon il recouvre routes, trottoirs et bâtiments (z-fighting entre 50 m et 10 m).
+    // Matériau propre (libéré avec les autres) : le masque ne doit pas toucher les tuiles détaillées.
+    if (kind === 'terrain') object.material = materials['terrain-overview'] = materials.terrain.clone();
+    if (kind === 'terrain' || kind === 'roads' || kind === 'buildings') tileMask.apply(object.material as THREE.Material);
     object.frustumCulled = true; exteriorGroup.add(object);
   }
   await report(`Préparation des ${manifest.tiles.length.toLocaleString('fr-FR')} tuiles 3D détaillées…`);
-  const streamer = new AnnecyTileStreamer(manifest.tiles, materials);
+  const streamer = new AnnecyTileStreamer(manifest.tiles, materials, (tile, loaded) => tileMask.set(tile, loaded));
   exteriorGroup.add(streamer.group);
   await report('Construction des arbres issus des données cartographiques…');
   const forest = treeMeshes(city, terrain, collision);
@@ -1100,7 +1157,7 @@ export async function loadAnnecyWorld(
   };
   const dynamicLamps = street.lamps.slice(0, 180);
   const dispose = () => {
-    streamer.dispose(); forest.dispose(); street.dispose(); shadowTexture.dispose();
+    streamer.dispose(); tileMask.dispose(); forest.dispose(); street.dispose(); shadowTexture.dispose();
     labelsGroup.traverse((object) => {
       if (object instanceof THREE.Sprite) { object.material.map?.dispose(); object.material.dispose(); }
     });
