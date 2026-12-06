@@ -37,6 +37,10 @@ test('le rapport géométrique livré est complet et au vert', () => {
   }
   assert.ok(report.advisories.railingTriangles, 'les parapets sont suivis comme avertissement');
   assert.ok(report.advisories.farCoverageCommuneCells, 'la couverture lointaine est suivie');
+  const schema = JSON.parse(fs.readFileSync(path.resolve('docs/research/bdtopo-schema-2026-11-30.json'), 'utf8'));
+  assert.equal(schema.url, 'https://data.geopf.fr/wfs/ows');
+  assert.equal(schema.cityCode, '74010');
+  assert.ok(schema.layers.some((layer: { key: string }) => layer.key === 'waterways'));
 });
 
 test('la baseline reste un constat, pas un objectif figé', () => {

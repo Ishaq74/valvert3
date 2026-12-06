@@ -19,7 +19,7 @@ import { createTerrainColorIndex } from '../src/engine/terrainColors.mjs';
 /** Structure des fichiers générés ; indépendante de la logique de production. */
 export const SCHEMA_VERSION = 2;
 /** Logique de production : à incrémenter quand le rendu des tuiles change. */
-export const BAKE_VERSION = 2;
+export const BAKE_VERSION = 3;
 const GENERATOR_FILES = [
   'scripts/bake-annecy-tiles.mjs',
   'src/engine/altitude.ts',
@@ -963,6 +963,7 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
       const forward = heights[0] >= heights.at(-1);
       const path = forward ? line : [...line].reverse();
       const levels = (forward ? heights : [...heights].reverse()).map((value) => value + 0.12);
+      const halfWidth = Math.max(0.5, Number(feature.widthM) || 4) / 2;
       for (let i = 1; i < path.length; i++) {
         if (levels[i] > levels[i - 1]) levels[i] = levels[i - 1] - 0.01;
         const clipped = clipSegmentToCommune(path[i - 1], path[i], boundaryRings);
@@ -973,7 +974,15 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
         const t1 = Math.hypot(end[0] - path[i - 1][0], end[1] - path[i - 1][1]) / length;
         const y0 = levels[i - 1] + (levels[i] - levels[i - 1]) * t0;
         const y1 = levels[i - 1] + (levels[i] - levels[i - 1]) * t1;
-        addLineSegment(waterwayMesh, [start[0], y0, start[1]], [end[0], y1, end[1]]);
+        const clippedLength = Math.hypot(end[0] - start[0], end[1] - start[1]) || 1;
+        const nx = (-(end[1] - start[1]) / clippedLength) * halfWidth;
+        const nz = ((end[0] - start[0]) / clippedLength) * halfWidth;
+        const leftStart = [start[0] + nx, start[1] + nz];
+        const rightStart = [start[0] - nx, start[1] - nz];
+        const leftEnd = [end[0] + nx, end[1] + nz];
+        const rightEnd = [end[0] - nx, end[1] - nz];
+        addRoofTriangle(waterwayMesh, leftStart, rightStart, leftEnd, y0, y0, y1);
+        addRoofTriangle(waterwayMesh, leftEnd, rightStart, rightEnd, y1, y0, y1);
       }
     }
   }

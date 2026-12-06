@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T20:58:16.765Z",
+  "generatedAt": "2026-12-06T21:39:06.572Z",
   "status": "pass",
   "versions": {
     "manifestSchemaVersion": 2,
@@ -12,13 +12,13 @@
     "farTerrain": "2026-11-30T16:18:59.443Z"
   },
   "hashes": {
-    "city": "d2175bba22b2d69c4b299f600af72931a8ae127dd2c594c2387ce664fb643d5d",
+    "city": "a6c6543caa4d0659aed9dd1a17bfbad18bdbd9043c7ac5d9c96872f8b0086474",
     "terrain": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
     "farTerrain": "9f8fced56580bae46e2a699e32c5564bc944dc2c0981a648bebc043a1e3f93f9",
-    "manifest": "cdace51e0ac9f28870abed49137e1ed18ce2fde8d955f4f2a7cb73f2a86d4ce5",
+    "manifest": "ad52c3694712be0824fd1d174076608bbdce1db5e924a74e6e60a21b1bb03214",
     "tiles": "b18db37e7c3df38e7cb45dd5787ad554758d12c10b5c351f9ab5b39f70337469",
-    "generators": "82811cc9d1dcdd2f40f0649652626235b9da46383d8f4b6ae807cdd262f1fd30",
-    "reporter": "4823b7dd3b8f145d38a8cb3930f36721cd91a7bb1c60db08a2f54cfda43c0755"
+    "generators": "e9baee87e8aaf2956ff805b04c762e6ce87448188b7b6401abfaa4dd4541e244",
+    "reporter": "73f0cf3a0a64bd7408a432c768d9493ee1549e801a6001691efe4cd73a8d3e89"
   },
   "metrics": {
     "zeroAltitudes": 0,
@@ -54,6 +54,46 @@
     "flattenedRoofTriangles": 127748,
     "waterAreas": 101,
     "waterways": 271,
+    "waterwayWidthProvenance": {
+      "estimated": 271
+    },
+    "attributeAvailability": {
+      "buildings.roofElevationM": {
+        "available": 0,
+        "total": 30245,
+        "rate": 0
+      },
+      "buildings.groundElevationM": {
+        "available": 0,
+        "total": 30245,
+        "rate": 0
+      },
+      "buildings.heightM": {
+        "available": 29497,
+        "total": 30245,
+        "rate": 0.9753
+      },
+      "buildings.usage": {
+        "available": 30245,
+        "total": 30245,
+        "rate": 1
+      },
+      "roads.widthM": {
+        "available": 10525,
+        "total": 13325,
+        "rate": 0.7899
+      },
+      "roads.surfacePosition": {
+        "available": 13325,
+        "total": 13325,
+        "rate": 1
+      },
+      "waterways.widthM": {
+        "available": 271,
+        "total": 271,
+        "rate": 1
+      }
+    },
     "vegetationAreas": 3110,
     "osmTrees": 7447,
     "vertices": 6597493,

@@ -1,6 +1,6 @@
 # Rapport géométrique — Annecy (tuiles livrées)
 
-Généré le 2026-12-06T20:58:16.765Z · statut **pass**
+Généré le 2026-12-06T21:39:06.572Z · statut **pass**
 
 Sources : snapshot BD TOPO 2026-11-30T16:18:59.443Z · schéma de manifeste 2 · 3 525 862 triangles.
 
@@ -23,6 +23,8 @@ Sources : snapshot BD TOPO 2026-11-30T16:18:59.443Z · schéma de manifeste 2 ·
 - Trottoirs : 0.00 % enterrés > 0,3 m ; écart p99 0.35 m.
 - Relief lointain : 6925 cellules communales, écart max 14.79 m.
 - Parapets (triangles verticaux de tablier) : 15928 (objectif : > 0 (parapets de ponts attendus)) ; toits > 45° : 0 ; toits refusés : 0, toits plats par règle : 22035, toits orientés : 8176 (montée max 4 m), triangles de toit aplatis (pente > 45° ou face fine) : 127748.
+- Attributs sources : buildings.roofElevationM 0.0 % ; buildings.groundElevationM 0.0 % ; buildings.heightM 97.5 % ; buildings.usage 100.0 % ; roads.widthM 79.0 % ; roads.surfacePosition 100.0 % ; waterways.widthM 100.0 %.
+- Largeurs de cours d'eau : {"estimated":271} ; schéma archivé dans docs/research/bdtopo-schema-2026-11-30.json.
 - Eau : 271 cours d'eau, 101 surfaces ; végétation : 3110 zones ; arbres OSM : 7447.
 
 Constats relevés sur les tuiles livrées le 6 décembre 2026. Ces valeurs décrivent l'état observé, pas des objectifs : les objectifs sont déclarés séparément et les seuils de non-régression vivent dans scripts/report-annecy-geometry.mjs.

@@ -1,10 +1,8 @@
 {
-  "capturedAt": "2026-12-06T12:20:06.529Z",
+  "capturedAt": "2026-12-06T21:45:26.720Z",
   "url": "http://127.0.0.1:4173",
+  "profil": "hydrographie",
   "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
-  "pointsDeVue": [
-    "vue aérienne depuis le lycée",
-    "carte complète d’Annecy"
-  ],
+  "pointsDeVue": ["vue aérienne depuis le point de départ"],
   "failures": []
 }

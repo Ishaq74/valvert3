@@ -207,6 +207,29 @@ export async function buildGeometryReport() {
     }
   }
 
+  const availability = (items, key) => {
+    const list = items ?? [];
+    const available = list.filter((item) => {
+      const value = item?.[key];
+      return value !== null && value !== undefined && value !== '';
+    }).length;
+    return { available, total: list.length, rate: Number((available / Math.max(1, list.length)).toFixed(4)) };
+  };
+  const attributeAvailability = {
+    'buildings.roofElevationM': availability(city.features.buildings, 'roofElevationM'),
+    'buildings.groundElevationM': availability(city.features.buildings, 'groundElevationM'),
+    'buildings.heightM': availability(city.features.buildings, 'heightM'),
+    'buildings.usage': availability(city.features.buildings, 'usage'),
+    'roads.widthM': availability(city.features.roads, 'widthM'),
+    'roads.surfacePosition': availability(city.features.roads, 'surfacePosition'),
+    'waterways.widthM': availability(city.features.waterways, 'widthM'),
+  };
+  const waterwayWidthProvenance = (city.features.waterways ?? []).reduce((counts, feature) => {
+    const source = feature.widthSource ?? 'absent';
+    counts[source] = (counts[source] ?? 0) + 1;
+    return counts;
+  }, {});
+
   const sortedDiffs = stats.sidewalkDiffs.sort((a, b) => a - b);
   const sortedRoadDiffs = stats.roadDiffs.sort((a, b) => a - b);
   const metrics = {
@@ -243,6 +266,8 @@ export async function buildGeometryReport() {
     flattenedRoofTriangles: manifest.quality?.flattenedRoofTriangles ?? 0,
     waterAreas: city.features.waterAreas.length,
     waterways: city.features.waterways.length,
+    waterwayWidthProvenance,
+    attributeAvailability,
     vegetationAreas: city.features.vegetation.length,
     osmTrees: (city.osmExtras ?? []).filter((item) => item.kind === 'tree').length,
     vertices: stats.vertices,
@@ -344,6 +369,14 @@ function summary(report) {
   );
   lines.push(
     `- Parapets (triangles verticaux de tablier) : ${report.metrics.railingTriangles} (objectif : ${report.advisories.railingTriangles.objective}) ; toits > 45° : ${report.metrics.roofs.over45} ; toits refusés : ${report.metrics.rejectedRoofs}, toits plats par règle : ${report.metrics.flatRoofs}, toits orientés : ${report.metrics.orientedRoofs} (montée max ${report.metrics.maxRoofRiseM} m), triangles de toit aplatis (pente > 45° ou face fine) : ${report.metrics.flattenedRoofTriangles}.`,
+  );
+  lines.push(
+    `- Attributs sources : ${Object.entries(report.metrics.attributeAvailability)
+      .map(([key, value]) => `${key} ${(value.rate * 100).toFixed(1)} %`)
+      .join(' ; ')}.`,
+  );
+  lines.push(
+    `- Largeurs de cours d'eau : ${JSON.stringify(report.metrics.waterwayWidthProvenance)} ; schéma archivé dans docs/research/bdtopo-schema-2026-11-30.json.`,
   );
   lines.push(
     `- Eau : ${report.metrics.waterways} cours d'eau, ${report.metrics.waterAreas} surfaces ; végétation : ${report.metrics.vegetationAreas} zones ; arbres OSM : ${report.metrics.osmTrees}.`,

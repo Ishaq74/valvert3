@@ -82,7 +82,7 @@ test('le manifeste livré porte des versions distinctes et les empreintes couran
 test('le bake est idempotent et la validation n’écrit rien', () => {
   const bake = execFileSync('node', ['scripts/bake-annecy-tiles.mjs'], { encoding: 'utf8' });
   assert.match(bake, /Cache-hit/);
-  assert.match(bake, /schéma 2, bake v2/);
+  assert.match(bake, /schéma 2, bake v3/);
   const validation = execFileSync('node', ['scripts/bake-annecy-tiles.mjs', '--validate'], { encoding: 'utf8' });
   assert.match(validation, /Validation :/);
   assert.match(validation, /aucun fichier écrit/);

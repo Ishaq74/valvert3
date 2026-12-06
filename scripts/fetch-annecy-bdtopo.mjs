@@ -33,6 +33,32 @@ export const LAYERS = [
   { key: 'toponyms', typeName: 'BDTOPO_V3:toponymie' },
 ];
 
+/** Largeurs estimées par nature, jamais présentées comme mesurées. */
+export const WATERWAY_WIDTH_ESTIMATES = [
+  { pattern: /conduit|buse/i, widthM: 1.5 },
+  { pattern: /écoulement|ecoulement|ruisseau|rivière|riviere/i, widthM: 4 },
+  { pattern: /retenue|barrage/i, widthM: 8 },
+  { pattern: /lac/i, widthM: 12 },
+];
+
+export function waterwayWidth(nature, measured) {
+  const value = Number(measured);
+  if (Number.isFinite(value) && value > 0) return { widthM: value, widthSource: 'measured' };
+  const match = WATERWAY_WIDTH_ESTIMATES.find((entry) => entry.pattern.test(String(nature ?? '')));
+  return { widthM: match?.widthM ?? 4, widthSource: 'estimated' };
+}
+
+/** Complète un snapshot déjà livré sans modifier les valeurs mesurées présentes. */
+export function annotateWaterwayWidths(city) {
+  let annotated = 0;
+  for (const feature of city.features?.waterways ?? []) {
+    if (feature.widthM && feature.widthSource) continue;
+    Object.assign(feature, waterwayWidth(feature.nature, feature.widthM));
+    annotated++;
+  }
+  return annotated;
+}
+
 const radians = (degrees) => (degrees * Math.PI) / 180;
 const round = (value) => Math.round(value * 100) / 100;
 const roundCoordinate = (value) => Math.round(value * 10_000_000) / 10_000_000;
@@ -47,9 +73,7 @@ export function toLambert93(lon, lat) {
   const lambda0 = radians(3);
 
   const m = (phi) => Math.cos(phi) / Math.sqrt(1 - e * e * Math.sin(phi) ** 2);
-  const t = (phi) =>
-    Math.tan(Math.PI / 4 - phi / 2) /
-    ((1 - e * Math.sin(phi)) / (1 + e * Math.sin(phi))) ** (e / 2);
+  const t = (phi) => Math.tan(Math.PI / 4 - phi / 2) / ((1 - e * Math.sin(phi)) / (1 + e * Math.sin(phi))) ** (e / 2);
   const n = (Math.log(m(phi1)) - Math.log(m(phi2))) / (Math.log(t(phi1)) - Math.log(t(phi2)));
   const f = m(phi1) / (n * t(phi1) ** n);
   const rho = (phi) => a * f * t(phi) ** n;
@@ -57,19 +81,12 @@ export function toLambert93(lon, lat) {
   const pointRho = rho(radians(lat));
   const theta = n * (radians(lon) - lambda0);
 
-  return [
-    700_000 + pointRho * Math.sin(theta),
-    6_600_000 + rho0 - pointRho * Math.cos(theta),
-  ];
+  return [700_000 + pointRho * Math.sin(theta), 6_600_000 + rho0 - pointRho * Math.cos(theta)];
 }
 
 function allPositions(coordinates, out = []) {
   if (!Array.isArray(coordinates)) return out;
-  if (
-    coordinates.length >= 2 &&
-    typeof coordinates[0] === 'number' &&
-    typeof coordinates[1] === 'number'
-  ) {
+  if (coordinates.length >= 2 && typeof coordinates[0] === 'number' && typeof coordinates[1] === 'number') {
     out.push(coordinates);
   } else {
     for (const child of coordinates) allPositions(child, out);
@@ -91,8 +108,7 @@ function pointInRing(point, ring) {
     const [xi, yi] = ring[i];
     const [xj, yj] = ring[j];
     const crosses =
-      yi > point[1] !== yj > point[1] &&
-      point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi || Number.EPSILON) + xi;
+      yi > point[1] !== yj > point[1] && point[0] < ((xj - xi) * (point[1] - yi)) / (yj - yi || Number.EPSILON) + xi;
     if (crosses) inside = !inside;
   }
   return inside;
@@ -110,12 +126,7 @@ function ringBounds(ring) {
 }
 
 function boundsOverlap(a, b) {
-  return !(
-    a.maxX < b.minX ||
-    a.minX > b.maxX ||
-    a.maxY < b.minY ||
-    a.minY > b.maxY
-  );
+  return !(a.maxX < b.minX || a.minX > b.maxX || a.maxY < b.minY || a.minY > b.maxY);
 }
 
 function prepareBoundary(geometry) {
@@ -127,10 +138,13 @@ function prepareBoundary(geometry) {
     .map((polygon) => ({
       outer: polygon[0],
       outerBounds: ringBounds(polygon[0]),
-      holes: polygon.slice(1).filter((ring) => ring.length >= 4).map((ring) => ({
-        ring,
-        bounds: ringBounds(ring),
-      })),
+      holes: polygon
+        .slice(1)
+        .filter((ring) => ring.length >= 4)
+        .map((ring) => ({
+          ring,
+          bounds: ringBounds(ring),
+        })),
     }));
 
   const positions = allPositions(geometry.coordinates);
@@ -169,7 +183,8 @@ function pointInPreparedBoundary(point, prepared) {
       return false;
     }
     return !polygon.holes.some(
-      (hole) => boundsOverlap(hole.bounds, { minX: point[0], maxX: point[0], minY: point[1], maxY: point[1] }) &&
+      (hole) =>
+        boundsOverlap(hole.bounds, { minX: point[0], maxX: point[0], minY: point[1], maxY: point[1] }) &&
         pointInRing(point, hole.ring),
     );
   });
@@ -240,10 +255,7 @@ export function geometryIntersectsBoundary(geometry, boundaryGeometry) {
       const steps = Math.min(4096, Math.max(1, Math.ceil(metres / INTERSECTION_SAMPLE_METRES)));
       for (let step = 1; step < steps; step++) {
         const t = step / steps;
-        const sample = [
-          previous[0] + (current[0] - previous[0]) * t,
-          previous[1] + (current[1] - previous[1]) * t,
-        ];
+        const sample = [previous[0] + (current[0] - previous[0]) * t, previous[1] + (current[1] - previous[1]) * t];
         if (pointInPreparedBoundary(sample, prepared)) return true;
       }
     }
@@ -437,9 +449,7 @@ function normalizeFeature(feature, layerKey, origin) {
     result.pedestrianAccess = property(properties, ['acces_pieton', 'acces_ped']);
     const urbanValue = property(properties, ['urbain']);
     result.urban =
-      urbanValue === true ||
-      urbanValue === 1 ||
-      /^(oui|yes|true|1|urbain)$/i.test(String(urbanValue ?? ''));
+      urbanValue === true || urbanValue === 1 || /^(oui|yes|true|1|urbain)$/i.test(String(urbanValue ?? ''));
     result.sideStreetNameLeft = property(properties, [
       'nom_voie_ban_gauche',
       'nom_collaboratif_gauche',
@@ -452,6 +462,8 @@ function normalizeFeature(feature, layerKey, origin) {
       'nom_ban_d',
       'nom_coll_d',
     ]);
+  } else if (layerKey === 'waterways') {
+    Object.assign(result, waterwayWidth(result.nature, property(properties, ['largeur', 'width'])));
   } else if (layerKey === 'buildings') {
     result.heightM = property(properties, ['hauteur']);
     result.floorCount = property(properties, ['nombre_d_etages', 'nb_etages']);
@@ -465,12 +477,7 @@ function normalizeFeature(feature, layerKey, origin) {
 function findAnnecyFeature(collection) {
   return collection.features.find((feature) => {
     const properties = feature.properties ?? {};
-    const code = property(properties, [
-      'insee_com',
-      'code_insee',
-      'code_insee_commune',
-      'insee',
-    ]);
+    const code = property(properties, ['insee_com', 'code_insee', 'code_insee_commune', 'insee']);
     const name = property(properties, ['nom', 'toponyme']);
     return String(code ?? '') === CITY_CODE || String(name ?? '').toLowerCase() === 'annecy';
   });
@@ -503,7 +510,8 @@ async function fetchResponse(
       if (!response.ok) {
         const error = new Error(`${label}: HTTP ${response.status} — ${body.slice(0, 240)}`);
         error.status = response.status;
-        error.retryable = !stopStatuses.includes(response.status) &&
+        error.retryable =
+          !stopStatuses.includes(response.status) &&
           (response.status === 408 || response.status === 429 || response.status >= 500);
         const retryAfter = response.headers.get('retry-after');
         if (retryAfter) error.retryAfter = retryAfter;
@@ -514,9 +522,8 @@ async function fetchResponse(
       lastError = error;
       if (error?.retryable === false) throw error;
       if (attempt + 1 < maxRetries) {
-        const retryDelay = error?.retryAfter && /^\\d+$/.test(error.retryAfter)
-          ? Number(error.retryAfter) * 1000
-          : 600 * 2 ** attempt;
+        const retryDelay =
+          error?.retryAfter && /^\\d+$/.test(error.retryAfter) ? Number(error.retryAfter) * 1000 : 600 * 2 ** attempt;
         await new Promise((resolve) => setTimeout(resolve, retryDelay));
       }
     } finally {
@@ -569,10 +576,7 @@ async function fetchLayer(layer, bbox, firstPage = null) {
   const features = [];
   const seen = new Set();
   for (let offset = 0; offset < MAX_FEATURES_PER_LAYER; offset += PAGE_SIZE) {
-    const page =
-      offset === 0 && firstPage
-        ? firstPage
-        : await fetchWfsPage(layer.typeName, bbox, offset, PAGE_SIZE);
+    const page = offset === 0 && firstPage ? firstPage : await fetchWfsPage(layer.typeName, bbox, offset, PAGE_SIZE);
     let added = 0;
     for (const feature of page.features) {
       const id = featureId(feature, feature.properties ?? {});
@@ -593,10 +597,7 @@ async function fetchLayer(layer, bbox, firstPage = null) {
 export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedAt = new Date().toISOString()) {
   if (!communeFeature?.geometry) throw new Error('Géométrie de la commune d’Annecy absente.');
   const projectedBounds = boundsInLambert93(communeFeature.geometry);
-  const origin = [
-    (projectedBounds[0] + projectedBounds[2]) / 2,
-    (projectedBounds[1] + projectedBounds[3]) / 2,
-  ];
+  const origin = [(projectedBounds[0] + projectedBounds[2]) / 2, (projectedBounds[1] + projectedBounds[3]) / 2];
   const boundaryLocal = projectGeometry(communeFeature.geometry, origin);
   const areaKm2 = polygonArea(boundaryLocal) / 1_000_000;
   if (areaKm2 < 45 || areaKm2 > 90) {
@@ -610,9 +611,7 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
   const rejectedOutside = {};
   for (const layer of LAYERS) {
     const source = layerFeatures[layer.key] ?? [];
-    const inside = source.filter((feature) =>
-      geometryIntersectsBoundary(feature.geometry, communeFeature.geometry),
-    );
+    const inside = source.filter((feature) => geometryIntersectsBoundary(feature.geometry, communeFeature.geometry));
     features[layer.key] = inside.map((feature) => normalizeFeature(feature, layer.key, origin));
     counts[layer.key] = features[layer.key].length;
     rejectedOutside[layer.key] = source.length - inside.length;
@@ -621,17 +620,12 @@ export function buildAnnecyCityPackage(communeFeature, layerFeatures, retrievedA
     }
   }
 
-  const roadLabels = [
-    ...features.namedRoads,
-    ...features.roads.filter((road) => road.name),
-  ]
+  annotateWaterwayWidths({ features });
+
+  const roadLabels = [...features.namedRoads, ...features.roads.filter((road) => road.name)]
     .filter((feature) => feature.name && feature.labelAnchor)
     .map((feature) => ({ id: feature.id, text: feature.name, kind: 'street', ...feature.labelAnchor }));
-  const sectorLabels = [
-    ...features.landmarks,
-    ...features.delegatedCommunes,
-    ...features.toponyms,
-  ]
+  const sectorLabels = [...features.landmarks, ...features.delegatedCommunes, ...features.toponyms]
     .filter((feature) => feature.name && feature.labelAnchor)
     .map((feature) => ({ id: feature.id, text: feature.name, kind: 'sector', ...feature.labelAnchor }));
 
@@ -702,18 +696,12 @@ async function geocodeStoryAddress(place) {
     .map((feature) => {
       const properties = feature.properties ?? feature;
       const label = String(properties.label ?? properties.name ?? '');
-      const number = String(
-        properties.housenumber ??
-        properties.house_number ??
-        properties.number ??
-        '',
-      ).trim();
-      const street = normalizeAddressText(
-        properties.street ?? properties.road ?? properties.placename ?? label,
-      );
+      const number = String(properties.housenumber ?? properties.house_number ?? properties.number ?? '').trim();
+      const street = normalizeAddressText(properties.street ?? properties.road ?? properties.placename ?? label);
       const citycode = String(properties.citycode ?? properties.city_code ?? properties.insee ?? '');
       const labelText = normalizeAddressText(label);
-      const coordinates = feature.geometry?.coordinates ??
+      const coordinates =
+        feature.geometry?.coordinates ??
         (Number.isFinite(Number(properties.lon)) && Number.isFinite(Number(properties.lat))
           ? [Number(properties.lon), Number(properties.lat)]
           : Number.isFinite(Number(properties.x)) && Number.isFinite(Number(properties.y))
@@ -721,8 +709,8 @@ async function geocodeStoryAddress(place) {
             : null);
       const numberMatches = number === place.number || labelText.split(' ').includes(place.number);
       const streetMatches = street.includes(wantedStreet) || labelText.includes(wantedStreet);
-      const cityMatches = citycode === CITY_CODE ||
-        normalizeAddressText(properties.city ?? properties.municipality).includes('annecy');
+      const cityMatches =
+        citycode === CITY_CODE || normalizeAddressText(properties.city ?? properties.municipality).includes('annecy');
       return {
         label,
         number,
@@ -873,7 +861,9 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
       // A 429 is an explicit rate-limit response. Respect it; do not retry on
       // another public endpoint or risk turning the same block into more load.
       if (error?.status === 429) {
-        throw new Error(`Overpass a renvoyé HTTP 429 (limite de requêtes). Arrêt sans bascule vers un autre serveur. Détail : ${detail}`);
+        throw new Error(
+          `Overpass a renvoyé HTTP 429 (limite de requêtes). Arrêt sans bascule vers un autre serveur. Détail : ${detail}`,
+        );
       }
 
       console.warn(`  Échec Overpass sur ${host} : ${error.message}`);
@@ -912,7 +902,22 @@ async function fetchOsmFurniture(communeGeometry, origin, bbox) {
 
     const [eastLocal, northLocal] = toLambert93(lon, lat);
     const tagsForOutput = {};
-    for (const key of ['name', 'ref', 'lit', 'material', 'colour', 'operator', 'shelter', 'seats', 'height', 'direction', 'genus', 'species', 'leaf_type', 'leaf_cycle']) {
+    for (const key of [
+      'name',
+      'ref',
+      'lit',
+      'material',
+      'colour',
+      'operator',
+      'shelter',
+      'seats',
+      'height',
+      'direction',
+      'genus',
+      'species',
+      'leaf_type',
+      'leaf_cycle',
+    ]) {
       const value = tags[key];
       if (typeof value === 'string' && value.trim()) tagsForOutput[key] = value.trim();
     }
@@ -959,9 +964,7 @@ async function run() {
   if (!forceRefresh) {
     try {
       const current = JSON.parse(await fs.readFile(output, 'utf8'));
-      const hasAllLayers = LAYERS.every((layer) =>
-        Number.isFinite(current.source?.candidatesFetched?.[layer.key]),
-      );
+      const hasAllLayers = LAYERS.every((layer) => Number.isFinite(current.source?.candidatesFetched?.[layer.key]));
       if (
         current.city?.insee === CITY_CODE &&
         current.source?.extractionComplete === true &&
@@ -976,7 +979,9 @@ async function run() {
             current.osmExtras.length +
             ' objets OSM.',
         );
-        console.log('Aucun téléchargement IGN ou Overpass relancé. Pour actualiser les sources, définis ANNECY_FETCH_FORCE=1.');
+        console.log(
+          'Aucun téléchargement IGN ou Overpass relancé. Pour actualiser les sources, définis ANNECY_FETCH_FORCE=1.',
+        );
         return;
       }
     } catch (error) {
@@ -1011,9 +1016,7 @@ async function run() {
   }
 
   const bbox = geographicBounds(commune.geometry);
-  const areaKm2 = polygonArea(
-    projectGeometry(commune.geometry, [0, 0]),
-  ) / 1_000_000;
+  const areaKm2 = polygonArea(projectGeometry(commune.geometry, [0, 0])) / 1_000_000;
   console.log(
     `Limite trouvée : ${property(commune.properties, ['nom']) ?? 'Annecy'} ; emprise ${bbox.map((v) => v.toFixed(6)).join(', ')} ; surface ${areaKm2.toFixed(2)} km².`,
   );

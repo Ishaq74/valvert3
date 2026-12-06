@@ -1,0 +1,73 @@
+{
+  "archivedAt": "2026-12-06",
+  "provider": "IGN — Géoplateforme WFS (BD TOPO® V3.5, Licence Ouverte Etalab 2.0)",
+  "url": "https://data.geopf.fr/wfs/ows",
+  "cityCode": "74010",
+  "retrievedAt": "2026-11-30T16:18:59.443Z",
+  "snapshot": "public/data/annecy-city.json",
+  "note": "Archive des champs réellement demandés et normalisés par scripts/fetch-annecy-bdtopo.mjs. Ce n'est pas la totalité du schéma WFS officiel : une valeur absente du snapshot reste absente, elle n'est pas inventée.",
+  "layers": [
+    {
+      "key": "roads",
+      "typeName": "BDTOPO_V3:troncon_de_route",
+      "fields": [
+        "cleabs",
+        "nom_collaboratif_gauche",
+        "nom_collaboratif_droite",
+        "largeur_de_chaussee",
+        "nombre_de_voies",
+        "position_par_rapport_au_sol",
+        "acces_pieton",
+        "urbain",
+        "cpx_numero"
+      ]
+    },
+    {
+      "key": "namedRoads",
+      "typeName": "BDTOPO_V3:voie_nommee",
+      "fields": ["cleabs", "nom_voie_ban", "nom_collaboratif"]
+    },
+    {
+      "key": "buildings",
+      "typeName": "BDTOPO_V3:batiment",
+      "fields": ["cleabs", "hauteur", "nombre_d_etages", "usage_1", "usage_2", "z_min_sol", "z_max_toit"]
+    },
+    {
+      "key": "vegetation",
+      "typeName": "BDTOPO_V3:zone_de_vegetation",
+      "fields": ["cleabs", "nature_de_l_objet", "nature_detaillee_de_l_objet"]
+    },
+    {
+      "key": "waterAreas",
+      "typeName": "BDTOPO_V3:surface_hydrographique",
+      "fields": ["cleabs", "nature_de_l_objet", "nom"]
+    },
+    {
+      "key": "waterways",
+      "typeName": "BDTOPO_V3:troncon_hydrographique",
+      "fields": ["cleabs", "nature_de_l_objet", "importance", "nom", "largeur"]
+    },
+    {
+      "key": "landmarks",
+      "typeName": "BDTOPO_V3:zone_d_activite_ou_d_interet",
+      "fields": ["cleabs", "nom", "nature_de_l_objet", "nature_detaillee_de_l_objet", "classe_de_l_objet"]
+    },
+    {
+      "key": "delegatedCommunes",
+      "typeName": "BDTOPO_V3:commune_associee_ou_deleguee",
+      "fields": ["cleabs", "nom"]
+    },
+    {
+      "key": "toponyms",
+      "typeName": "BDTOPO_V3:toponymie",
+      "fields": [
+        "cleabs",
+        "graphie_du_toponyme",
+        "nature_de_l_objet",
+        "nature_detaillee_de_l_objet",
+        "classe_de_l_objet"
+      ]
+    }
+  ],
+  "provenanceValues": ["measured", "estimated", "unknown", "absent"]
+}
