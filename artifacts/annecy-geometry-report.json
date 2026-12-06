@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T22:37:59.263Z",
+  "generatedAt": "2026-12-06T23:04:57.213Z",
   "status": "pass",
   "versions": {
     "manifestSchemaVersion": 2,
@@ -15,9 +15,9 @@
     "city": "c744845f9fe61d64449facb515cad09bd096fae2a40c7ed4a1e170fd9a2be821",
     "terrain": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
     "farTerrain": "9f8fced56580bae46e2a699e32c5564bc944dc2c0981a648bebc043a1e3f93f9",
-    "manifest": "908f3c1c1e7b26c49797cef5625bc03ae79cfe3b5e2c61367e91f50c582e2473",
-    "tiles": "1b77e9ca67f1c6d89bc3a4b63e96dd6d6a4a4ea4f1b594a62e3742b9350bfa86",
-    "generators": "f57afb7742729b8f409f634f86751abc27e5614639f68787cf06fc08d450998d",
+    "manifest": "36f2fcb9ea34d54a288c7db2847f0e1e28a9079265fcd974718489bae6550188",
+    "tiles": "26e7085448841492bde9df3215dc1adaf42e372ce6097be79a5c8d04e028f59e",
+    "generators": "530c9fb7bb6e08e9f6fe0466cc16c087f08eec51ab483c5ad141b9f8958096d9",
     "reporter": "73f0cf3a0a64bd7408a432c768d9493ee1549e801a6001691efe4cd73a8d3e89"
   },
   "metrics": {
@@ -96,8 +96,8 @@
     },
     "vegetationAreas": 3110,
     "osmTrees": 7447,
-    "vertices": 6647665,
-    "triangles": 3542586
+    "vertices": 6645961,
+    "triangles": 3542014
   },
   "checks": {
     "zeroAltitudes": {

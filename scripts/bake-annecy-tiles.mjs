@@ -477,39 +477,39 @@ export function buildRoadTiles(city, terrain, tiles) {
 
         const crossSection = (point, distance) => {
           const centerY = sampleHeight(terrain, point[0], point[1]);
-          const offsetY = (offset) => sampleHeight(terrain, point[0] + nx * offset, point[1] + nz * offset);
-          let leftY = offsetY(half);
-          let rightY = offsetY(-half);
-          if (leftY === null) leftY = centerY;
-          if (rightY === null) rightY = centerY;
           if (centerY === null) return null;
-          // Chaque bord du trottoir est échantillonné sous sa propre position,
-          // avec la même interpolation que le MNT rendu — jamais sous l'axe.
-          let leftSidewalkInner = offsetY(half) ?? centerY;
-          let leftSidewalkOuter = offsetY(half + sidewalkWidth) ?? centerY;
-          let rightSidewalkInner = offsetY(-half) ?? centerY;
-          let rightSidewalkOuter = offsetY(-half - sidewalkWidth) ?? centerY;
+          const offsetY = (offset) => sampleHeight(terrain, point[0] + nx * offset, point[1] + nz * offset);
           const fraction = totalLength > 0 ? distance / totalLength : 0;
           let base = centerY;
-          if (surfaceClass === 'bridge') {
-            base = deckStart + (deckEnd - deckStart) * fraction + BRIDGE_DECK_M;
-            leftY = base;
-            rightY = base;
-          } else if (surfaceClass === 'tunnel') {
-            // Tablier souterrain : pas de drapage sur le MNT latéral.
-            base = deckStart + (deckEnd - deckStart) * fraction;
-          } else if (surfaceClass === 'upper-level') {
-            base = centerY + UPPER_LEVEL_M;
-            leftY = base;
-            rightY = base;
-          }
-          // Les tabliers de pont, niveaux supérieurs et tunnels ne sont pas drapés.
+          if (surfaceClass === 'bridge') base = deckStart + (deckEnd - deckStart) * fraction + BRIDGE_DECK_M;
+          else if (surfaceClass === 'tunnel') base = deckStart + (deckEnd - deckStart) * fraction;
+          else if (surfaceClass === 'upper-level') base = centerY + UPPER_LEVEL_M;
+
+          // Les tabliers ne sont pas drapés : leurs bords suivent le deck.
           if (surfaceClass !== 'ground') {
-            leftSidewalkInner = base;
-            leftSidewalkOuter = base;
-            rightSidewalkInner = base;
-            rightSidewalkOuter = base;
+            const deck = {
+              leftSidewalkInner: base,
+              leftSidewalkOuter: base,
+              rightSidewalkInner: base,
+              rightSidewalkOuter: base,
+            };
+            return { centerY, leftY: base, rightY: base, base, ...deck, rawSidewalk: null };
           }
+
+          // Chaque bord est échantillonné sous sa propre position. Une absence
+          // est refusée, jamais remplacée par l'altitude de l'axe.
+          const leftY = offsetY(half);
+          const rightY = offsetY(-half);
+          const leftSidewalkInner = offsetY(half);
+          const leftSidewalkOuter = offsetY(half + sidewalkWidth);
+          const rightSidewalkInner = offsetY(-half);
+          const rightSidewalkOuter = offsetY(-half - sidewalkWidth);
+          if (
+            [leftY, rightY, leftSidewalkInner, leftSidewalkOuter, rightSidewalkInner, rightSidewalkOuter].some(
+              (value) => value === null,
+            )
+          )
+            return null;
           return {
             centerY,
             leftY,
@@ -519,15 +519,7 @@ export function buildRoadTiles(city, terrain, tiles) {
             leftSidewalkOuter,
             rightSidewalkInner,
             rightSidewalkOuter,
-            rawSidewalk:
-              surfaceClass === 'ground'
-                ? {
-                    leftSidewalkInner: offsetY(half) ?? centerY,
-                    leftSidewalkOuter: offsetY(half + sidewalkWidth) ?? centerY,
-                    rightSidewalkInner: offsetY(-half) ?? centerY,
-                    rightSidewalkOuter: offsetY(-half - sidewalkWidth) ?? centerY,
-                  }
-                : null,
+            rawSidewalk: { leftSidewalkInner, leftSidewalkOuter, rightSidewalkInner, rightSidewalkOuter },
           };
         };
         let nextPierAt = 40;
@@ -1532,7 +1524,7 @@ function encodeMesh(mesh, metadata, colors = null) {
   const colorBytes = colors ? Buffer.from(new Float32Array(colors).buffer) : Buffer.alloc(0);
   const header = Buffer.from(
     JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: SCHEMA_VERSION,
       vertexCount: positions.length / 3,
       indexCount: indices.length,
       colorCount: colorBytes.length / 12,
@@ -1608,6 +1600,7 @@ export async function validateBakeOutputs() {
   const { dataDir, sourceHashes, fingerprint, context } = await bakeContext();
   const manifest = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-tiles/manifest.json'), 'utf8'));
   const assets = [
+    ...(manifest.gradingFile ? [manifest.gradingFile] : []),
     ...Object.values(manifest.overviewFiles ?? {}),
     ...(manifest.tiles ?? []).flatMap((tile) => Object.values(tile.files ?? {})),
   ];
@@ -1674,6 +1667,7 @@ export function isManifestReusable(current, context) {
   return Boolean(
     current?.schemaVersion === SCHEMA_VERSION &&
     current.bakeVersion === BAKE_VERSION &&
+    current.gradingFile === 'grading.json' &&
     current.generatorFingerprint === context.generatorFingerprint &&
     current.city?.insee === context.cityInsee &&
     current.citySnapshotRetrievedAt === context.citySnapshotRetrievedAt &&
@@ -1750,6 +1744,7 @@ async function run() {
       const requiredOverview = ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways'];
       const overviewComplete = requiredOverview.every((kind) => typeof current.overviewFiles?.[kind] === 'string');
       const assets = [
+        ...(current.gradingFile ? [current.gradingFile] : []),
         ...Object.values(current.overviewFiles ?? {}),
         ...(current.tiles ?? []).flatMap((tile) => Object.values(tile.files ?? {})),
       ];
@@ -1794,6 +1789,11 @@ async function run() {
     bakeVersion: BAKE_VERSION,
     sourceHash: sourceHashes.terrain,
     source: 'public/data/annecy-terrain.bin (MNT source non modifié)',
+    lake: {
+      levelM: LAKE_LEVEL_M,
+      provenance: 'niveau documenté dans docs/audit/audit-exterieur-2026-12-06.md §1',
+      verticalDatum: 'altitudes absolues du MNT VVTERRA1 (EPSG:2154 local)',
+    },
     roads: roadStats.roadSegments,
     buildings: buildingStats.buildingParts,
     description:
@@ -1829,6 +1829,11 @@ async function run() {
     terrainSnapshotRequestedAt: terrain.header.source?.requestedAt ?? null,
     overviewStepM: 50,
     gradingFile: 'grading.json',
+    lake: {
+      levelM: LAKE_LEVEL_M,
+      provenance: 'docs/audit/audit-exterieur-2026-12-06.md §1',
+      verticalDatum: 'altitudes absolues du MNT VVTERRA1',
+    },
     overviewFiles,
     assetSizes,
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',

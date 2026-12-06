@@ -88,7 +88,7 @@ test('les carrefours en T produisent des triangles de raccord sans doublon', () 
           geometry: {
             type: 'LineString',
             coordinates: [
-              [0, 0],
+              [0, -80],
               [0, 80],
             ],
           },
@@ -104,7 +104,7 @@ test('les carrefours en T produisent des triangles de raccord sans doublon', () 
     const mesh = tile.roads;
     for (let i = 0; i < mesh.indices.length; i += 3) {
       const ids = mesh.indices.slice(i, i + 3);
-      const points = ids.map((id) => [0, 1, 2].map((axis) => mesh.positions[id * 3 + axis].toFixed(3)).join(','));
+      const points = ids.map((id: number) => [0, 1, 2].map((axis) => mesh.positions[id * 3 + axis].toFixed(3)).join(','));
       const key = points.sort().join('|');
       assert.ok(!keys.has(key), 'triangle dupliqué');
       keys.add(key);
@@ -164,6 +164,57 @@ test('les rives du lac ont un habillage vertical à 447 m', () => {
     if (xz < 1e-6 && Math.max(...ys) - Math.min(...ys) > 0.1) vertical++;
   }
   assert.ok(vertical > 0, 'des faces verticales de rive existent');
+  assert.ok(
+    [...mesh.positions].some((value, index) => index % 3 === 1 && Math.abs(value - 447) < 1e-3),
+    'la surface du lac reste au niveau documenté de 447 m',
+  );
+});
+
+test('la cour intérieure reste ouverte dans le toit', () => {
+  const terrain = terrainSlope();
+  const city = {
+    features: {
+      buildings: [
+        {
+          id: 'courtyard',
+          groundElevationM: 100,
+          roofElevationM: 106,
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [-50, -50],
+                [50, -50],
+                [50, 50],
+                [-50, 50],
+                [-50, -50],
+              ],
+              [
+                [-10, -10],
+                [10, -10],
+                [10, 10],
+                [-10, 10],
+                [-10, -10],
+              ],
+            ],
+          },
+        },
+      ],
+    },
+  };
+  const tiles = new Map();
+  buildBuildingTiles(city, terrain, tiles);
+  const mesh = [...tiles.values()][0].buildings;
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const p = mesh.indices.slice(i, i + 3).map((id: number) => mesh.positions.slice(id * 3, id * 3 + 3));
+    const ab = [p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]];
+    const ac = [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]];
+    const ny = ab[2] * ac[0] - ab[0] * ac[2];
+    if (ny <= 1e-3) continue;
+    const cx = p.reduce((sum: number, point: number[]) => sum + point[0], 0) / 3;
+    const cz = p.reduce((sum: number, point: number[]) => sum + point[2], 0) / 3;
+    assert.ok(Math.abs(cx) > 10 || Math.abs(cz) > 10, 'aucun triangle de toit dans la cour');
+  }
 });
 
 test('le MNT source reste intact et le terrassement est versionné', () => {

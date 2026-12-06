@@ -33,6 +33,7 @@ function manifest() {
     terrainStepM: context.terrainStepM,
     frame: { originLambert93: context.originLambert93 },
     sourceHashes: context.sourceHashes,
+    gradingFile: 'grading.json',
     tiles: [{ id: '0_0' }],
     quality: { tileCount: 1, roadTriangles: 2, buildingTriangles: 4 },
   };
