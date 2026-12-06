@@ -1,3 +1,10 @@
+export interface TreeDiagnostics {
+  osmOutside: number;
+  generatedOutside: number;
+  quotaRejected: number;
+  duplicates: number;
+}
+
 /** Budget déterministe des arbres générés : 90 par tuile de 500 m et par nature. */
 export const TREE_BUCKET_QUOTA = 90;
 

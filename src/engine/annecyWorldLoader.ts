@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FAR_PLANE_M } from './annecyCoverage.mjs';
 import { createAltitudeSampler, placeObject } from './altitude';
 import { buildFarRelief, type FarReliefBuild } from './farRelief';
-import { allowGeneratedTree, TREE_BUCKET_QUOTA } from './treeBudget';
+import { allowGeneratedTree, type TreeDiagnostics } from './treeBudget';
 import { createSoftShadowTexture, createBuildingFacadeTexture } from './skyDome';
 import {
   buildPedestrianNetwork,
@@ -1101,7 +1101,7 @@ function treeMeshes(
 ): {
   spots: TreeSpot[];
   meshes: TreeMeshes;
-  diagnostics: { osmOutside: number; generatedOutside: number; quotaRejected: number; duplicates: number };
+  diagnostics: TreeDiagnostics;
   dispose: () => void;
 } {
   const boundary = polygonRings(city.boundary);
@@ -1137,7 +1137,7 @@ function treeMeshes(
       diagnostics.quotaRejected++;
       return;
     }
-    const key = `${Math.round(x / 3)}:${Math.round(z / 3)}`;
+    const key = mappedPoint ? `osm:${x.toFixed(3)}:${z.toFixed(3)}` : `${Math.round(x / 3)}:${Math.round(z / 3)}`;
     if (occupied.has(key)) {
       diagnostics.duplicates++;
       return;

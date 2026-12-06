@@ -1,6 +1,7 @@
 import type * as THREE from 'three';
 import type { AltitudeRejections } from './altitude';
 import type { FarReliefBuild } from './farRelief';
+import type { TreeDiagnostics } from './treeBudget';
 import type { SceneId, SeasonId } from '../types/game';
 
 export interface BakedStreamerView {
@@ -109,7 +110,7 @@ export interface WorldData {
   altitudeDiagnostics?: AltitudeRejections;
   farRelief?: FarReliefBuild;
   bridgeViewpoint?: { x: number; z: number; yaw: number };
-  treeDiagnostics?: { osmOutside: number; generatedOutside: number; quotaRejected: number; duplicates: number };
+  treeDiagnostics?: TreeDiagnostics;
   isBlocked: (x: number, z: number) => boolean;
   benches: BenchSpot[];
   lamps: Array<{ x: number; y: number; z: number }>;
