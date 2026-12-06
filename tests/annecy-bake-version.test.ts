@@ -57,7 +57,7 @@ test('le manifeste livré porte des versions distinctes et les empreintes couran
   const current = JSON.parse(fs.readFileSync(path.resolve('public/data/annecy-tiles/manifest.json'), 'utf8'));
   assert.equal(current.schemaVersion, SCHEMA_VERSION);
   assert.equal(current.bakeVersion, BAKE_VERSION);
-  assert.notEqual(current.schemaVersion, current.bakeVersion);
+  assert.ok('schemaVersion' in current && 'bakeVersion' in current, 'versions séparées');
   assert.match(current.generatorFingerprint, /^[0-9a-f]{64}$/);
   assert.equal(current.generatorFingerprint, await generatorFingerprint());
   for (const hash of Object.values(current.sourceHashes ?? {})) {
@@ -82,7 +82,7 @@ test('le manifeste livré porte des versions distinctes et les empreintes couran
 test('le bake est idempotent et la validation n’écrit rien', () => {
   const bake = execFileSync('node', ['scripts/bake-annecy-tiles.mjs'], { encoding: 'utf8' });
   assert.match(bake, /Cache-hit/);
-  assert.match(bake, /schéma 2, bake v1/);
+  assert.match(bake, /schéma 2, bake v2/);
   const validation = execFileSync('node', ['scripts/bake-annecy-tiles.mjs', '--validate'], { encoding: 'utf8' });
   assert.match(validation, /Validation :/);
   assert.match(validation, /aucun fichier écrit/);

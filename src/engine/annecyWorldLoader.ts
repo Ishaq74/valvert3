@@ -107,10 +107,11 @@ interface Terrain {
   heights: Float32Array;
 }
 interface Mesh {
-  header: { vertexCount: number; indexCount: number; kind: string };
+  header: { vertexCount: number; indexCount: number; kind: string; colorCount?: number };
   positions: Float32Array;
   normals: Float32Array;
   indices: Uint32Array;
+  colors?: Float32Array;
 }
 interface Tile {
   id: string;
@@ -396,31 +397,48 @@ async function meshPayload(file: string): Promise<Mesh> {
     end = 12 + headerSize;
   const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, end))) as Mesh['header'];
   const n = header.vertexCount,
-    m = header.indexCount;
-  if (!Number.isInteger(n) || n < 0 || !Number.isInteger(m) || m < 0 || end + n * 24 + m * 4 !== buffer.byteLength)
+    m = header.indexCount,
+    colorCount = header.colorCount ?? 0;
+  if (
+    !Number.isInteger(n) ||
+    n < 0 ||
+    !Number.isInteger(m) ||
+    m < 0 ||
+    (colorCount !== 0 && colorCount !== n) ||
+    end + n * 24 + colorCount * 12 + m * 4 !== buffer.byteLength
+  )
     throw new Error(`Mesh tronqué ${file}.`);
   const positions = new Float32Array(n * 3),
     normals = new Float32Array(n * 3),
-    indices = new Uint32Array(m);
+    indices = new Uint32Array(m),
+    colors = colorCount ? new Float32Array(colorCount * 3) : undefined;
   const ns = end + n * 12,
-    is = ns + n * 12;
+    cs = ns + n * 12,
+    is = cs + colorCount * 12;
   for (let i = 0; i < n * 3; i++) {
     positions[i] = view.getFloat32(end + i * 4, true);
     normals[i] = view.getFloat32(ns + i * 4, true);
     if (!Number.isFinite(positions[i]) || !Number.isFinite(normals[i]))
       throw new Error(`Sommet invalide dans ${file}.`);
   }
+  if (colors) {
+    for (let i = 0; i < colors.length; i++) {
+      colors[i] = view.getFloat32(cs + i * 4, true);
+      if (!Number.isFinite(colors[i])) throw new Error(`Couleur invalide dans ${file}.`);
+    }
+  }
   for (let i = 0; i < m; i++) {
     indices[i] = view.getUint32(is + i * 4, true);
     if (indices[i] >= n) throw new Error(`Indice invalide dans ${file}.`);
   }
-  return { header, positions, normals, indices };
+  return { header, positions, normals, indices, colors };
 }
 function asGeometry(payload: Mesh): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(payload.positions, 3));
   if (payload.normals.length) geometry.setAttribute('normal', new THREE.BufferAttribute(payload.normals, 3));
   if (payload.indices.length) geometry.setIndex(new THREE.BufferAttribute(payload.indices, 1));
+  if (payload.colors?.length) geometry.setAttribute('color', new THREE.BufferAttribute(payload.colors, 3));
   if (!geometry.getAttribute('normal') && payload.indices.length) geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
@@ -453,207 +471,11 @@ function createGrainTexture(): THREE.CanvasTexture {
   return t;
 }
 
-type TerrainColorKey = 'grass' | 'forest' | 'meadow' | 'park' | 'rock' | 'shore' | 'water' | 'urban';
-const TERRAIN_COLORS: Record<TerrainColorKey, THREE.Color> = {
-  grass: new THREE.Color(0x8fa070),
-  forest: new THREE.Color(0x5d7e51),
-  meadow: new THREE.Color(0x86a064),
-  park: new THREE.Color(0x70955b),
-  rock: new THREE.Color(0x9d9788),
-  shore: new THREE.Color(0x93a79a),
-  water: new THREE.Color(0x4d7d8d),
-  urban: new THREE.Color(0xa8a49a),
-};
-const COLOR_BUCKET = 128;
-const WATER_REACH = 26;
-const URBAN_REACH = 22;
-const NO_REGIONS: ColorRegion[] = [];
-
-interface ColorRegion {
-  /** Polygones → anneaux → points : un trou reste un anneau distinct, jamais un point aplati. */
-  rings: CityPoint[][][];
-  paths: CityPoint[][];
-  bounds: [number, number, number, number];
-  key: TerrainColorKey;
-}
-interface TerrainColorIndex {
-  /** Lignes de cours d'eau effectivement indexées, sans aplatissement. */
-  readonly waterwayPaths: number;
-  write: (x: number, z: number, normalY: number, out: Float32Array, offset: number) => void;
-}
-
-function regionBounds(points: CityPoint[][], margin: number): [number, number, number, number] | null {
-  let minX = Infinity,
-    minZ = Infinity,
-    maxX = -Infinity,
-    maxZ = -Infinity;
-  for (const line of points)
-    for (const p of line) {
-      if (p[0] < minX) minX = p[0];
-      if (p[0] > maxX) maxX = p[0];
-      if (p[1] < minZ) minZ = p[1];
-      if (p[1] > maxZ) maxZ = p[1];
-    }
-  return Number.isFinite(minX) ? [minX - margin, minZ - margin, maxX + margin, maxZ + margin] : null;
-}
-function regionContains(region: ColorRegion, point: CityPoint): boolean {
-  return region.rings.some((polygon) => containsPolygon(point, polygon));
-}
-function regionDistance(region: ColorRegion, point: CityPoint): number {
-  if (regionContains(region, point)) return 0;
-  let best = Infinity;
-  for (const polygon of region.rings) {
-    if (polygon[0]) best = Math.min(best, nearestPointOnRing(point, polygon[0]).distance);
-  }
-  for (const path of region.paths)
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1],
-        b = path[i];
-      const dx = b[0] - a[0],
-        dz = b[1] - a[1],
-        lengthSq = dx * dx + dz * dz;
-      const t =
-        lengthSq > 1e-8 ? THREE.MathUtils.clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / lengthSq, 0, 1) : 0;
-      best = Math.min(best, Math.hypot(a[0] + dx * t - point[0], a[1] + dz * t - point[1]));
-    }
-  return best;
-}
-
-/**
- * Index spatial unique (128 m) sur les polyégones IGN : on ne teste que les
- * quelques régions de la cellule courante, jamais les 3 110 surfaces de végétation
- * ni les 30 245 emprises pour chaque sommet de tuile 10 m.
- */
-export function createTerrainColorIndex(city: City): TerrainColorIndex {
-  const vegetation = new Map<string, ColorRegion[]>();
-  const hydrology = new Map<string, ColorRegion[]>();
-  const urban = new Map<string, ColorRegion[]>();
-  const insert = (map: Map<string, ColorRegion[]>, region: ColorRegion) => {
-    const [minX, minZ, maxX, maxZ] = region.bounds;
-    for (let cz = Math.floor(minZ / COLOR_BUCKET); cz <= Math.floor(maxZ / COLOR_BUCKET); cz++) {
-      for (let cx = Math.floor(minX / COLOR_BUCKET); cx <= Math.floor(maxX / COLOR_BUCKET); cx++) {
-        const key = `${cx}:${cz}`;
-        const bucket = map.get(key);
-        if (bucket) bucket.push(region);
-        else map.set(key, [region]);
-      }
-    }
-  };
-  const buildColorRegion = (
-    rings: CityPoint[][][],
-    paths: CityPoint[][],
-    margin: number,
-    key: TerrainColorKey,
-  ): ColorRegion | null => {
-    const bounds = regionBounds([...rings.flatMap((polygon) => polygon), ...paths], margin);
-    return bounds ? { rings, paths, bounds, key } : null;
-  };
-
-  for (const feature of city.features.vegetation) {
-    const nature = feature.nature ?? '';
-    const key: TerrainColorKey = /forêt|bois|bosquet/i.test(nature)
-      ? 'forest'
-      : /parc|jardin|verger|espace vert/i.test(nature)
-        ? 'park'
-        : 'meadow';
-    const item = buildColorRegion(polygonRings(feature.geometry), [], 0, key);
-    if (item) insert(vegetation, item);
-  }
-  for (const feature of city.features.waterAreas) {
-    const item = buildColorRegion(polygonRings(feature.geometry), [], WATER_REACH, 'water');
-    if (item) insert(hydrology, item);
-  }
-  let waterwayPaths = 0;
-  for (const feature of city.features.waterways) {
-    const paths = linePaths(feature.geometry);
-    if (!paths.length) continue;
-    const item = buildColorRegion([], paths, WATER_REACH, 'water');
-    if (!item) continue;
-    insert(hydrology, item);
-    waterwayPaths += paths.length;
-  }
-  for (const feature of city.features.buildings) {
-    const item = buildColorRegion(polygonRings(feature.geometry), [], URBAN_REACH, 'urban');
-    if (item) insert(urban, item);
-  }
-
-  const lookup = (map: Map<string, ColorRegion[]>, x: number, z: number): ColorRegion[] =>
-    map.get(`${Math.floor(x / COLOR_BUCKET)}:${Math.floor(z / COLOR_BUCKET)}`) ?? NO_REGIONS;
-  return {
-    waterwayPaths,
-    write(x, z, normalY, out, offset) {
-      const point: CityPoint = [x, z];
-      const inBounds = (item: ColorRegion) => {
-        const [minX, minZ, maxX, maxZ] = item.bounds;
-        return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
-      };
-      let base = TERRAIN_COLORS.grass;
-      for (const item of lookup(vegetation, x, z)) {
-        if (!inBounds(item) || !regionContains(item, point)) continue;
-        base = TERRAIN_COLORS[item.key];
-        break;
-      }
-      let r = base.r,
-        g = base.g,
-        b = base.b;
-      const slope = Math.acos(THREE.MathUtils.clamp(normalY, 0, 1)) * (180 / Math.PI);
-      if (slope > 35) {
-        const t = Math.min(1, (slope - 35) / 20),
-          rock = TERRAIN_COLORS.rock;
-        r += (rock.r - r) * t;
-        g += (rock.g - g) * t;
-        b += (rock.b - b) * t;
-      }
-      for (const item of lookup(urban, x, z)) {
-        if (!inBounds(item)) continue;
-        const d = regionDistance(item, point);
-        if (d >= URBAN_REACH) continue;
-        const t = d === 0 ? 0.85 : 0.85 * (1 - d / URBAN_REACH),
-          c = TERRAIN_COLORS.urban;
-        r += (c.r - r) * t;
-        g += (c.g - g) * t;
-        b += (c.b - b) * t;
-      }
-      for (const item of lookup(hydrology, x, z)) {
-        if (!inBounds(item)) continue;
-        const d = regionDistance(item, point);
-        if (d === 0) {
-          const c = TERRAIN_COLORS.water;
-          r = c.r;
-          g = c.g;
-          b = c.b;
-          break;
-        }
-        if (d >= WATER_REACH) continue;
-        const t = 0.9 * (1 - d / WATER_REACH),
-          c = TERRAIN_COLORS.shore;
-        r += (c.r - r) * t;
-        g += (c.g - g) * t;
-        b += (c.b - b) * t;
-      }
-      out[offset] = r;
-      out[offset + 1] = g;
-      out[offset + 2] = b;
-    },
-  };
-}
-
-function applyTerrainColors(geometry: THREE.BufferGeometry, index: TerrainColorIndex): void {
-  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
-  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
-  if (!pos) return;
-  const colors = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    index.write(pos.getX(i), pos.getZ(i), nor ? nor.getY(i) : 1, colors, i * 3);
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-}
-
 /**
  * Les tuiles cuites ne contiennent que positions + normales (pas d'UV). On génère
  * ici des UV monde (planaires) + couleurs de sommet pour pouvoir texturer sans coût GPU notable.
  */
-function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string, colorIndex?: TerrainColorIndex): void {
+function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string): void {
   const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
   const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
   if (!pos) return;
@@ -666,7 +488,6 @@ function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string, colo
       uv[i * 2 + 1] = pos.getZ(i) * k;
     }
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    if (kind === 'terrain' && colorIndex) applyTerrainColors(geometry, colorIndex);
     return;
   }
   const BAY = 2.2 * 4,
@@ -914,7 +735,6 @@ class AnnecyTileStreamer implements BakedStreamerView {
   constructor(
     private tiles: Tile[],
     private materials: Record<string, THREE.Material>,
-    private colorIndex: TerrainColorIndex,
     private onTileChange?: (tile: Tile, loaded: boolean) => void,
   ) {
     this.byId = new Map(tiles.map((tile) => [tile.id, tile]));
@@ -974,7 +794,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
         if (!file || !this.materials[kind]) continue;
         const payload = await meshPayload(file),
           geometry = asGeometry(payload);
-        decorateTileGeometry(geometry, kind, this.colorIndex);
+        decorateTileGeometry(geometry, kind);
         group.add(new THREE.Mesh(geometry, this.materials[kind]));
       }
       if (this.disposed || generation !== this.generation) {
@@ -1530,7 +1350,6 @@ export async function loadAnnecyWorld(
   // Une seule surface pour les objets, la physique et la narration : le MNT
   // communal. Une absence reste `null` et l'objet est refusé, jamais mis à Y=0.
   const { heightAt, rejections } = createAltitudeSampler(terrain);
-  const colorIndex = createTerrainColorIndex(city);
   const collision = createCityCollisionIndex(city, 100);
   const treeCollisionBuckets = new Map<string, TreeSpot[]>();
   const treeCellSize = 8;
@@ -1721,7 +1540,6 @@ export async function loadAnnecyWorld(
     if (!file || kind === 'vegetation') continue;
     await report(`Chargement du maillage global : ${kind} (${file})…`);
     const geometry = asGeometry(await meshPayload(file));
-    if (kind === 'terrain') applyTerrainColors(geometry, colorIndex);
     const object =
       kind === 'terrain' || kind === 'water'
         ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
@@ -1737,9 +1555,7 @@ export async function loadAnnecyWorld(
     exteriorGroup.add(object);
   }
   await report(`Préparation des ${manifest.tiles.length.toLocaleString('fr-FR')} tuiles 3D détaillées…`);
-  const streamer = new AnnecyTileStreamer(manifest.tiles, materials, colorIndex, (tile, loaded) =>
-    tileMask.set(tile, loaded),
-  );
+  const streamer = new AnnecyTileStreamer(manifest.tiles, materials, (tile, loaded) => tileMask.set(tile, loaded));
   exteriorGroup.add(streamer.group);
   let farRelief: FarReliefBuild | null = null;
   if (farTerrain) {

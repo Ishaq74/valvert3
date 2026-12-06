@@ -14,12 +14,18 @@ import crypto from 'node:crypto';
 import { ShapeUtils, Vector2 } from 'three';
 import { pathToFileURL } from 'node:url';
 import { COVERAGE_SUMMITS, DEFERRED_SUMMITS, FAR_PLANE_M } from '../src/engine/annecyCoverage.mjs';
+import { createTerrainColorIndex } from '../src/engine/terrainColors.mjs';
 
 /** Structure des fichiers générés ; indépendante de la logique de production. */
 export const SCHEMA_VERSION = 2;
 /** Logique de production : à incrémenter quand le rendu des tuiles change. */
-export const BAKE_VERSION = 1;
-const GENERATOR_FILES = ['scripts/bake-annecy-tiles.mjs', 'src/engine/altitude.ts', 'src/engine/annecyCoverage.mjs'];
+export const BAKE_VERSION = 2;
+const GENERATOR_FILES = [
+  'scripts/bake-annecy-tiles.mjs',
+  'src/engine/altitude.ts',
+  'src/engine/annecyCoverage.mjs',
+  'src/engine/terrainColors.mjs',
+];
 
 const TILE_SIZE_M = 500;
 const MAGIC = 'VVTILE01';
@@ -1408,15 +1414,17 @@ export function buildBuildingTiles(city, terrain, tiles) {
   return statistics;
 }
 
-function encodeMesh(mesh, metadata) {
+function encodeMesh(mesh, metadata, colors = null) {
   const positions = new Float32Array(mesh.positions);
   const normals = new Float32Array(mesh.normals);
   const indices = new Uint32Array(mesh.indices);
+  const colorBytes = colors ? Buffer.from(new Float32Array(colors).buffer) : Buffer.alloc(0);
   const header = Buffer.from(
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       vertexCount: positions.length / 3,
       indexCount: indices.length,
+      colorCount: colorBytes.length / 12,
       ...metadata,
     }),
     'utf8',
@@ -1424,7 +1432,9 @@ function encodeMesh(mesh, metadata) {
   const positionBytes = Buffer.from(positions.buffer);
   const normalBytes = Buffer.from(normals.buffer);
   const indexBytes = Buffer.from(indices.buffer);
-  const output = Buffer.alloc(8 + 4 + header.length + positionBytes.length + normalBytes.length + indexBytes.length);
+  const output = Buffer.alloc(
+    8 + 4 + header.length + positionBytes.length + normalBytes.length + colorBytes.length + indexBytes.length,
+  );
   output.write(MAGIC, 0, 'ascii');
   output.writeUInt32LE(header.length, 8);
   let offset = 12;
@@ -1434,6 +1444,8 @@ function encodeMesh(mesh, metadata) {
   offset += positionBytes.length;
   normalBytes.copy(output, offset);
   offset += normalBytes.length;
+  colorBytes.copy(output, offset);
+  offset += colorBytes.length;
   indexBytes.copy(output, offset);
   return output;
 }
@@ -1606,6 +1618,14 @@ function alignGroundSidewalks(tiles, terrain) {
   return adjusted;
 }
 
+function terrainVertexColors(mesh, colorIndex) {
+  const colors = new Float32Array(mesh.positions.length);
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    colorIndex.write(mesh.positions[i], mesh.positions[i + 2], mesh.normals[i + 1] ?? 1, colors, i);
+  }
+  return colors;
+}
+
 async function run() {
   const { dataDir, city, terrain, sourceHashes, fingerprint, context } = await bakeContext();
   const outputDir = path.join(dataDir, 'annecy-tiles');
@@ -1659,13 +1679,15 @@ async function run() {
   const roadStats = buildRoadTiles(city, terrain, tiles);
   const buildingStats = buildBuildingTiles(city, terrain, tiles);
   const overviewMeshes = buildOverviewMeshes(city, terrain, 50);
+  const colorIndex = createTerrainColorIndex(city);
   const overviewFiles = {};
   const assetSizes = {};
   for (const kind of ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways']) {
     const mesh = overviewMeshes[kind];
     if (!mesh.indices.length) continue;
     const file = `${kind}-overview.bin`;
-    const bytes = encodeMesh(mesh, { kind: `${kind}-overview`, overviewStepM: kind === 'terrain' ? 50 : null });
+    const colors = kind === 'terrain' ? terrainVertexColors(mesh, colorIndex) : null;
+    const bytes = encodeMesh(mesh, { kind: `${kind}-overview`, overviewStepM: kind === 'terrain' ? 50 : null }, colors);
     await fs.writeFile(path.join(outputDir, file), bytes);
     overviewFiles[kind] = file;
     assetSizes[file] = bytes.length;
@@ -1706,13 +1728,18 @@ async function run() {
       const mesh = tile[kind];
       if (!mesh.indices.length) continue;
       const file = `${kind}-${key}.bin`;
-      const bytes = encodeMesh(mesh, {
-        kind,
-        tile: { x: tile.x, z: tile.z },
-        tileSizeM: TILE_SIZE_M,
-        ...(kind === 'sidewalks' ? { groundVertices: tile.groundSidewalkVertices } : {}),
-        ...(kind === 'roads' ? { groundVertices: tile.groundRoadVertices, railVertices: tile.railVertices } : {}),
-      });
+      const colors = kind === 'terrain' ? terrainVertexColors(mesh, colorIndex) : null;
+      const bytes = encodeMesh(
+        mesh,
+        {
+          kind,
+          tile: { x: tile.x, z: tile.z },
+          tileSizeM: TILE_SIZE_M,
+          ...(kind === 'sidewalks' ? { groundVertices: tile.groundSidewalkVertices } : {}),
+          ...(kind === 'roads' ? { groundVertices: tile.groundRoadVertices, railVertices: tile.railVertices } : {}),
+        },
+        colors,
+      );
       await fs.writeFile(path.join(outputDir, file), bytes);
       assetSizes[file] = bytes.length;
       files[kind] = file;

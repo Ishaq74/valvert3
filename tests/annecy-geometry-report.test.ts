@@ -31,7 +31,7 @@ test('le rapport géométrique livré est complet et au vert', () => {
   assert.ok(report.metrics.railingTriangles > 0, 'des parapets sont rendus');
   assert.ok(report.metrics.tunnelPortalFrames > 0, 'des portails de tunnel sont rendus');
   assert.ok(report.metrics.rejectedRoofs >= 0 && report.metrics.flatRoofs > 0);
-  assert.equal(report.versions.tileSchemaVersion, 1);
+  assert.equal(report.versions.tileSchemaVersion, 2);
   for (const hash of Object.values(report.hashes)) {
     assert.match(String(hash), /^[0-9a-f]{64}$/);
   }

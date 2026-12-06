@@ -12,7 +12,7 @@ import {
   rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
 import { buildBuildingTiles, buildOverviewMeshes, buildRoadTiles } from '../scripts/bake-annecy-tiles.mjs';
-import { createTerrainColorIndex } from '../src/engine/annecyWorldLoader';
+import { createTerrainColorIndex } from '../src/engine/terrainColors.mjs';
 import {
   buildPedestrianNetwork,
   containsPolygon,
