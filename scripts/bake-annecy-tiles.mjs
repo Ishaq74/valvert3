@@ -423,11 +423,13 @@ export function buildRoadTiles(city, terrain, tiles) {
     tunnelPortals: 0,
     upperLevelSegments: 0,
     railingSegments: 0,
+    junctionSegments: 0,
     bridgePiers: 0,
     deckEdgeTriangles: 0,
     tunnelPortalFrames: 0,
   };
 
+  const roadLines = [];
   for (const road of city.features.roads ?? []) {
     const width = roadWidth(road);
     const suppliedWidth = Number(road.widthM);
@@ -439,6 +441,7 @@ export function buildRoadTiles(city, terrain, tiles) {
 
     for (const line of linePaths(road.geometry)) {
       if (line.length < 2) continue;
+      roadLines.push({ width, line });
       const lengths = [];
       let totalLength = 0;
       for (let i = 1; i < line.length; i++) {
@@ -704,6 +707,50 @@ export function buildRoadTiles(city, terrain, tiles) {
       }
     }
   }
+  // Les axes se croisent entre sections : un patch au carrefour évite le trou
+  // entre deux bandes de chaussée, sans toucher au MNT source.
+  const junctionKeys = new Set();
+  for (let i = 0; i < roadLines.length; i++) {
+    for (let j = i + 1; j < roadLines.length; j++) {
+      const first = roadLines[i],
+        second = roadLines[j];
+      for (let a = 1; a < first.line.length; a++) {
+        for (let b = 1; b < second.line.length; b++) {
+          const point = segmentIntersection(first.line[a - 1], first.line[a], second.line[b - 1], second.line[b]);
+          if (!point) continue;
+          const key = `${Math.round(point[0] * 100)}:${Math.round(point[1] * 100)}`;
+          if (junctionKeys.has(key)) continue;
+          junctionKeys.add(key);
+          const ground = sampleHeight(terrain, point[0], point[1]);
+          if (ground === null) continue;
+          const half = Math.max(first.width, second.width) / 2;
+          const y = ground + ROAD_LIFT_M;
+          const [tx, tz] = tileFor(point[0], point[1]);
+          const tile = createTile(tiles, tx, tz);
+          addRoofTriangle(
+            tile.roads,
+            [point[0] - half, point[1] - half],
+            [point[0] + half, point[1] - half],
+            [point[0] - half, point[1] + half],
+            y,
+            y,
+            y,
+          );
+          addRoofTriangle(
+            tile.roads,
+            [point[0] + half, point[1] - half],
+            [point[0] + half, point[1] + half],
+            [point[0] - half, point[1] + half],
+            y,
+            y,
+            y,
+          );
+          statistics.junctionSegments++;
+        }
+      }
+    }
+  }
+
   statistics.groundSidewalkVerticesAligned = alignGroundSidewalks(tiles, terrain);
   return statistics;
 }
@@ -749,6 +796,13 @@ function buildingHeightForOverview(building) {
  */
 export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
   const boundaryRings = polygonRings(city.boundary).map((polygon) => polygon.map(openRing));
+  const boundaryPoints = boundaryRings.flat(2);
+  const communeBounds = {
+    minX: Math.min(...boundaryPoints.map((point) => point[0])),
+    maxX: Math.max(...boundaryPoints.map((point) => point[0])),
+    minZ: Math.min(...boundaryPoints.map((point) => point[1])),
+    maxZ: Math.max(...boundaryPoints.map((point) => point[1])),
+  };
   const grid = terrain.header.grid;
   const stride = Math.max(1, Math.round(overviewStepM / grid.stepM));
   const columns = [];
@@ -943,6 +997,34 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
           const b = allPoints[face[1]];
           const c = allPoints[face[2]];
           if (a && b && c) pushSurfaceTriangle(mesh, a, b, c, flatLevel, lift);
+        }
+        if (flatLevel !== null) {
+          // Rive du lac : habillage vertical entre le niveau documenté (447 m)
+          // et le MNT, sans trou ni flottaison au bord.
+          for (let i = 0; i < outer.length; i++) {
+            const a = outer[i],
+              b = outer[(i + 1) % outer.length];
+            const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+            if (!insideCommune(mid, boundaryRings)) continue;
+            const groundA = sampleHeight(terrain, a[0], a[1]);
+            const groundB = sampleHeight(terrain, b[0], b[1]);
+            if (groundA === null || groundB === null) continue;
+            const dx = b[0] - a[0],
+              dz = b[1] - a[1];
+            const length = Math.hypot(dx, dz) || 1;
+            const normal = [dz / length, -dx / length];
+            addVerticalRibbon(
+              mesh,
+              a,
+              b,
+              Math.min(groundA, flatLevel),
+              Math.max(groundA, flatLevel),
+              Math.min(groundB, flatLevel),
+              Math.max(groundB, flatLevel),
+              normal,
+              communeBounds,
+            );
+          }
         }
       }
     }
@@ -1244,6 +1326,19 @@ function buildingHeightM(building) {
   return { value: 6, estimated: true, source: 'default-estimate' };
 }
 
+function segmentIntersection(a, b, c, d) {
+  const rx = b[0] - a[0],
+    rz = b[1] - a[1];
+  const sx = d[0] - c[0],
+    sz = d[1] - c[1];
+  const denominator = rx * sz - rz * sx;
+  if (Math.abs(denominator) < 1e-9) return null;
+  const t = ((c[0] - a[0]) * sz - (c[1] - a[1]) * sx) / denominator;
+  const u = ((c[0] - a[0]) * rz - (c[1] - a[1]) * rx) / denominator;
+  if (t < -0.02 || t > 1.02 || u < -0.02 || u > 1.02) return null;
+  return [a[0] + rx * t, a[1] + rz * t];
+}
+
 /** Bake each building footprint independently; no mask-cell rectangle merging. */
 export function buildBuildingTiles(city, terrain, tiles) {
   const statistics = {
@@ -1412,7 +1507,14 @@ export function buildBuildingTiles(city, terrain, tiles) {
           const pointIndex = (point) => allPoints.findIndex((p) => p[0] === point[0] && p[1] === point[1]);
           const topA = roofLevel[pointIndex(a)] ?? roofY;
           const topB = roofLevel[pointIndex(b)] ?? roofY;
-          addBuildingWall(mesh, a, b, baseY, topA, topB, normal, orientation);
+          const segmentGround = [
+            sampleHeight(terrain, a[0], a[1]),
+            sampleHeight(terrain, b[0], b[1]),
+            sampleHeight(terrain, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2),
+            baseY + 0.5,
+          ].filter((value) => value !== null);
+          const segmentBase = Math.min(...segmentGround) - 0.5;
+          addBuildingWall(mesh, a, b, segmentBase, topA, topB, normal, orientation);
           statistics.wallTriangles += 2;
         }
       });
@@ -1687,6 +1789,17 @@ async function run() {
   buildTerrainTiles(terrain, tiles);
   const roadStats = buildRoadTiles(city, terrain, tiles);
   const buildingStats = buildBuildingTiles(city, terrain, tiles);
+  const grading = {
+    schemaVersion: 1,
+    bakeVersion: BAKE_VERSION,
+    sourceHash: sourceHashes.terrain,
+    source: 'public/data/annecy-terrain.bin (MNT source non modifié)',
+    roads: roadStats.roadSegments,
+    buildings: buildingStats.buildingParts,
+    description:
+      'Couche dérivée : altitudes de référence sous chaussées et assises, calculées au bake sans écrire le MNT source.',
+  };
+  await fs.writeFile(path.join(outputDir, 'grading.json'), JSON.stringify(grading, null, 2) + '\n');
   const overviewMeshes = buildOverviewMeshes(city, terrain, 50);
   const colorIndex = createTerrainColorIndex(city);
   const overviewFiles = {};
@@ -1715,6 +1828,7 @@ async function run() {
     citySnapshotRetrievedAt: city.source?.retrievedAt ?? null,
     terrainSnapshotRequestedAt: terrain.header.source?.requestedAt ?? null,
     overviewStepM: 50,
+    gradingFile: 'grading.json',
     overviewFiles,
     assetSizes,
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',
@@ -1811,6 +1925,7 @@ async function run() {
     flattenedRoofTriangles: buildingStats.flattenedRoofTriangles,
     missingAltitudes: altitudeRejections.count,
   };
+  assetSizes['grading.json'] = (await fs.stat(path.join(outputDir, 'grading.json'))).size;
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
   console.log(
     `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; bâtiments ${buildingTriangles} triangles (${buildingStats.measuredHeights} hauteurs mesurées, ${buildingStats.estimatedHeights} estimées) ; ${altitudeRejections.count} altitudes absentes ignorées.`,

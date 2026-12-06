@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "bakeVersion": 3,
+  "sourceHash": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
+  "source": "public/data/annecy-terrain.bin (MNT source non modifié)",
+  "roads": 276481,
+  "buildings": 30211,
+  "description": "Couche dérivée : altitudes de référence sous chaussées et assises, calculées au bake sans écrire le MNT source."
+}
