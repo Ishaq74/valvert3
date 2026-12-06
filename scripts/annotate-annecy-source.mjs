@@ -9,7 +9,8 @@ const file = path.resolve(process.cwd(), 'public/data/annecy-city.json');
 const city = JSON.parse(await fs.readFile(file, 'utf8'));
 const annotated = annotateWaterwayWidths(city);
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  await fs.writeFile(file, JSON.stringify(city, null, 2) + '\n');
+  // Le snapshot livré est compact : garder la forme d'origine du générateur WFS.
+  await fs.writeFile(file, JSON.stringify(city) + '\n');
   console.log(`${annotated} cours d’eau annotés dans ${file}`);
 }
 

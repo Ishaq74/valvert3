@@ -52,7 +52,7 @@ export function waterwayWidth(nature, measured) {
 export function annotateWaterwayWidths(city) {
   let annotated = 0;
   for (const feature of city.features?.waterways ?? []) {
-    if (feature.widthM && feature.widthSource) continue;
+    if (feature.widthSource) continue;
     Object.assign(feature, waterwayWidth(feature.nature, feature.widthM));
     annotated++;
   }

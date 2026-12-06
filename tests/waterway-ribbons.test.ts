@@ -79,6 +79,12 @@ test('le profil du ruban ne remonte jamais', () => {
   }
 });
 
+test('le runtime rend les rubans comme des maillages colorés', () => {
+  const loader = fs.readFileSync(path.resolve('src/engine/annecyWorldLoader.ts'), 'utf8');
+  assert.match(loader, /kind === 'waterways'\s*\? new THREE\.Mesh/);
+  assert.match(loader, /'waterways-overview': new THREE\.MeshBasicMaterial/);
+});
+
 test('la largeur des cours d’eau livrés est annotée avec sa provenance', () => {
   const data = JSON.parse(fs.readFileSync(path.resolve('public/data/annecy-city.json'), 'utf8'));
   const waterways = data.features.waterways;

@@ -14,12 +14,23 @@
         "cleabs",
         "nom_collaboratif_gauche",
         "nom_collaboratif_droite",
+        "nom_voie_ban_gauche",
+        "nom_voie_ban_droite",
+        "nom_ban_g",
+        "nom_ban_d",
+        "nom_coll_g",
+        "nom_coll_d",
         "largeur_de_chaussee",
+        "largeur",
         "nombre_de_voies",
+        "nb_voies",
         "position_par_rapport_au_sol",
+        "pos_sol",
         "acces_pieton",
+        "acces_ped",
         "urbain",
-        "cpx_numero"
+        "cpx_numero",
+        "numero"
       ]
     },
     {
@@ -45,7 +56,7 @@
     {
       "key": "waterways",
       "typeName": "BDTOPO_V3:troncon_hydrographique",
-      "fields": ["cleabs", "nature_de_l_objet", "importance", "nom", "largeur"]
+      "fields": ["cleabs", "nature_de_l_objet", "importance", "nom", "largeur", "width"]
     },
     {
       "key": "landmarks",
@@ -69,5 +80,11 @@
       ]
     }
   ],
-  "provenanceValues": ["measured", "estimated", "unknown", "absent"]
+  "provenanceValues": ["measured", "estimated", "unknown", "absent"],
+  "provenanceRules": {
+    "waterways.widthM": "measured quand largeur est fournie par le WFS, sinon estimated d'après nature (1,5 m conduit/buse, 4 m écoulement, 8 m retenue, 12 m lac)",
+    "roads.widthM": "measured quand largeur_de_chaussee est fournie, sinon estimée par classe de voie dans le bake",
+    "buildings.heightM": "measured pour hauteur ou z_max_toit - z_min_sol, sinon estimée d'après nombre_d_etages, sinon estimated par défaut prudent",
+    "absent": "champ non présent dans le snapshot : aucune valeur n'est fabriquée, la provenance reste absente"
+  }
 }

@@ -35,6 +35,7 @@ interface Feature {
   nature?: string | null;
   usage?: string | null;
   widthM?: number | null;
+  widthSource?: string | null;
   urban?: boolean;
   surfacePosition?: string | null;
   heightM?: number | null;
@@ -1532,7 +1533,12 @@ export async function loadAnnecyWorld(
       transparent: true,
       opacity: 0.94,
     }),
-    'waterways-overview': new THREE.LineBasicMaterial({ color: 0x73c2df, transparent: true, opacity: 0.9 }),
+    'waterways-overview': new THREE.MeshBasicMaterial({
+      color: 0x73c2df,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+    }),
   };
   for (const [kind, file] of Object.entries(manifest.overviewFiles ?? {})) {
     // La végétation est désormais portée par les couleurs de sommet du terrain :
@@ -1541,7 +1547,7 @@ export async function loadAnnecyWorld(
     await report(`Chargement du maillage global : ${kind} (${file})…`);
     const geometry = asGeometry(await meshPayload(file));
     const object =
-      kind === 'terrain' || kind === 'water'
+      kind === 'terrain' || kind === 'water' || kind === 'waterways'
         ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
         : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
     // Le maillage global (50 m) est masqué là où une tuile détaillée est chargée,
