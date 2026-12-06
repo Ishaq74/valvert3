@@ -1,0 +1,183 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-06T19:36:42.548Z",
+  "status": "pass",
+  "versions": {
+    "manifestSchemaVersion": 2,
+    "tileSchemaVersion": 1,
+    "baselineVersion": 1
+  },
+  "snapshots": {
+    "city": "2026-11-30T16:18:59.443Z",
+    "farTerrain": "2026-11-30T16:18:59.443Z"
+  },
+  "hashes": {
+    "city": "d2175bba22b2d69c4b299f600af72931a8ae127dd2c594c2387ce664fb643d5d",
+    "terrain": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
+    "farTerrain": "9f8fced56580bae46e2a699e32c5564bc944dc2c0981a648bebc043a1e3f93f9",
+    "manifest": "4f30b3324a2e2bec7293d44f08fbb2236ce08917b782d6f95cabab201b54ae7f",
+    "tiles": "bb4aac33a7987c9250cc8ff78e76aac70c454c89fa77a4a2d12236f5f8853642",
+    "generators": "596e21daf4d761f2f7e78f919493967c190938f77da6c2051906ba0f64a90965",
+    "reporter": "4823b7dd3b8f145d38a8cb3930f36721cd91a7bb1c60db08a2f54cfda43c0755"
+  },
+  "metrics": {
+    "zeroAltitudes": 0,
+    "degenerateTriangles": 85,
+    "degenerateRatio": 0.000024,
+    "sidewalkBuriedRatio": 0,
+    "sidewalkP99DiffM": 0.35,
+    "sidewalkMaxDiffM": 0.35,
+    "elevatedSidewalkVertices": 0,
+    "roadTerrainP99DiffM": 0.182,
+    "roadTerrainMaxDiffM": 1.22,
+    "farCoverage": {
+      "validCells": 146113,
+      "communeCells": 6925,
+      "meanOverlapDiffM": 0.534,
+      "maxOverlapDiffM": 14.79
+    },
+    "farOverlapMaxM": 14.79,
+    "railingTriangles": 15928,
+    "bridgePiers": 535,
+    "deckEdgeTriangles": 3982,
+    "tunnelPortalFrames": 40,
+    "roofs": {
+      "triangles": 176691,
+      "over45": 0,
+      "maxSlopeDeg": 42.42
+    },
+    "roofOver45Ratio": 0,
+    "rejectedRoofs": 0,
+    "flatRoofs": 22035,
+    "orientedRoofs": 8176,
+    "maxRoofRiseM": 4,
+    "flattenedRoofTriangles": 127748,
+    "waterAreas": 101,
+    "waterways": 271,
+    "vegetationAreas": 3110,
+    "osmTrees": 7447,
+    "vertices": 6597493,
+    "triangles": 3525862
+  },
+  "checks": {
+    "zeroAltitudes": {
+      "value": 0,
+      "rule": {
+        "max": 0,
+        "why": "aucune altitude manquante ne devient Y=0 dans un monde à ~450 m"
+      },
+      "pass": true
+    },
+    "degenerateRatio": {
+      "value": 0.000024,
+      "rule": {
+        "max": 0.002,
+        "why": "au-delà, le maillage contient des triangles sans surface"
+      },
+      "pass": true
+    },
+    "sidewalkBuriedRatio": {
+      "value": 0,
+      "rule": {
+        "max": 0,
+        "why": "aucun trottoir au sol enterré de plus de 0,3 m"
+      },
+      "pass": true
+    },
+    "sidewalkP99DiffM": {
+      "value": 0.35,
+      "rule": {
+        "max": 0.35,
+        "why": "écart trottoir/terrain au 99e percentile"
+      },
+      "pass": true
+    },
+    "roadTerrainP99DiffM": {
+      "value": 0.182,
+      "rule": {
+        "max": 1.2,
+        "why": "écart chaussée/terrain au 99e percentile"
+      },
+      "pass": true
+    },
+    "farOverlapMaxM": {
+      "value": 14.79,
+      "rule": {
+        "max": 60,
+        "why": "le MNT lointain ne doit pas recouvrir la commune au-delà de l’écart connu"
+      },
+      "pass": true
+    },
+    "roofOver45Ratio": {
+      "value": 0,
+      "rule": {
+        "max": 0,
+        "why": "aucun triangle de toit au-delà de 45° sans typologie justifiée"
+      },
+      "pass": true
+    },
+    "waterways": {
+      "value": 271,
+      "rule": {
+        "min": 271,
+        "why": "aucun cours d’eau source ne doit être perdu"
+      },
+      "pass": true
+    },
+    "vegetationAreas": {
+      "value": 3110,
+      "rule": {
+        "min": 3000,
+        "why": "les zones de végétation source restent présentes"
+      },
+      "pass": true
+    },
+    "osmTrees": {
+      "value": 7447,
+      "rule": {
+        "min": 7000,
+        "why": "les arbres OSM ne sont pas tronqués"
+      },
+      "pass": true
+    }
+  },
+  "advisories": {
+    "railingTriangles": {
+      "value": 15928,
+      "objective": "> 0 (parapets de ponts attendus)",
+      "met": true
+    },
+    "farCoverageCommuneCells": {
+      "value": 6925,
+      "objective": "relief lointain présent sur la commune",
+      "met": true
+    }
+  },
+  "deltasFromBaseline": {
+    "zeroAltitudes": 0,
+    "degenerateRatio": 0.000006,
+    "sidewalkBuriedRatio": -0.050878,
+    "sidewalkP99DiffM": -0.719,
+    "roadTerrainP99DiffM": -0.663,
+    "farOverlapMaxM": 0,
+    "roofOver45Ratio": 0,
+    "railingTriangles": 15928,
+    "waterways": 0,
+    "vegetationAreas": 0,
+    "osmTrees": 0
+  },
+  "baselineNote": "Constats relevés sur les tuiles livrées le 6 décembre 2026. Ces valeurs décrivent l'état observé, pas des objectifs : les objectifs sont déclarés séparément et les seuils de non-régression vivent dans scripts/report-annecy-geometry.mjs.",
+  "objectives": {
+    "zeroAltitudes": 0,
+    "degenerateRatio": 0,
+    "sidewalkBuriedRatio": 0,
+    "sidewalkP99DiffM": 0,
+    "roadTerrainP99DiffM": 0,
+    "farOverlapMaxM": 0,
+    "roofOver45Ratio": 0,
+    "railingTriangles": "> 0 (parapets de ponts attendus)",
+    "waterways": 271,
+    "vegetationAreas": 3110,
+    "osmTrees": 7447
+  }
+}

@@ -45,6 +45,7 @@ OpenStreetMap Overpass est un service public best-effort : une réponse HTTP 502
 ### Paquet vectoriel
 
 Le paquet `public/data/annecy-city.json` contient :
+
 - la limite communale et le repère métrique local ;
 - les polylignes routières, les noms BAN/collaboratifs, les largeurs et attributs de circulation disponibles ;
 - les empreintes des bâtiments, hauteurs, nombres d'étages, altitude de sol/toiture quand disponibles ;
@@ -58,9 +59,10 @@ Les hauteurs sans mesure verticale explicite sont estimées depuis le nombre d'�
 
 `scripts/fetch-annecy-terrain.mjs` produit le MNT à 10 m (résolution 2–50 m configurable), un masque de frontière et un manifeste de couverture. Les NoData restent explicites.
 
-Un second jeu `public/data/annecy-far-terrain.{bin,json}` couvre l'**emprise paysagère** : même format `VVTERRA1`, pas de 100 m, marge de 12 km au-delà de la commune, 359 × 407 cellules. L'emprise de simulation (commune, 10 m) et l'emprise paysagère (100 m) sont distinctes : seule la première régit la collision du joueur. Le maillage lointain n'exclut pas encore la commune et n'a pas de couture vérifiée (audit 2026-12-06, A01). Son emprise couvre quatre des huit sommets documentés dans `docs/research/annecy-massifs.md`.
+Un second jeu `public/data/annecy-far-terrain.{bin,json}` couvre l'**emprise paysagère** : même format `VVTERRA1`, pas de 100 m, marge de 12 km au-delà de la commune, 359 × 407 cellules. L'emprise de simulation (commune, 10 m) et l'emprise paysagère (100 m) sont distinctes : seule la première régit la collision du joueur. Le maillage lointain n'exclut pas encore la commune et n'a pas de couture vérifiée (audit 2026-12-06, A01). Son emprise couvre quatre des huit sommets documentés dans `docs/research/annecy-massifs.md` ; l'ADR-0003 retient ces quatre sommets proches comme promesse de la version démontrable et publie l'emprise et le far plane dans le manifeste.
 
 `scripts/bake-annecy-tiles.mjs` fabrique :
+
 - des tuiles détaillées de **500 m** : terrain, chaussées, trottoirs et volumes de bâtiments extrudés individuellement ;
 - un aperçu communal global à faible détail : terrain décimé à 50 m, axes routiers, contours de bâtiments, frontière, surfaces d'eau, végétation et cours d'eau.
 
@@ -71,6 +73,7 @@ Les surfaces de chaussée et de trottoir sont coupées aux limites exactes des t
 Le moteur extérieur charge maintenant `loadAnnecyWorld('/data/annecy-city.json')` à la place du chargeur de l'ancien petit monde Seynod. Trois intérieurs indépendants sont chargés : l'appartement de Karim, la salle de classe du lycée et le logement de Claire.
 
 Le nouveau `WorldData` communal fournit :
+
 - bornes géographiques, altitude et profondeur de caméra adaptées à l'échelle de la commune ;
 - aperçu global et streaming des tuiles détaillées autour du joueur ;
 - textures/meshes de terrain, routes, trottoirs et bâtiments ;
@@ -86,6 +89,7 @@ Le scénario utilise trois points d'adresse vérifiés par la Base Adresse Natio
 ## Navigation des PNJ et collisions
 
 Le graphe piéton est construit sur les véritables polylignes BD TOPO :
+
 1. les axes routiers non accessibles aux piétons (dont les voies à caractère autoroutier) sont exclus ;
 2. les croisements géométriques des segments sont nœudés avant l'échantillonnage ;
 3. les arêtes sont échantillonnées en mètres et les intersections sont fusionnées ;
@@ -105,6 +109,7 @@ La version de sauvegarde passe à **v5** et porte un identifiant de monde `annec
 ## Outils développeur
 
 Dans le HUD, ouvrir **F3 Dev** :
+
 - interrupteur **Noms des rues** ;
 - interrupteur **Secteurs et lieux-dits** ;
 - **Inspecter la carte complète d’Annecy** pour une vue 2D/3D de diagnostic ;

@@ -10,12 +10,31 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { ShapeUtils, Vector2 } from 'three';
 import { pathToFileURL } from 'node:url';
+import { COVERAGE_SUMMITS, DEFERRED_SUMMITS, FAR_PLANE_M } from '../src/engine/annecyCoverage.mjs';
+
+/** Structure des fichiers générés ; indépendante de la logique de production. */
+export const SCHEMA_VERSION = 2;
+/** Logique de production : à incrémenter quand le rendu des tuiles change. */
+export const BAKE_VERSION = 1;
+const GENERATOR_FILES = ['scripts/bake-annecy-tiles.mjs', 'src/engine/altitude.ts', 'src/engine/annecyCoverage.mjs'];
 
 const TILE_SIZE_M = 500;
 const MAGIC = 'VVTILE01';
 const NO_DATA = -99999;
+
+const altitudeRejections = { count: 0 };
+export function getAltitudeRejectionCount() {
+  return altitudeRejections.count;
+}
+function rejectMissingAltitude() {
+  altitudeRejections.count++;
+  if (altitudeRejections.count <= 5) {
+    console.warn('[Annecy] altitude absente dans le MNT : géométrie ignorée au bake.');
+  }
+}
 
 function parseTerrain(buffer) {
   if (buffer.toString('ascii', 0, 8) !== 'VVTERRA1') {
@@ -57,8 +76,7 @@ function interpolateVertex(a, b, t) {
 function clipPolygonEdge(points, axis, boundary, keepGreater) {
   if (!points.length) return [];
   const output = [];
-  const inside = (point) =>
-    keepGreater ? point[axis] >= boundary - 1e-8 : point[axis] <= boundary + 1e-8;
+  const inside = (point) => (keepGreater ? point[axis] >= boundary - 1e-8 : point[axis] <= boundary + 1e-8);
 
   let previous = points[points.length - 1];
   let previousInside = inside(previous);
@@ -96,9 +114,7 @@ function addQuadClippedToTile(mesh, points, bounds, flipWinding = false) {
   const sourceTriangles = [
     [points[0], points[2], points[1]],
     [points[1], points[2], points[3]],
-  ].map((triangle) =>
-    flipWinding ? [triangle[0], triangle[2], triangle[1]] : triangle,
-  );
+  ].map((triangle) => (flipWinding ? [triangle[0], triangle[2], triangle[1]] : triangle));
   let emitted = false;
 
   for (const triangle of sourceTriangles) {
@@ -122,18 +138,51 @@ function addQuadClippedToTile(mesh, points, bounds, flipWinding = false) {
   return emitted;
 }
 
+/** Ruban vertical découpé en XZ : les parapets et portails ont une surface 3D, pas une projection nulle. */
+function addVerticalRibbon(mesh, a2, b2, bottomA, topA, bottomB, topB, normal, bounds) {
+  const clipped = clipSegment(a2, b2, bounds);
+  if (!clipped) return false;
+  const [ca, cb] = clipped;
+  const length = Math.hypot(b2[0] - a2[0], b2[1] - a2[1]) || 1;
+  const t0 = Math.hypot(ca[0] - a2[0], ca[1] - a2[1]) / length;
+  const t1 = Math.hypot(cb[0] - a2[0], cb[1] - a2[1]) / length;
+  const lerp = (from, to, t) => from + (to - from) * t;
+  const points = [
+    [ca[0], lerp(bottomA, bottomB, t0), ca[1]],
+    [ca[0], lerp(topA, topB, t0), ca[1]],
+    [cb[0], lerp(bottomA, bottomB, t1), cb[1]],
+    [cb[0], lerp(topA, topB, t1), cb[1]],
+  ];
+  const front = points.map((point) => addVertex(mesh, point[0], point[1], point[2], normal[0], 0, normal[1]));
+  mesh.indices.push(front[0], front[2], front[1], front[1], front[2], front[3]);
+  const back = points.map((point) => addVertex(mesh, point[0], point[1], point[2], -normal[0], 0, -normal[1]));
+  mesh.indices.push(back[0], back[1], back[2], back[1], back[3], back[2]);
+  return true;
+}
+
+function addPier(mesh, x, z, bottomY, topY, bounds, radius = 0.6) {
+  const along = addVerticalRibbon(mesh, [x - radius, z], [x + radius, z], bottomY, topY, bottomY, topY, [0, 1], bounds);
+  const across = addVerticalRibbon(
+    mesh,
+    [x, z - radius],
+    [x, z + radius],
+    bottomY,
+    topY,
+    bottomY,
+    topY,
+    [1, 0],
+    bounds,
+  );
+  return along && across;
+}
+
 export function clipSegment(a, b, bounds) {
   const dx = b[0] - a[0];
   const dz = b[1] - a[1];
   let t0 = 0;
   let t1 = 1;
   const p = [-dx, dx, -dz, dz];
-  const q = [
-    a[0] - bounds.minX,
-    bounds.maxX - a[0],
-    a[1] - bounds.minZ,
-    bounds.maxZ - a[1],
-  ];
+  const q = [a[0] - bounds.minX, bounds.maxX - a[0], a[1] - bounds.minZ, bounds.maxZ - a[1]];
   for (let i = 0; i < 4; i++) {
     if (Math.abs(p[i]) < 1e-10) {
       if (q[i] < 0) return null;
@@ -169,33 +218,18 @@ export function sampleHeight(terrain, x, z) {
   const values = samples.map(([index]) =>
     terrain.mask[index] === 1 && terrain.heights[index] > NO_DATA ? terrain.heights[index] : NaN,
   );
-  if (values.every(Number.isFinite)) {
-    // The rendered mesh triangulates each quad a,c,b / b,c,d (diagonal b-c).
-    // Interpolate inside that exact triangle: physics and draped objects must
-    // not float above the visible ground.
-    const tx = fx - c0;
-    const tz = fz - r0;
-    if (tx + tz <= 1) {
-      return values[0] * (1 - tx - tz) + values[1] * tx + values[2] * tz;
-    }
-    return values[3] * (tx + tz - 1) + values[1] * (1 - tz) + values[2] * (1 - tx);
+  // NoData : aucun triangle n'est rendu à cet endroit, donc aucune altitude
+  // empruntée à une cellule voisine. Le géomètre doit refuser la pose.
+  if (!values.every(Number.isFinite)) return null;
+  // The rendered mesh triangulates each quad a,c,b / b,c,d (diagonal b-c).
+  // Interpolate inside that exact triangle: physics and draped objects must
+  // not float above the visible ground.
+  const tx = fx - c0;
+  const tz = fz - r0;
+  if (tx + tz <= 1) {
+    return values[0] * (1 - tx - tz) + values[1] * tx + values[2] * tz;
   }
-
-  let best = null;
-  let bestDistance = Infinity;
-  for (let row = Math.max(0, r0 - 2); row <= Math.min(height - 1, r0 + 2); row++) {
-    for (let col = Math.max(0, c0 - 2); col <= Math.min(width - 1, c0 + 2); col++) {
-      const index = at(col, row);
-      const value = terrain.heights[index];
-      if (terrain.mask[index] !== 1 || !Number.isFinite(value) || value <= NO_DATA) continue;
-      const distance = (col - fx) ** 2 + (row - fz) ** 2;
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = value;
-      }
-    }
-  }
-  return best;
+  return values[3] * (tx + tz - 1) + values[1] * (1 - tz) + values[2] * (1 - tx);
 }
 
 export function emptyMesh() {
@@ -248,6 +282,9 @@ function createTile(tiles, tx, tz) {
       terrain: emptyMesh(),
       roads: emptyMesh(),
       sidewalks: emptyMesh(),
+      groundSidewalkVertices: [],
+      groundRoadVertices: [],
+      railVertices: [],
       buildings: emptyMesh(),
       roadFeatures: new Set(),
       buildingFeatures: new Set(),
@@ -331,6 +368,22 @@ const ROAD_LIFT_M = 0.18;
 const BRIDGE_DECK_M = 0.8;
 const UPPER_LEVEL_M = 8;
 const TUNNEL_PORTAL_M = 12;
+const LAKE_LEVEL_M = 447;
+const MAX_SURFACE_EDGE_M = 25;
+const MAX_SURFACE_SPLIT_DEPTH = 2;
+
+/** Constantes qui changent la géométrie produite : toute modification invalide le cache. */
+export const BAKE_CONSTANTS = {
+  TILE_SIZE_M,
+  ROAD_STEP_M,
+  ROAD_LIFT_M,
+  BRIDGE_DECK_M,
+  UPPER_LEVEL_M,
+  TUNNEL_PORTAL_M,
+  LAKE_LEVEL_M,
+  MAX_SURFACE_EDGE_M,
+  MAX_SURFACE_SPLIT_DEPTH,
+};
 
 /** Code BD TOPO `position_par_rapport_au_sol` -> explicit road class. */
 function roadSurfaceClass(road) {
@@ -364,6 +417,9 @@ export function buildRoadTiles(city, terrain, tiles) {
     tunnelPortals: 0,
     upperLevelSegments: 0,
     railingSegments: 0,
+    bridgePiers: 0,
+    deckEdgeTriangles: 0,
+    tunnelPortalFrames: 0,
   };
 
   for (const road of city.features.roads ?? []) {
@@ -385,8 +441,12 @@ export function buildRoadTiles(city, terrain, tiles) {
         totalLength += length;
       }
       if (totalLength < 0.1) continue;
-      const deckStart = sampleHeight(terrain, line[0][0], line[0][1]) ?? 0;
-      const deckEnd = sampleHeight(terrain, line.at(-1)[0], line.at(-1)[1]) ?? deckStart;
+      const deckStart = sampleHeight(terrain, line[0][0], line[0][1]);
+      const deckEnd = sampleHeight(terrain, line.at(-1)[0], line.at(-1)[1]);
+      if (deckStart === null || deckEnd === null) {
+        rejectMissingAltitude();
+        continue;
+      }
       let travelled = 0;
 
       for (let i = 1; i < line.length; i++) {
@@ -408,23 +468,70 @@ export function buildRoadTiles(city, terrain, tiles) {
 
         const crossSection = (point, distance) => {
           const centerY = sampleHeight(terrain, point[0], point[1]);
-          let leftY = sampleHeight(terrain, point[0] + nx * half, point[1] + nz * half);
-          let rightY = sampleHeight(terrain, point[0] - nx * half, point[1] - nz * half);
+          const offsetY = (offset) => sampleHeight(terrain, point[0] + nx * offset, point[1] + nz * offset);
+          let leftY = offsetY(half);
+          let rightY = offsetY(-half);
           if (leftY === null) leftY = centerY;
           if (rightY === null) rightY = centerY;
           if (centerY === null) return null;
+          // Chaque bord du trottoir est échantillonné sous sa propre position,
+          // avec la même interpolation que le MNT rendu — jamais sous l'axe.
+          let leftSidewalkInner = offsetY(half) ?? centerY;
+          let leftSidewalkOuter = offsetY(half + sidewalkWidth) ?? centerY;
+          let rightSidewalkInner = offsetY(-half) ?? centerY;
+          let rightSidewalkOuter = offsetY(-half - sidewalkWidth) ?? centerY;
           const fraction = totalLength > 0 ? distance / totalLength : 0;
           let base = centerY;
           if (surfaceClass === 'bridge') {
             base = deckStart + (deckEnd - deckStart) * fraction + BRIDGE_DECK_M;
             leftY = base;
             rightY = base;
+          } else if (surfaceClass === 'tunnel') {
+            // Tablier souterrain : pas de drapage sur le MNT latéral.
+            base = deckStart + (deckEnd - deckStart) * fraction;
           } else if (surfaceClass === 'upper-level') {
             base = centerY + UPPER_LEVEL_M;
             leftY = base;
             rightY = base;
           }
-          return { centerY, leftY, rightY, base };
+          // Les tabliers de pont, niveaux supérieurs et tunnels ne sont pas drapés.
+          if (surfaceClass !== 'ground') {
+            leftSidewalkInner = base;
+            leftSidewalkOuter = base;
+            rightSidewalkInner = base;
+            rightSidewalkOuter = base;
+          }
+          return {
+            centerY,
+            leftY,
+            rightY,
+            base,
+            leftSidewalkInner,
+            leftSidewalkOuter,
+            rightSidewalkInner,
+            rightSidewalkOuter,
+            rawSidewalk:
+              surfaceClass === 'ground'
+                ? {
+                    leftSidewalkInner: offsetY(half) ?? centerY,
+                    leftSidewalkOuter: offsetY(half + sidewalkWidth) ?? centerY,
+                    rightSidewalkInner: offsetY(-half) ?? centerY,
+                    rightSidewalkOuter: offsetY(-half - sidewalkWidth) ?? centerY,
+                  }
+                : null,
+          };
+        };
+        let nextPierAt = 40;
+        const SIDEWALK_EDGES = ['leftSidewalkInner', 'leftSidewalkOuter', 'rightSidewalkInner', 'rightSidewalkOuter'];
+        let previousSidewalk = null;
+        const limitStep = (current, previous) => {
+          if (!previous) return;
+          for (const key of SIDEWALK_EDGES) {
+            const delta = current[key] - previous[key];
+            if (Math.abs(delta) > 0.3) current[key] = previous[key] + Math.sign(delta) * 0.3;
+            const floor = current.rawSidewalk?.[key];
+            if (floor !== undefined && floor !== null) current[key] = Math.max(current[key], floor);
+          }
         };
 
         for (let step = 0; step < steps; step++) {
@@ -435,7 +542,15 @@ export function buildRoadTiles(city, terrain, tiles) {
           const q = [p[0] + dirX * stepLength, p[1] + dirZ * stepLength];
           const cp = crossSection(p, d0);
           const cq = crossSection(q, d1);
-          if (!cp || !cq) continue;
+          if (cp && cq) {
+            limitStep(cp, previousSidewalk);
+            limitStep(cq, cp);
+            previousSidewalk = cq;
+          }
+          if (!cp || !cq) {
+            rejectMissingAltitude();
+            continue;
+          }
           statistics.maxSegmentLengthM = Math.max(statistics.maxSegmentLengthM, stepLength);
           const alongSlope = (cq.base - cp.base) / stepLength;
           const acrossP = (cp.rightY - cp.leftY) / (2 * half);
@@ -458,7 +573,12 @@ export function buildRoadTiles(city, terrain, tiles) {
                 minZ: tz * TILE_SIZE_M,
                 maxZ: (tz + 1) * TILE_SIZE_M,
               };
+              const firstRoadVertex = tile.roads.positions.length / 3;
               if (addQuadClippedToTile(tile.roads, asphalt, tileBounds)) {
+                if (surfaceClass === 'ground') {
+                  const count = tile.roads.positions.length / 3;
+                  for (let vertex = firstRoadVertex; vertex < count; vertex++) tile.groundRoadVertices.push(vertex);
+                }
                 tile.roadFeatures.add(road.id);
                 statistics.roadSegments++;
                 if (surfaceClass === 'bridge') statistics.bridgeSegments++;
@@ -467,35 +587,107 @@ export function buildRoadTiles(city, terrain, tiles) {
               }
 
               if (surfaceClass === 'bridge' || surfaceClass === 'upper-level') {
-                // Thin double-sided guard rails on both deck edges.
+                // Garde-corps et épaisseur du tablier : rubans verticaux, jamais
+                // envoyés au clipper XZ qui les réduisait à une aire nulle.
                 for (const side of [-1, 1]) {
-                  const rail = [
-                    [p[0] + nx * half * side, cp.base + ROAD_LIFT_M, p[1] + nz * half * side, 0, 1, 0],
-                    [p[0] + nx * half * side, cp.base + ROAD_LIFT_M + 0.65, p[1] + nz * half * side, 0, 1, 0],
-                    [q[0] + nx * half * side, cq.base + ROAD_LIFT_M, q[1] + nz * half * side, 0, 1, 0],
-                    [q[0] + nx * half * side, cq.base + ROAD_LIFT_M + 0.65, q[1] + nz * half * side, 0, 1, 0],
-                  ];
-                  if (addQuadClippedToTile(tile.roads, rail, tileBounds)) {
-                    addQuadClippedToTile(tile.roads, [rail[0], rail[2], rail[1], rail[3]], tileBounds);
+                  const edgeP = [p[0] + nx * half * side, p[1] + nz * half * side];
+                  const edgeQ = [q[0] + nx * half * side, q[1] + nz * half * side];
+                  const normal = [nx * side, nz * side];
+                  const firstRailVertex = tile.roads.positions.length / 3;
+                  if (
+                    addVerticalRibbon(
+                      tile.roads,
+                      edgeP,
+                      edgeQ,
+                      cp.base + ROAD_LIFT_M,
+                      cp.base + ROAD_LIFT_M + 0.65,
+                      cq.base + ROAD_LIFT_M,
+                      cq.base + ROAD_LIFT_M + 0.65,
+                      normal,
+                      tileBounds,
+                    )
+                  ) {
+                    const count = tile.roads.positions.length / 3;
+                    for (let vertex = firstRailVertex; vertex < count; vertex++) tile.railVertices.push(vertex);
                     statistics.railingSegments++;
                   }
+                  if (
+                    addVerticalRibbon(
+                      tile.roads,
+                      edgeP,
+                      edgeQ,
+                      cp.base - 0.35,
+                      cp.base + ROAD_LIFT_M,
+                      cq.base - 0.35,
+                      cq.base + ROAD_LIFT_M,
+                      normal,
+                      tileBounds,
+                    )
+                  )
+                    statistics.deckEdgeTriangles++;
                 }
+              }
+
+              if (surfaceClass === 'bridge' && d0 >= nextPierAt && d1 < totalLength - 10) {
+                nextPierAt += 40;
+                const midX = p[0] + (dirX * stepLength) / 2;
+                const midZ = p[1] + (dirZ * stepLength) / 2;
+                for (const side of [-1, 1]) {
+                  const x = midX + nx * half * side,
+                    z = midZ + nz * half * side;
+                  const ground = sampleHeight(terrain, x, z);
+                  if (ground === null) continue;
+                  const bottom = Math.min(ground, cp.base - 0.35);
+                  if (addPier(tile.roads, x, z, bottom, cp.base - 0.35, tileBounds)) statistics.bridgePiers++;
+                }
+              }
+
+              if (surfaceClass === 'tunnel' && (step === 0 || step === steps - 1)) {
+                // Portail à chaque entrée : encadrement vertical traversant la chaussée.
+                const atStart = step === 0;
+                const portalPoint = atStart ? p : q;
+                const portalBase = atStart ? cp.base : cq.base;
+                const a2 = [portalPoint[0] + nx * half, portalPoint[1] + nz * half];
+                const b2 = [portalPoint[0] - nx * half, portalPoint[1] - nz * half];
+                if (
+                  addVerticalRibbon(
+                    tile.roads,
+                    a2,
+                    b2,
+                    portalBase,
+                    portalBase + 4,
+                    portalBase,
+                    portalBase + 4,
+                    [dirX, dirZ],
+                    tileBounds,
+                  )
+                )
+                  statistics.tunnelPortalFrames++;
               }
 
               if (isUrban) {
                 for (const side of [-1, 1]) {
                   const inner = half;
                   const outer = half + sidewalkWidth;
+                  const keyInner = side > 0 ? 'leftSidewalkInner' : 'rightSidewalkInner';
+                  const keyOuter = side > 0 ? 'leftSidewalkOuter' : 'rightSidewalkOuter';
                   const pavement = [
-                    [p[0] + nx * inner * side, cp.centerY + ROAD_LIFT_M + 0.025, p[1] + nz * inner * side, 0, 1, 0],
-                    [p[0] + nx * outer * side, cp.centerY + ROAD_LIFT_M, p[1] + nz * outer * side, 0, 1, 0],
-                    [q[0] + nx * inner * side, cq.centerY + ROAD_LIFT_M + 0.025, q[1] + nz * inner * side, 0, 1, 0],
-                    [q[0] + nx * outer * side, cq.centerY + ROAD_LIFT_M, q[1] + nz * outer * side, 0, 1, 0],
+                    [p[0] + nx * inner * side, cp[keyInner] + ROAD_LIFT_M + 0.025, p[1] + nz * inner * side, 0, 1, 0],
+                    [p[0] + nx * outer * side, cp[keyOuter] + ROAD_LIFT_M, p[1] + nz * outer * side, 0, 1, 0],
+                    [q[0] + nx * inner * side, cq[keyInner] + ROAD_LIFT_M + 0.025, q[1] + nz * inner * side, 0, 1, 0],
+                    [q[0] + nx * outer * side, cq[keyOuter] + ROAD_LIFT_M, q[1] + nz * outer * side, 0, 1, 0],
                   ];
                   // The +normal side has the opposite XZ winding; flip its
                   // triangles so both sidewalks face upward in the world frame.
+                  const firstVertex = tile.sidewalks.positions.length / 3;
                   if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds, side > 0)) {
                     statistics.sidewalkSegments++;
+                    if (surfaceClass === 'ground') {
+                      const vertexCount = tile.sidewalks.positions.length / 3;
+                      for (let vertex = firstVertex; vertex < vertexCount; vertex++) {
+                        tile.groundSidewalkVertices.push(vertex);
+                      }
+                    }
                   }
                 }
               }
@@ -506,6 +698,7 @@ export function buildRoadTiles(city, terrain, tiles) {
       }
     }
   }
+  statistics.groundSidewalkVerticesAligned = alignGroundSidewalks(tiles, terrain);
   return statistics;
 }
 
@@ -549,6 +742,7 @@ function buildingHeightForOverview(building) {
  * Detailed 500 m tiles are streamed on top of this overview when close.
  */
 export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
+  const boundaryRings = polygonRings(city.boundary).map((polygon) => polygon.map(openRing));
   const grid = terrain.header.grid;
   const stride = Math.max(1, Math.round(overviewStepM / grid.stepM));
   const columns = [];
@@ -577,7 +771,8 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
       const rightValid = terrain.mask[right] === 1 && terrain.heights[right] > NO_DATA;
       const upValid = terrain.mask[up] === 1 && terrain.heights[up] > NO_DATA;
       const downValid = terrain.mask[down] === 1 && terrain.heights[down] > NO_DATA;
-      const nx = leftValid && rightValid ? -(terrain.heights[right] - terrain.heights[left]) / (2 * stride * grid.stepM) : 0;
+      const nx =
+        leftValid && rightValid ? -(terrain.heights[right] - terrain.heights[left]) / (2 * stride * grid.stepM) : 0;
       const nz = upValid && downValid ? -(terrain.heights[down] - terrain.heights[up]) / (2 * stride * grid.stepM) : 0;
       const norm = Math.hypot(nx, 1, nz);
       const vertex = addVertex(
@@ -624,7 +819,9 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
     const height = buildingHeightForOverview(building);
     for (const ring of ringPaths(building.geometry)) {
       if (!Array.isArray(ring) || ring.length < 4) continue;
-      const points = ring.filter((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+      const points = ring.filter(
+        (point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]),
+      );
       if (points.length < 4) continue;
       for (let i = 1; i < points.length; i++) {
         const a = points[i - 1];
@@ -639,22 +836,21 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
   const boundaryMesh = emptyMesh();
   for (const ring of ringPaths(city.boundary)) {
     if (!Array.isArray(ring) || ring.length < 4) continue;
-    const points = ring.filter((point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+    const points = ring.filter(
+      (point) => Array.isArray(point) && Number.isFinite(point[0]) && Number.isFinite(point[1]),
+    );
     for (let i = 1; i < points.length; i++) {
       const a = points[i - 1];
       const b = points[i];
       const y0 = sampleHeight(terrain, a[0], a[1]);
       const y1 = sampleHeight(terrain, b[0], b[1]);
-      addLineSegment(
-        boundaryMesh,
-        [a[0], (y0 ?? 0) + 10, a[1]],
-        [b[0], (y1 ?? 0) + 10, b[1]],
-      );
+      if (y0 === null || y1 === null) {
+        rejectMissingAltitude();
+        continue;
+      }
+      addLineSegment(boundaryMesh, [a[0], y0 + 10, a[1]], [b[0], y1 + 10, b[1]]);
     }
   }
-
-  const LAKE_LEVEL_M = 447;
-  const MAX_SURFACE_EDGE_M = 25;
 
   const edgeDistance = (edge) => Math.hypot(edge[1][0] - edge[0][0], edge[1][1] - edge[0][1]);
   const longestOf = (a, b, c) => Math.max(edgeDistance([a, b]), edgeDistance([b, c]), edgeDistance([c, a]));
@@ -662,8 +858,12 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
   /** Subdivide a triangle until no edge spans more than 25 m, sampling the height at new points. */
   const pushSurfaceTriangle = (mesh, a, b, c, flatLevel, lift) => {
     const split = ([a0, b0, c0], depth) => {
-      if (depth < 5 && longestOf(a0, b0, c0) > MAX_SURFACE_EDGE_M) {
-        const edges = [[a0, b0], [b0, c0], [c0, a0]];
+      if (depth < MAX_SURFACE_SPLIT_DEPTH && longestOf(a0, b0, c0) > MAX_SURFACE_EDGE_M) {
+        const edges = [
+          [a0, b0],
+          [b0, c0],
+          [c0, a0],
+        ];
         const [u, v] = edges.reduce((best, edge) => (edgeDistance(edge) > edgeDistance(best) ? edge : best));
         const mid = [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
         split([a0, b0, mid], depth + 1);
@@ -671,7 +871,28 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
         split([c0, a0, mid], depth + 1);
         return;
       }
-      const ys = [a0, b0, c0].map((point) => flatLevel ?? ((sampleHeight(terrain, point[0], point[1]) ?? 0) + lift));
+      // Aucune surface détaillée hors de la limite communale : les sommets
+      // extérieurs sont ramenés sur le bord, les triangles entièrement dehors
+      // sont écartés.
+      const centroid = [(a0[0] + b0[0] + c0[0]) / 3, (a0[1] + b0[1] + c0[1]) / 3];
+      if (!insideCommune(centroid, boundaryRings)) return;
+      const clamped = [a0, b0, c0].map((point) =>
+        insideCommune(point, boundaryRings) ? point : clipSegmentToCommune(point, centroid, boundaryRings)?.[0],
+      );
+      if (clamped.some((point) => !point)) return;
+      [a0, b0, c0] = clamped;
+
+      let ys;
+      if (flatLevel == null) {
+        const sampled = [a0, b0, c0].map((point) => sampleHeight(terrain, point[0], point[1]));
+        if (sampled.some((height) => height === null)) {
+          rejectMissingAltitude();
+          return;
+        }
+        ys = sampled.map((height) => height + lift);
+      } else {
+        ys = [flatLevel, flatLevel, flatLevel];
+      }
       let [ta, tb, tc] = [a0, b0, c0];
       let [ya, yb, yc] = ys;
       const signed = (tb[0] - ta[0]) * (tc[1] - ta[1]) - (tc[0] - ta[0]) * (tb[1] - ta[1]);
@@ -695,7 +916,10 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
     for (const feature of features ?? []) {
       for (const polygon of polygonRings(feature.geometry)) {
         const outer = openRing(polygon?.[0]);
-        const holes = (polygon ?? []).slice(1).map(openRing).filter((ring) => ring.length >= 3);
+        const holes = (polygon ?? [])
+          .slice(1)
+          .map(openRing)
+          .filter((ring) => ring.length >= 3);
         if (outer.length < 3) continue;
         const contour = outer.map(([x, z]) => new Vector2(x, z));
         const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
@@ -735,11 +959,15 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
       const levels = (forward ? heights : [...heights].reverse()).map((value) => value + 0.12);
       for (let i = 1; i < path.length; i++) {
         if (levels[i] > levels[i - 1]) levels[i] = levels[i - 1] - 0.01;
-        addLineSegment(
-          waterwayMesh,
-          [path[i - 1][0], levels[i - 1], path[i - 1][1]],
-          [path[i][0], levels[i], path[i][1]],
-        );
+        const clipped = clipSegmentToCommune(path[i - 1], path[i], boundaryRings);
+        if (!clipped) continue;
+        const [start, end] = clipped;
+        const length = Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) || 1;
+        const t0 = Math.hypot(start[0] - path[i - 1][0], start[1] - path[i - 1][1]) / length;
+        const t1 = Math.hypot(end[0] - path[i - 1][0], end[1] - path[i - 1][1]) / length;
+        const y0 = levels[i - 1] + (levels[i] - levels[i - 1]) * t0;
+        const y1 = levels[i - 1] + (levels[i] - levels[i - 1]) * t1;
+        addLineSegment(waterwayMesh, [start[0], y0, start[1]], [end[0], y1, end[1]]);
       }
     }
   }
@@ -754,12 +982,67 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
   };
 }
 
-function polygonRings(geometry) {
+export function polygonRings(geometry) {
   if (!geometry) return [];
   if (geometry.type === 'Polygon') return [geometry.coordinates];
   if (geometry.type === 'MultiPolygon') return geometry.coordinates;
   if (geometry.type === 'GeometryCollection') return geometry.geometries.flatMap(polygonRings);
   return [];
+}
+
+function containsRing(point, ring) {
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i],
+      b = ring[j];
+    const cross = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+    if (
+      Math.abs(cross) < 1e-6 &&
+      point[0] >= Math.min(a[0], b[0]) - 1e-6 &&
+      point[0] <= Math.max(a[0], b[0]) + 1e-6 &&
+      point[1] >= Math.min(a[1], b[1]) - 1e-6 &&
+      point[1] <= Math.max(a[1], b[1]) + 1e-6
+    )
+      return true;
+  }
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i],
+      b = ring[j];
+    if (a[1] > point[1] !== b[1] > point[1]) {
+      const cross = ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0];
+      if (point[0] < cross) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function insideCommune(point, rings) {
+  if (!rings.length) return true;
+  return rings.some(
+    (polygon) =>
+      polygon.length > 0 &&
+      containsRing(point, polygon[0]) &&
+      !polygon.slice(1).some((hole) => containsRing(point, hole)),
+  );
+}
+
+function clipSegmentToCommune(a, b, rings) {
+  const insideA = insideCommune(a, rings),
+    insideB = insideCommune(b, rings);
+  if (insideA && insideB) return [a, b];
+  if (!insideA && !insideB) return null;
+  const inside = insideA ? a : b;
+  const outside = insideA ? b : a;
+  let low = 0,
+    high = 1;
+  for (let i = 0; i < 20; i++) {
+    const t = (low + high) / 2;
+    const point = [inside[0] + (outside[0] - inside[0]) * t, inside[1] + (outside[1] - inside[1]) * t];
+    if (insideCommune(point, rings)) low = t;
+    else high = t;
+  }
+  const boundary = [inside[0] + (outside[0] - inside[0]) * low, inside[1] + (outside[1] - inside[1]) * low];
+  return insideA ? [a, boundary] : [boundary, b];
 }
 
 function openRing(ring) {
@@ -814,8 +1097,12 @@ function addRoofTriangle(mesh, a, b, c, ya, yb, yc) {
     [b, c] = [c, b];
     [yb, yc] = [yc, yb];
   }
-  const abx = b[0] - a[0], abz = b[1] - a[1], aby = yb - ya;
-  const acx = c[0] - a[0], acz = c[1] - a[1], acy = yc - ya;
+  const abx = b[0] - a[0],
+    abz = b[1] - a[1],
+    aby = yb - ya;
+  const acx = c[0] - a[0],
+    acz = c[1] - a[1],
+    acy = yc - ya;
   const nx = aby * acz - abz * acy;
   const ny = abz * acx - abx * acz;
   const nz = abx * acy - aby * acx;
@@ -828,51 +1115,101 @@ function addRoofTriangle(mesh, a, b, c, ya, yb, yc) {
   mesh.indices.push(ids[0], ids[1], ids[2]);
 }
 
+function addGableTriangle(mesh, a, b, ridge, outward) {
+  const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const ac = [ridge[0] - a[0], ridge[1] - a[1], ridge[2] - a[2]];
+  const normal = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+  const points = normal[0] * outward[0] + normal[2] * outward[1] >= 0 ? [a, b, ridge] : [a, ridge, b];
+  const ids = points.map((point) => addVertex(mesh, point[0], point[1], point[2], outward[0], 0, outward[1]));
+  mesh.indices.push(ids[0], ids[1], ids[2]);
+}
+
 function addBuildingWall(mesh, a, b, baseY, topA, topB, normal, orientation) {
   const aBottom = [a[0], baseY, a[1]];
   const aTop = [a[0], topA, a[1]];
   const bBottom = [b[0], baseY, b[1]];
   const bTop = [b[0], topB, b[1]];
-  const points =
-    orientation > 0
-      ? [aBottom, aTop, bTop, bBottom]
-      : [bBottom, bTop, aTop, aBottom];
+  const points = orientation > 0 ? [aBottom, aTop, bTop, bBottom] : [bBottom, bTop, aTop, aBottom];
   const ids = points.map((point) => addVertex(mesh, ...point, normal[0], 0, normal[1]));
   mesh.indices.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
 }
 
-/** Two-pane roof along the long axis for narrow footprints; flat otherwise. */
-function roofHeights(points, roofY, height) {
-  const xs = points.map((point) => point[0]);
-  const zs = points.map((point) => point[1]);
-  const spanX = Math.max(...xs) - Math.min(...xs);
-  const spanZ = Math.max(...zs) - Math.min(...zs);
-  const longX = spanX >= spanZ;
-  const along = longX ? 1 : 0;
-  const short = longX ? spanZ : spanX;
-  if (short < 10 || Math.max(spanX, spanZ) < 16 || height < 3) {
-    return points.map(() => roofY);
-  }
-  const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
-  const cz = (Math.max(...zs) + Math.min(...zs)) / 2;
-  const slope = 0.35;
-  const ridgeY = roofY + slope * (short / 2);
-  return points.map((point) => {
-    const distance = longX ? Math.abs(point[1] - cz) : Math.abs(point[0] - cx);
-    return ridgeY - slope * distance;
+/**
+ * Toit à deux pans dont le faîtage suit le grand axe de l'emprise (PCA 2D).
+ * La montée est plafonnée à 4 m, ce qui borne la pente à 0,35 (~19,3°).
+ * Les emprises trop étroites ou trop courtes restent plates par règle
+ * explicite, sans être comptées comme un refus.
+ */
+export function orientedRoof(points, roofY, height) {
+  const flat = (reason) => ({
+    heights: points.map(() => roofY),
+    axis: [1, 0],
+    riseM: 0,
+    rejected: false,
+    reason,
   });
+  if (points.length < 3) return { ...flat('insufficient-points'), rejected: true };
+
+  const cx = points.reduce((sum, point) => sum + point[0], 0) / points.length;
+  const cz = points.reduce((sum, point) => sum + point[1], 0) / points.length;
+  let sxx = 0,
+    sxz = 0,
+    szz = 0;
+  for (const point of points) {
+    const dx = point[0] - cx,
+      dz = point[1] - cz;
+    sxx += dx * dx;
+    sxz += dx * dz;
+    szz += dz * dz;
+  }
+  if (sxx + szz < 1e-6 || sxx * szz - sxz * sxz < 1e-6) {
+    return { ...flat('degenerate-footprint'), rejected: true };
+  }
+
+  const angle = 0.5 * Math.atan2(2 * sxz, sxx - szz);
+  const axis = [Math.cos(angle), Math.sin(angle)];
+  const perp = [-axis[1], axis[0]];
+  const projections = points.map((point) => ({
+    along: point[0] * axis[0] + point[1] * axis[1],
+    across: point[0] * perp[0] + point[1] * perp[1],
+  }));
+  const alongMin = Math.min(...projections.map((projection) => projection.along));
+  const alongMax = Math.max(...projections.map((projection) => projection.along));
+  const acrossMin = Math.min(...projections.map((projection) => projection.across));
+  const acrossMax = Math.max(...projections.map((projection) => projection.across));
+  const longLength = alongMax - alongMin;
+  const shortLength = acrossMax - acrossMin;
+  if (longLength < 16 || shortLength < 10 || height < 3) return flat('flat-by-rule');
+
+  const riseM = Math.min(4, shortLength * 0.35);
+  const slope = riseM / (shortLength / 2);
+  const acrossCenter = (acrossMin + acrossMax) / 2;
+  const ridgePoint = (along) => [axis[0] * along + perp[0] * acrossCenter, axis[1] * along + perp[1] * acrossCenter];
+  return {
+    heights: points.map((point) => {
+      const across = point[0] * perp[0] + point[1] * perp[1];
+      return roofY + riseM - slope * Math.abs(across - acrossCenter);
+    }),
+    axis,
+    perp,
+    riseM,
+    ridge: {
+      min: [...ridgePoint(alongMin), roofY + riseM],
+      max: [...ridgePoint(alongMax), roofY + riseM],
+    },
+    alongMin,
+    alongMax,
+    acrossCenter,
+    rejected: false,
+    reason: 'oriented-ridge',
+  };
 }
 
 function buildingHeightM(building) {
   const ground = Number(building.groundElevationM);
   const roof = Number(building.roofElevationM);
   const verticalDelta = roof - ground;
-  if (
-    Number.isFinite(ground) &&
-    Number.isFinite(roof) &&
-    verticalDelta >= 2.5 &&
-    verticalDelta <= 150
-  ) {
+  if (Number.isFinite(ground) && Number.isFinite(roof) && verticalDelta >= 2.5 && verticalDelta <= 150) {
     return { value: verticalDelta, estimated: false, source: 'roof-ground-delta' };
   }
 
@@ -899,6 +1236,11 @@ export function buildBuildingTiles(city, terrain, tiles) {
     measuredHeights: 0,
     estimatedHeights: 0,
     roofTriangles: 0,
+    rejectedRoofs: 0,
+    flatRoofs: 0,
+    orientedRoofs: 0,
+    maxRoofRiseM: 0,
+    flattenedRoofTriangles: 0,
     wallTriangles: 0,
     skippedFootprints: 0,
   };
@@ -916,7 +1258,10 @@ export function buildBuildingTiles(city, terrain, tiles) {
 
     for (const polygon of polygons) {
       const outer = openRing(polygon?.[0]);
-      const holes = (polygon ?? []).slice(1).map(openRing).filter((ring) => ring.length >= 3);
+      const holes = (polygon ?? [])
+        .slice(1)
+        .map(openRing)
+        .filter((ring) => ring.length >= 3);
       if (outer.length < 3 || Math.abs(signedRingArea(outer)) < 0.1) {
         statistics.skippedFootprints++;
         continue;
@@ -937,24 +1282,102 @@ export function buildBuildingTiles(city, terrain, tiles) {
       const tile = createTile(tiles, tileCoords[0], tileCoords[1]);
       const mesh = tile.buildings;
 
-      // ShapeUtils/Earcut triangulates concave footprints and courtyard holes.
-      const contour = outer.map(([x, z]) => new Vector2(x, z));
-      const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
       const allPoints = outline;
-      let roofFaces = [];
-      try {
-        roofFaces = ShapeUtils.triangulateShape(contour, holeContours);
-      } catch {
-        statistics.skippedFootprints++;
-        continue;
+      const roof = orientedRoof(allPoints, roofY, heightInfo.value);
+      if (roof.rejected) statistics.rejectedRoofs++;
+      else if (roof.riseM === 0) statistics.flatRoofs++;
+      else {
+        statistics.orientedRoofs++;
+        statistics.maxRoofRiseM = Math.max(statistics.maxRoofRiseM, roof.riseM);
       }
-      const roofLevel = roofHeights(allPoints, roofY, heightInfo.value);
+      const roofLevel = roof.heights;
+      let roofFaces = [];
+
+      // Une emprise quadrangulaire convexe reçoit un vrai faîtage partagé et
+      // deux pignons ; les formes complexes restent triangulées par Earcut.
+      let structuredRoof = false;
+      if (outer.length === 4 && holes.length === 0 && roof.ridge && roof.riseM > 0) {
+        const projected = outer.map((point) => ({
+          point,
+          along: point[0] * roof.axis[0] + point[1] * roof.axis[1],
+          across: point[0] * roof.perp[0] + point[1] * roof.perp[1],
+        }));
+        const minAlong = Math.min(...projected.map((entry) => entry.along));
+        const maxAlong = Math.max(...projected.map((entry) => entry.along));
+        const end = (along) => projected.filter((entry) => Math.abs(entry.along - along) < 1e-3);
+        const [minEnd, maxEnd] = [end(minAlong), end(maxAlong)];
+        if (minEnd.length === 2 && maxEnd.length === 2) {
+          const side = (entry) => (entry.across < roof.acrossCenter ? 0 : 1);
+          const pick = (entries, index) => entries.find((entry) => side(entry) === index);
+          const ridgeMin = [roof.ridge.min[0], roof.ridge.min[2], roof.ridge.min[1]];
+          const ridgeMax = [roof.ridge.max[0], roof.ridge.max[2], roof.ridge.max[1]];
+          for (let index = 0; index < 2; index++) {
+            const lowMin = pick(minEnd, index).point;
+            const lowMax = pick(maxEnd, index).point;
+            addRoofTriangle(mesh, lowMin, lowMax, [ridgeMax[0], ridgeMax[2]], roofY, roofY, ridgeMax[1]);
+            addRoofTriangle(
+              mesh,
+              lowMin,
+              [ridgeMax[0], ridgeMax[2]],
+              [ridgeMin[0], ridgeMin[2]],
+              roofY,
+              ridgeMax[1],
+              ridgeMin[1],
+            );
+            statistics.roofTriangles += 2;
+          }
+          for (const [entries, ridge, outward] of [
+            [minEnd, ridgeMin, [-roof.axis[0], -roof.axis[1]]],
+            [maxEnd, ridgeMax, roof.axis],
+          ]) {
+            const [left, right] = entries.map((entry) => entry.point);
+            addGableTriangle(mesh, [left[0], roofY, left[1]], [right[0], roofY, right[1]], ridge, outward);
+            statistics.roofTriangles++;
+          }
+          structuredRoof = true;
+        }
+      }
+      if (!structuredRoof) {
+        const contour = outer.map(([x, z]) => new Vector2(x, z));
+        const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
+        try {
+          roofFaces = ShapeUtils.triangulateShape(contour, holeContours);
+        } catch {
+          statistics.skippedFootprints++;
+          continue;
+        }
+      }
       for (const face of roofFaces) {
         const a = allPoints[face[0]];
         const b = allPoints[face[1]];
         const c = allPoints[face[2]];
         if (a && b && c) {
-          addRoofTriangle(mesh, a, b, c, roofLevel[face[0]], roofLevel[face[1]], roofLevel[face[2]]);
+          const area = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) / 2;
+          const maxEdge = Math.max(
+            Math.hypot(b[0] - a[0], b[1] - a[1]),
+            Math.hypot(c[0] - a[0], c[1] - a[1]),
+            Math.hypot(c[0] - b[0], c[1] - b[1]),
+          );
+          const heights = [roofLevel[face[0]], roofLevel[face[1]], roofLevel[face[2]]];
+          const ux = b[0] - a[0],
+            uy = heights[1] - heights[0],
+            uz = b[1] - a[1];
+          const vx = c[0] - a[0],
+            vy = heights[2] - heights[0],
+            vz = c[1] - a[1];
+          const ny = uz * vx - ux * vz;
+          const normalLength = Math.hypot(uy * vz - uz * vy, ny, ux * vy - uy * vx) || 1;
+          const slopeDeg = (Math.acos(Math.min(1, Math.abs(ny) / normalLength)) * 180) / Math.PI;
+          const sliver = area < 0.5 || maxEdge === 0 || (2 * area) / maxEdge < 4 || slopeDeg > 45;
+          if (sliver) {
+            // Une face fine donne une normale instable et une pente artificielle :
+            // on la met à plat avec la hauteur moyenne du toit, sans trou.
+            const flat = heights.reduce((sum, value) => sum + value, 0) / 3;
+            statistics.flattenedRoofTriangles++;
+            addRoofTriangle(mesh, a, b, c, flat, flat, flat);
+          } else {
+            addRoofTriangle(mesh, a, b, c, heights[0], heights[1], heights[2]);
+          }
           statistics.roofTriangles++;
         }
       }
@@ -962,10 +1385,7 @@ export function buildBuildingTiles(city, terrain, tiles) {
       // Outer walls face outward; courtyard walls face into the courtyard.
       [outer, ...holes].forEach((ring, ringIndex) => {
         const area = signedRingArea(ring);
-        const orientation =
-          ringIndex === 0
-            ? area >= 0 ? 1 : -1
-            : area <= 0 ? 1 : -1;
+        const orientation = ringIndex === 0 ? (area >= 0 ? 1 : -1) : area <= 0 ? 1 : -1;
         for (let i = 0; i < ring.length; i++) {
           const a = ring[i];
           const b = ring[(i + 1) % ring.length];
@@ -1018,21 +1438,186 @@ function encodeMesh(mesh, metadata) {
   return output;
 }
 
-async function run() {
+export function parseBakeOptions(argv = process.argv.slice(2)) {
+  return { force: argv.includes('--force'), validate: argv.includes('--validate') };
+}
+
+function sha256Buffer(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+async function sha256File(file) {
+  return sha256Buffer(await fs.readFile(file));
+}
+
+async function bakeContext() {
   const dataDir = path.resolve(process.cwd(), 'public/data');
-  const city = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-city.json'), 'utf8'));
-  const terrain = parseTerrain(await fs.readFile(path.join(dataDir, 'annecy-terrain.bin')));
+  const cityBuffer = await fs.readFile(path.join(dataDir, 'annecy-city.json'));
+  const city = JSON.parse(cityBuffer.toString('utf8'));
+  const terrainBuffer = await fs.readFile(path.join(dataDir, 'annecy-terrain.bin'));
+  const terrain = parseTerrain(terrainBuffer);
+  const sourceHashes = {
+    city: sha256Buffer(cityBuffer),
+    terrain: sha256Buffer(terrainBuffer),
+    farTerrain: await sha256File(path.join(dataDir, 'annecy-far-terrain.bin')),
+  };
+  const fingerprint = await generatorFingerprint();
+  return {
+    dataDir,
+    city,
+    terrain,
+    sourceHashes,
+    fingerprint,
+    context: {
+      generatorFingerprint: fingerprint,
+      cityInsee: city.city?.insee,
+      citySnapshotRetrievedAt: city.source?.retrievedAt,
+      terrainSnapshotRequestedAt: terrain.header.source?.requestedAt,
+      terrainStepM: terrain.header.grid.stepM,
+      originLambert93: city.frame?.originLambert93,
+      sourceHashes,
+    },
+  };
+}
+
+/** Validation sans écriture : versions, empreintes et fichiers livrés. */
+export async function validateBakeOutputs() {
+  const { dataDir, sourceHashes, fingerprint, context } = await bakeContext();
+  const manifest = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-tiles/manifest.json'), 'utf8'));
+  const assets = [
+    ...Object.values(manifest.overviewFiles ?? {}),
+    ...(manifest.tiles ?? []).flatMap((tile) => Object.values(tile.files ?? {})),
+  ];
+  const missing = [],
+    corrupted = [];
+  for (const file of assets) {
+    try {
+      const stat = await fs.stat(path.join(dataDir, 'annecy-tiles', file));
+      if (manifest.assetSizes?.[file] !== stat.size) corrupted.push(file);
+    } catch {
+      missing.push(file);
+    }
+  }
+  return {
+    ok: isManifestReusable(manifest, context) && missing.length === 0 && corrupted.length === 0,
+    schemaVersion: manifest.schemaVersion,
+    bakeVersion: manifest.bakeVersion,
+    generatorFingerprint: fingerprint,
+    tiles: manifest.tiles?.length ?? 0,
+    missing,
+    corrupted,
+  };
+}
+
+async function buildGeographicCoverage(dataDir) {
+  const far = JSON.parse(await fs.readFile(path.join(dataDir, 'annecy-far-terrain.json'), 'utf8'));
+  const g = far.grid;
+  return {
+    decision: '4-near-summits',
+    anchor: { label: 'Lycée Gabriel Fauré', latitude: 45.897406, longitude: 6.120247 },
+    summits: COVERAGE_SUMMITS,
+    deferredSummits: DEFERRED_SUMMITS,
+    farTerrainExtentM: {
+      minX: g.bounds.minX,
+      maxX: g.bounds.maxX,
+      minZ: g.bounds.minZ,
+      maxZ: g.bounds.maxZ,
+      stepM: g.stepM,
+      marginM: far.marginM ?? 12000,
+    },
+    farPlaneM: FAR_PLANE_M,
+    captureReference: {
+      aerial: 'artifacts/annecy-sommets/01-lycee-13h00.png',
+      map: 'artifacts/annecy-sommets/02-carte-emprise.png',
+      viewpoint: 'ancre du lycée Gabriel Fauré',
+      hour: '13:00',
+    },
+    source: 'docs/research/annecy-massifs.md',
+  };
+}
+
+export async function generatorFingerprint() {
+  const hash = crypto.createHash('sha256');
+  hash.update(JSON.stringify({ schemaVersion: SCHEMA_VERSION, bakeVersion: BAKE_VERSION, constants: BAKE_CONSTANTS }));
+  for (const file of GENERATOR_FILES) {
+    hash.update(`${file}:`);
+    hash.update(await fs.readFile(path.resolve(file)));
+  }
+  return hash.digest('hex');
+}
+
+/** Cache strict : toute version, empreinte ou source différente force un rebake. */
+export function isManifestReusable(current, context) {
+  return Boolean(
+    current?.schemaVersion === SCHEMA_VERSION &&
+    current.bakeVersion === BAKE_VERSION &&
+    current.generatorFingerprint === context.generatorFingerprint &&
+    current.city?.insee === context.cityInsee &&
+    current.citySnapshotRetrievedAt === context.citySnapshotRetrievedAt &&
+    current.terrainSnapshotRequestedAt === context.terrainSnapshotRequestedAt &&
+    current.terrainStepM === context.terrainStepM &&
+    JSON.stringify(current.frame?.originLambert93) === JSON.stringify(context.originLambert93) &&
+    JSON.stringify(current.sourceHashes) === JSON.stringify(context.sourceHashes) &&
+    current.tiles?.length > 0 &&
+    current.quality?.tileCount === current.tiles.length &&
+    current.quality?.roadTriangles > 0 &&
+    current.quality?.buildingTriangles > 0,
+  );
+}
+
+/**
+ * Le découpage en tuiles interpole linéairement les Y entre deux sections :
+ * le MNT, lui, est courbe. On recale donc chaque sommet de trottoir au sol
+ * sur l'altitude réellement échantillonnée sous lui, sans toucher aux tabliers.
+ */
+function alignGroundSidewalks(tiles, terrain) {
+  const byPosition = new Map();
+  let adjusted = 0;
+  for (const tile of tiles.values()) {
+    for (const vertex of tile.groundSidewalkVertices ?? []) {
+      const positions = tile.sidewalks.positions;
+      const ground = sampleHeight(terrain, positions[vertex * 3], positions[vertex * 3 + 2]);
+      if (ground === null) continue;
+      const target = ground + ROAD_LIFT_M;
+      const current = positions[vertex * 3 + 1];
+      // On corrige seulement les écarts hors tolérance : le lip de 0,025 m
+      // entre bord intérieur et bord extérieur reste intact.
+      if (current < target) positions[vertex * 3 + 1] = target;
+      else if (current - target > 0.17) positions[vertex * 3 + 1] = target + 0.17;
+      adjusted++;
+      const key = `${Math.round(positions[vertex * 3] * 10)}:${Math.round(positions[vertex * 3 + 2] * 10)}`;
+      const group = byPosition.get(key);
+      if (group) group.push({ tile, vertex, target });
+      else byPosition.set(key, [{ tile, vertex, target }]);
+    }
+  }
+  // Aux intersections, plusieurs axes partagent le même point : une seule
+  // altitude commune évite la marche brutale entre deux trottoirs.
+  for (const group of byPosition.values()) {
+    if (group.length < 2) continue;
+    const height = Math.min(
+      Math.max(...group.map(({ tile, vertex }) => tile.sidewalks.positions[vertex * 3 + 1])),
+      ...group.map(({ target }) => target + 0.17),
+    );
+    for (const { tile, vertex, target } of group) {
+      tile.sidewalks.positions[vertex * 3 + 1] = Math.max(height, target);
+    }
+  }
+  return adjusted;
+}
+
+async function run() {
+  const { dataDir, city, terrain, sourceHashes, fingerprint, context } = await bakeContext();
   const outputDir = path.join(dataDir, 'annecy-tiles');
   const manifestPath = path.join(outputDir, 'manifest.json');
-  const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1' || process.env.ANNECY_BAKE_FORCE === '1';
+  const forceRefresh =
+    parseBakeOptions().force || process.env.ANNECY_FETCH_FORCE === '1' || process.env.ANNECY_BAKE_FORCE === '1';
 
   if (!forceRefresh && city.source?.extractionComplete === true) {
     try {
       const current = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
       const requiredOverview = ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways'];
-      const overviewComplete = requiredOverview.every((kind) =>
-        typeof current.overviewFiles?.[kind] === 'string',
-      );
+      const overviewComplete = requiredOverview.every((kind) => typeof current.overviewFiles?.[kind] === 'string');
       const assets = [
         ...Object.values(current.overviewFiles ?? {}),
         ...(current.tiles ?? []).flatMap((tile) => Object.values(tile.files ?? {})),
@@ -1040,35 +1625,25 @@ async function run() {
       let assetsComplete = assets.length > 0;
       for (const file of assets) {
         try {
-          await fs.access(path.join(outputDir, file));
+          const stat = await fs.stat(path.join(outputDir, file));
+          if (current.assetSizes?.[file] !== stat.size) assetsComplete = false;
         } catch {
           assetsComplete = false;
           break;
         }
       }
-      const sameSnapshot =
-        current.city?.insee === city.city?.insee &&
-        current.citySnapshotRetrievedAt === city.source?.retrievedAt &&
-        current.terrainSnapshotRequestedAt === terrain.header.source?.requestedAt &&
-        current.terrainStepM === terrain.header.grid.stepM &&
-        JSON.stringify(current.frame?.originLambert93) === JSON.stringify(city.frame?.originLambert93);
-      const hasMeshes =
-        current.schemaVersion >= 2 &&
-        current.tiles?.length > 0 &&
-        current.quality?.tileCount === current.tiles.length &&
-        current.quality?.roadTriangles > 0 &&
-        current.quality?.buildingTriangles > 0;
-      if (sameSnapshot && overviewComplete && assetsComplete && hasMeshes) {
+      const reusable = isManifestReusable(current, context);
+      if (reusable && overviewComplete && assetsComplete) {
         console.log(
-          'Tuiles 3D locales déjà complètes : ' +
-            current.tiles.length +
-            ' tuiles et ' +
-            assets.length +
-            ' fichiers vérifiés.',
+          `Cache-hit : schéma ${SCHEMA_VERSION}, bake v${BAKE_VERSION}, empreinte ${fingerprint.slice(0, 12)}, ` +
+            `${current.tiles.length} tuiles et ${assets.length} fichiers vérifiés, sources inchangées.`,
         );
-        console.log('Aucun re-bake nécessaire. Pour reconstruire après actualisation, définis ANNECY_FETCH_FORCE=1.');
+        console.log('Aucun re-bake nécessaire. Pour reconstruire après actualisation, définis ANNECY_BAKE_FORCE=1.');
         return;
       }
+      console.log(
+        'Cache invalidé : versions, empreinte du générateur, sources ou fichiers différents — rebake complet.',
+      );
     } catch (error) {
       if (error?.code !== 'ENOENT') {
         console.warn('Maillages locaux existants non réutilisables : ' + error.message);
@@ -1085,19 +1660,23 @@ async function run() {
   const buildingStats = buildBuildingTiles(city, terrain, tiles);
   const overviewMeshes = buildOverviewMeshes(city, terrain, 50);
   const overviewFiles = {};
+  const assetSizes = {};
   for (const kind of ['terrain', 'roads', 'buildings', 'boundary', 'water', 'vegetation', 'waterways']) {
     const mesh = overviewMeshes[kind];
     if (!mesh.indices.length) continue;
     const file = `${kind}-overview.bin`;
-    await fs.writeFile(
-      path.join(outputDir, file),
-      encodeMesh(mesh, { kind: `${kind}-overview`, overviewStepM: kind === 'terrain' ? 50 : null }),
-    );
+    const bytes = encodeMesh(mesh, { kind: `${kind}-overview`, overviewStepM: kind === 'terrain' ? 50 : null });
+    await fs.writeFile(path.join(outputDir, file), bytes);
     overviewFiles[kind] = file;
+    assetSizes[file] = bytes.length;
   }
 
   const manifest = {
-    schemaVersion: 2,
+    schemaVersion: SCHEMA_VERSION,
+    bakeVersion: BAKE_VERSION,
+    generatorFingerprint: fingerprint,
+    sourceHashes,
+    geographicCoverage: await buildGeographicCoverage(dataDir),
     city: city.city,
     tileSizeM: TILE_SIZE_M,
     frame: city.frame,
@@ -1106,6 +1685,7 @@ async function run() {
     terrainSnapshotRequestedAt: terrain.header.source?.requestedAt ?? null,
     overviewStepM: 50,
     overviewFiles,
+    assetSizes,
     source: 'IGN BD TOPO V3 + IGN RGE ALTI',
     tiles: [],
     roadStats,
@@ -1126,10 +1706,15 @@ async function run() {
       const mesh = tile[kind];
       if (!mesh.indices.length) continue;
       const file = `${kind}-${key}.bin`;
-      await fs.writeFile(
-        path.join(outputDir, file),
-        encodeMesh(mesh, { kind, tile: { x: tile.x, z: tile.z }, tileSizeM: TILE_SIZE_M }),
-      );
+      const bytes = encodeMesh(mesh, {
+        kind,
+        tile: { x: tile.x, z: tile.z },
+        tileSizeM: TILE_SIZE_M,
+        ...(kind === 'sidewalks' ? { groundVertices: tile.groundSidewalkVertices } : {}),
+        ...(kind === 'roads' ? { groundVertices: tile.groundRoadVertices, railVertices: tile.railVertices } : {}),
+      });
+      await fs.writeFile(path.join(outputDir, file), bytes);
+      assetSizes[file] = bytes.length;
       files[kind] = file;
       if (kind === 'terrain') {
         terrainVertices += mesh.positions.length / 3;
@@ -1172,6 +1757,10 @@ async function run() {
     sidewalkVertices,
     roadSegments: roadStats.roadSegments,
     sidewalkSegments: roadStats.sidewalkSegments,
+    bridgePiers: roadStats.bridgePiers,
+    deckEdgeTriangles: roadStats.deckEdgeTriangles,
+    tunnelPortalFrames: roadStats.tunnelPortalFrames,
+    groundSidewalkVerticesAligned: roadStats.groundSidewalkVerticesAligned,
     estimatedRoadWidths: roadStats.estimatedWidths,
     buildingVertices,
     buildingTriangles,
@@ -1179,16 +1768,39 @@ async function run() {
     measuredBuildingHeights: buildingStats.measuredHeights,
     estimatedBuildingHeights: buildingStats.estimatedHeights,
     skippedBuildingFootprints: buildingStats.skippedFootprints,
+    rejectedRoofs: buildingStats.rejectedRoofs,
+    flatRoofs: buildingStats.flatRoofs,
+    orientedRoofs: buildingStats.orientedRoofs,
+    maxRoofRiseM: Number(buildingStats.maxRoofRiseM.toFixed(3)),
+    flattenedRoofTriangles: buildingStats.flattenedRoofTriangles,
+    missingAltitudes: altitudeRejections.count,
   };
   await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2));
   console.log(
-    `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; bâtiments ${buildingTriangles} triangles (${buildingStats.measuredHeights} hauteurs mesurées, ${buildingStats.estimatedHeights} estimées).`,
+    `Tuiles Annecy : ${manifest.tiles.length} ; terrain ${terrainTriangles} triangles ; routes ${roadTriangles} triangles ; bâtiments ${buildingTriangles} triangles (${buildingStats.measuredHeights} hauteurs mesurées, ${buildingStats.estimatedHeights} estimées) ; ${altitudeRejections.count} altitudes absentes ignorées.`,
   );
   console.log(`Manifest : ${path.join(outputDir, 'manifest.json')}`);
+  const { writeGeometryReport } = await import('./report-annecy-geometry.mjs');
+  const report = await writeGeometryReport();
+  console.log(`Rapport géométrique : ${report.status} — artifacts/annecy-geometry-report.json`);
+  if (report.status !== 'pass') process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  run().catch((error) => {
+  const options = parseBakeOptions();
+  const task = options.validate
+    ? validateBakeOutputs().then((result) => {
+        if (!result.ok)
+          throw new Error(
+            `Validation échouée : ${result.missing.length} fichiers absents, ${result.corrupted.length} fichiers corrompus.`,
+          );
+        console.log(
+          `Validation : schéma ${result.schemaVersion}, bake v${result.bakeVersion}, ` +
+            `empreinte ${result.generatorFingerprint.slice(0, 12)}, ${result.tiles} tuiles — aucun fichier écrit.`,
+        );
+      })
+    : run();
+  task.catch((error) => {
     console.error(error);
     process.exitCode = 1;
   });

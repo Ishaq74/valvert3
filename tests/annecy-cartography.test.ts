@@ -12,17 +12,51 @@ import {
   rasterizeBoundaryMask,
 } from '../scripts/fetch-annecy-terrain.mjs';
 import { buildBuildingTiles, buildOverviewMeshes, buildRoadTiles } from '../scripts/bake-annecy-tiles.mjs';
+import { createTerrainColorIndex } from '../src/engine/annecyWorldLoader';
 import {
   buildPedestrianNetwork,
+  containsPolygon,
   createCityCollisionIndex,
   findCityWalkStart,
   isCityPositionBlocked,
+  linePaths,
+  polygonRings,
 } from '../src/engine/cityNavigation';
 
 const square = {
   type: 'Polygon',
   coordinates: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
 };
+
+type MeshLike = { indices: number[]; positions: number[] };
+
+function triangleAreaXZ(mesh: MeshLike): number {
+  let area = 0;
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const ids = mesh.indices.slice(i, i + 3);
+    const points = ids.map((index) => [
+      mesh.positions[index * 3],
+      mesh.positions[index * 3 + 2],
+    ]);
+    area += Math.abs(
+      points[0][0] * (points[1][1] - points[2][1]) +
+      points[1][0] * (points[2][1] - points[0][1]) +
+      points[2][0] * (points[0][1] - points[1][1]),
+    ) / 2;
+  }
+  return area;
+}
+
+function meshBoundsXZ(mesh: MeshLike): { minX: number; maxX: number; minZ: number; maxZ: number } {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (let i = 0; i < mesh.positions.length; i += 3) {
+    minX = Math.min(minX, mesh.positions[i]);
+    maxX = Math.max(maxX, mesh.positions[i]);
+    minZ = Math.min(minZ, mesh.positions[i + 2]);
+    maxZ = Math.max(maxZ, mesh.positions[i + 2]);
+  }
+  return { minX, maxX, minZ, maxZ };
+}
 
 const annecyFixtureBoundary = {
   type: 'Feature',
@@ -61,6 +95,99 @@ test('point-in-boundary distinguishes inside and outside', () => {
 test('line crossing a boundary is retained even when its endpoints are outside', () => {
   const line = { type: 'LineString', coordinates: [[-1, 0.5], [2, 0.5]] };
   assert.equal(geometryIntersectsBoundary(line, square), true);
+});
+
+test('polygon rings keep the outer ring and its hole as separate levels', () => {
+  const polygons = polygonRings({
+    type: 'Polygon',
+    coordinates: [
+      [[0, 0], [20, 0], [20, 20], [0, 20], [0, 0]],
+      [[5, 5], [15, 5], [15, 15], [5, 15], [5, 5]],
+    ],
+  });
+  assert.equal(polygons.length, 1);
+  assert.equal(polygons[0].length, 2);
+  assert.deepEqual(polygons[0][1][0], [5, 5]);
+  assert.equal(containsPolygon([2, 2], polygons[0]), true);
+  assert.equal(containsPolygon([10, 10], polygons[0]), false, 'the hole is walkable');
+});
+
+test('multipolygon keeps every part and its own rings', () => {
+  const polygons = polygonRings({
+    type: 'MultiPolygon',
+    coordinates: [
+      [[[0, 0], [10, 0], [10, 10], [0, 0]]],
+      [[[20, 20], [30, 20], [30, 30], [20, 20]]],
+    ],
+  });
+  assert.equal(polygons.length, 2);
+  assert.equal(polygons[0][0][0][0], 0);
+  assert.equal(polygons[1][0][0][0], 20);
+  assert.equal(containsPolygon([25, 25], polygons[1]), true);
+});
+
+type ColorCity = Parameters<typeof createTerrainColorIndex>[0];
+
+function colorCity(features: Record<string, unknown[]>): ColorCity {
+  return { features } as unknown as ColorCity;
+}
+
+test('a watercourse line keeps its colour region instead of being flattened away', () => {
+  const index = createTerrainColorIndex(colorCity({
+    vegetation: [],
+    waterAreas: [],
+    waterways: [{ geometry: { type: 'LineString', coordinates: [[0, 0], [20, 0]] } }],
+    buildings: [],
+  }));
+  const water = new Float32Array(3), grass = new Float32Array(3);
+  index.write(10, 0, 1, water, 0);
+  index.write(10, 100, 1, grass, 0);
+  assert.ok(water[2] > water[1], 'the watercourse itself is blue');
+  assert.ok(grass[2] < grass[1], 'ground far from the watercourse stays grass');
+});
+
+test('colour regions leave polygon holes at the base terrain colour', () => {
+  const empty = createTerrainColorIndex(colorCity({
+    vegetation: [], waterAreas: [], waterways: [], buildings: [],
+  }));
+  const forested = createTerrainColorIndex(colorCity({
+    vegetation: [{
+      nature: 'Forêt',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [[0, 0], [30, 0], [30, 30], [0, 30], [0, 0]],
+          [[10, 10], [20, 10], [20, 20], [10, 20], [10, 10]],
+        ],
+      },
+    }],
+    waterAreas: [], waterways: [], buildings: [],
+  }));
+  const baseline = new Float32Array(3), outside = new Float32Array(3), hole = new Float32Array(3);
+  empty.write(15, 15, 1, baseline, 0);
+  forested.write(5, 5, 1, outside, 0);
+  forested.write(15, 15, 1, hole, 0);
+  assert.notDeepEqual([...outside], [...baseline], 'the outer ring recolours the ground');
+  assert.deepEqual([...hole], [...baseline], 'the hole keeps the base colour');
+});
+
+test('multi-segment line keeps each of its lines and their real length', () => {
+  const paths = linePaths({
+    type: 'MultiLineString',
+    coordinates: [
+      [[0, 0], [10, 0], [10, 10]],
+      [[20, 0], [30, 0]],
+    ],
+  });
+  assert.equal(paths.length, 2);
+  assert.deepEqual(paths[0], [[0, 0], [10, 0], [10, 10]]);
+  let length = 0;
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i++) {
+      length += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
+    }
+  }
+  assert.equal(length, 30);
 });
 
 test('city package keeps a local metric frame and a local boundary', () => {
@@ -288,10 +415,17 @@ test('urban BD TOPO road classification generates sidewalk ribbon meshes', () =>
   };
   const tiles = new Map();
   const stats = buildRoadTiles(city, terrain, tiles);
-  assert.equal(stats.roadSegments, 1);
-  assert.equal(stats.sidewalkSegments, 2);
-  const sidewalk = tiles.get('0_0')?.sidewalks;
-  assert.ok(sidewalk && sidewalk.indices.length > 0);
+  assert.equal(stats.maxSegmentLengthM, 4, 'a 20 m road is resampled every 4 m');
+  const tile = tiles.get('0_0');
+  assert.ok(tile);
+  assert.ok(Math.abs(triangleAreaXZ(tile.roads) - 110) < 1e-4, '20 m × 5.5 m of asphalt');
+  assert.ok(Math.abs(triangleAreaXZ(tile.sidewalks) - 60) < 1e-4, '20 m × 1.5 m on both sides');
+  const extent = meshBoundsXZ(tile.sidewalks);
+  assert.ok(Math.abs(extent.minX) < 1e-4 && Math.abs(extent.maxX - 20) < 1e-4);
+  assert.ok(Math.abs(extent.minZ - (10 - 2.75 - 1.5)) < 1e-4);
+  assert.ok(Math.abs(extent.maxZ - (10 + 2.75 + 1.5)) < 1e-4);
+  const sidewalk = tile.sidewalks;
+  assert.ok(sidewalk.indices.length > 0);
 
   for (let i = 0; i < sidewalk.indices.length; i += 3) {
     const [ia, ib, ic] = sidewalk.indices.slice(i, i + 3);
@@ -327,30 +461,22 @@ test('road ribbons split cleanly across adjacent 500 m tiles without overlap', (
   };
   const tiles = new Map();
   const stats = buildRoadTiles(city, terrain, tiles);
-  assert.equal(stats.roadSegments, 2);
+  assert.equal(stats.maxSegmentLengthM, 4, 'the crossing road is resampled every 4 m');
   assert.ok(tiles.has('0_0') && tiles.has('1_0'));
 
-  const triangleArea = (mesh: { indices: number[]; positions: number[] }) => {
-    let area = 0;
-    for (let i = 0; i < mesh.indices.length; i += 3) {
-      const ids = mesh.indices.slice(i, i + 3);
-      const points = ids.map((index) => [
-        mesh.positions[index * 3],
-        mesh.positions[index * 3 + 2],
-      ]);
-      area += Math.abs(
-        points[0][0] * (points[1][1] - points[2][1]) +
-        points[1][0] * (points[2][1] - points[0][1]) +
-        points[2][0] * (points[0][1] - points[1][1]),
-      ) / 2;
-    }
-    return area;
-  };
-  const totalArea = [...tiles.values()].reduce(
-    (sum, tile) => sum + triangleArea(tile.roads),
-    0,
-  );
-  assert.ok(Math.abs(totalArea - 110) < 1e-4, `expected 110 m² of road, got ${totalArea}`);
+  for (const [key, tile] of tiles) {
+    const [tx, tz] = key.split('_').map(Number);
+    const extent = meshBoundsXZ(tile.roads);
+    assert.ok(extent.minX >= tx * 500 - 1e-4 && extent.maxX <= (tx + 1) * 500 + 1e-4,
+      `${key} asphalt stays inside its own tile`);
+    assert.ok(extent.minZ >= tz * 500 - 1e-4 && extent.maxZ <= (tz + 1) * 500 + 1e-4,
+      `${key} asphalt stays inside its own tile`);
+  }
+  const first = triangleAreaXZ(tiles.get('0_0')!.roads);
+  const second = triangleAreaXZ(tiles.get('1_0')!.roads);
+  assert.ok(Math.abs(first - 55) < 1e-4, `expected 55 m² before the boundary, got ${first}`);
+  assert.ok(Math.abs(second - 55) < 1e-4, `expected 55 m² after the boundary, got ${second}`);
+  assert.ok(Math.abs(first + second - 110) < 1e-4, 'no overlap and no gap at the tile boundary');
 });
 
 test('municipal overview bakes terrain, road, building and boundary meshes', () => {

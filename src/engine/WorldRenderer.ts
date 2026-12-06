@@ -19,7 +19,6 @@ import { createTwilightSky, type SkySystem } from './skyDome';
 import { createDistantHorizon, horizonWorldY } from './distantHorizon';
 import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
-
 const SOFTWARE_DPR_CAP = 1.0;
 const SOFTWARE_DPR_FLOOR = 0.85;
 const LOW_END_DPR_CAP = 0.85;
@@ -98,7 +97,12 @@ export class WorldRenderer {
   private lowEndGpu = false;
   private softwareRenderer = false;
   private treeImpostors: THREE.InstancedMesh[] = [];
-  private treeBaseMatrices: { trunks: Float32Array[]; crowns: Float32Array[]; zeroTrunks: Float32Array[]; zeroCrowns: Float32Array[] } | null = null;
+  private treeBaseMatrices: {
+    trunks: Float32Array[];
+    crowns: Float32Array[];
+    zeroTrunks: Float32Array[];
+    zeroCrowns: Float32Array[];
+  } | null = null;
   private impostorGeo: THREE.PlaneGeometry | null = null;
   private impostorMaterials: THREE.MeshLambertMaterial[] = [];
   private impostorTextures: THREE.CanvasTexture[] = [];
@@ -393,7 +397,7 @@ export class WorldRenderer {
     this.lastMiniScene = null;
     const isExt = sceneId === 'exterior';
     this.sky.group.visible = isExt;
-    this.horizon.visible = isExt;
+    this.horizon.visible = isExt && !this.world.farRelief;
     this.world.exteriorGroup.visible = isExt;
     this.interiors.apartment.group.visible = sceneId === 'apartment';
     this.interiors.classroom.group.visible = sceneId === 'classroom';
@@ -535,8 +539,7 @@ export class WorldRenderer {
     // avec une matrice à échelle 0 : le CPU/GPU traitait quand même 7000 x 2 meshes.
     for (let i = 0; i < spots.length; i++) {
       const spot = spots[i];
-      const far =
-        exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
+      const far = exterior && Math.hypot(spot.x - this.camera.position.x, spot.z - this.camera.position.z) > limit;
       const kind = ((spot.kind % 3) + 3) % 3;
       const off = meshes.slotsBySpot[i] * 16;
       if (!far) {
@@ -820,13 +823,7 @@ export class WorldRenderer {
         this.flyPos.y += (dy / len) * speed * dt;
         this.flyPos.z += (dz / len) * speed * dt;
       }
-      const p = clampFlyPosition(
-        this.world,
-        this.activeRenderedScene,
-        this.flyPos.x,
-        this.flyPos.y,
-        this.flyPos.z,
-      );
+      const p = clampFlyPosition(this.world, this.activeRenderedScene, this.flyPos.x, this.flyPos.y, this.flyPos.z);
       this.flyPos.set(p.x, p.y, p.z);
 
       this.camera.position.copy(this.flyPos);
@@ -874,11 +871,9 @@ export class WorldRenderer {
     if (
       this.world.updateDevLabels &&
       now - this.lastDevLabelsMs > 420 &&
-      (
-        Math.abs(focusX - this.lastDevLabelsX) > 18 ||
+      (Math.abs(focusX - this.lastDevLabelsX) > 18 ||
         Math.abs(focusZ - this.lastDevLabelsZ) > 18 ||
-        labelFlags !== this.lastDevLabelFlags
-      )
+        labelFlags !== this.lastDevLabelFlags)
     ) {
       this.lastDevLabelsMs = now;
       this.lastDevLabelsX = focusX;
@@ -895,23 +890,27 @@ export class WorldRenderer {
       const isSelfFirstPerson = pid === activeId && !this.settings.thirdPerson && !this.devState.freeFly;
       // En vol libre, la caméra démarre dans la tête du protagoniste actif : son modèle,
       // coupé par le plan proche, apparaissait comme une courbe noire flottante.
+      const selfGround = groundHeightAt(this.world, pState.scene, pState.x, pState.z);
       const cameraInsideSelf =
         pid === activeId &&
         this.devState.freeFly &&
         Math.hypot(this.camera.position.x - pState.x, this.camera.position.z - pState.z) < 1.5 &&
-        Math.abs(this.camera.position.y - groundHeightAt(this.world, pState.scene, pState.x, pState.z) - 1) < 2.5;
+        selfGround !== null &&
+        Math.abs(this.camera.position.y - selfGround - 1) < 2.5;
       rig.group.visible = sameScene && !isSelfFirstPerson && !cameraInsideSelf;
       if (rig.group.visible) {
-        const py = groundHeightAt(this.world, pState.scene, pState.x, pState.z);
-        rig.group.position.set(pState.x, py, pState.z);
-        rig.group.rotation.y = pState.yaw;
-        rig.updateAnimation(
-          dt,
-          pid === activeId ? moveSpeed : 0,
-          Boolean(pState.seatedId),
-          pState.crouched,
-          this.engine.state.worldTimeSec,
-        );
+        if (selfGround === null) rig.group.visible = false;
+        else {
+          rig.group.position.set(pState.x, selfGround, pState.z);
+          rig.group.rotation.y = pState.yaw;
+          rig.updateAnimation(
+            dt,
+            pid === activeId ? moveSpeed : 0,
+            Boolean(pState.seatedId),
+            pState.crouched,
+            this.engine.state.worldTimeSec,
+          );
+        }
       }
     });
 
@@ -921,10 +920,13 @@ export class WorldRenderer {
       rig.group.visible = npc.scene === pose.scene;
       if (rig.group.visible) {
         const ny = groundHeightAt(this.world, npc.scene, npc.x, npc.z);
-        rig.group.position.set(npc.x, ny, npc.z);
-        rig.group.rotation.y = npc.yaw + Math.PI;
-        const npcMovingSpeed = !npc.talking && npc.wait <= 0 ? 1.3 : 0;
-        rig.updateAnimation(dt, npcMovingSpeed, false, false, this.engine.state.worldTimeSec);
+        if (ny === null) rig.group.visible = false;
+        else {
+          rig.group.position.set(npc.x, ny, npc.z);
+          rig.group.rotation.y = npc.yaw + Math.PI;
+          const npcMovingSpeed = !npc.talking && npc.wait <= 0 ? 1.3 : 0;
+          rig.updateAnimation(dt, npcMovingSpeed, false, false, this.engine.state.worldTimeSec);
+        }
       }
     });
 
@@ -937,55 +939,58 @@ export class WorldRenderer {
       const bobY = !this.settings.reducedMotion && moveSpeed > 0.3 ? Math.sin(this.bobTimer * 2) * 0.022 : 0;
 
       const groundY = groundHeightAt(this.world, pose.scene, pose.x, pose.z);
-      if (this.settings.thirdPerson) {
-        const maxDist = pose.scene === 'exterior' ? 3.3 : 2.15;
-        const shoulder = pose.scene === 'exterior' ? 0.28 : 0.16;
-        const dirX = Math.sin(pose.yaw);
-        const dirZ = Math.cos(pose.yaw);
-        const rightX = Math.cos(pose.yaw);
-        const rightZ = -Math.sin(pose.yaw);
+      if (groundY !== null) {
+        if (this.settings.thirdPerson) {
+          const maxDist = pose.scene === 'exterior' ? 3.3 : 2.15;
+          const shoulder = pose.scene === 'exterior' ? 0.28 : 0.16;
+          const dirX = Math.sin(pose.yaw);
+          const dirZ = Math.cos(pose.yaw);
+          const rightX = Math.cos(pose.yaw);
+          const rightZ = -Math.sin(pose.yaw);
 
-        let chosenDist = maxDist;
-        for (const factor of [1.0, 0.72, 0.45]) {
-          const testX = pose.x + dirX * (maxDist * factor) + rightX * shoulder * factor;
-          const testZ = pose.z + dirZ * (maxDist * factor) + rightZ * shoulder * factor;
-          if (!this.isBlockedInScene(pose.scene, testX, testZ)) {
-            chosenDist = maxDist * factor;
-            break;
+          let chosenDist = maxDist;
+          for (const factor of [1.0, 0.72, 0.45]) {
+            const testX = pose.x + dirX * (maxDist * factor) + rightX * shoulder * factor;
+            const testZ = pose.z + dirZ * (maxDist * factor) + rightZ * shoulder * factor;
+            if (!this.isBlockedInScene(pose.scene, testX, testZ)) {
+              chosenDist = maxDist * factor;
+              break;
+            }
+            chosenDist = 0.85;
           }
-          chosenDist = 0.85;
-        }
 
-        const safeX = pose.x + dirX * chosenDist + rightX * shoulder * (chosenDist / maxDist);
-        const safeZ = pose.z + dirZ * chosenDist + rightZ * shoulder * (chosenDist / maxDist);
-        const camGround = groundHeightAt(this.world, pose.scene, safeX, safeZ);
-        const desiredY = Math.max(groundY + 1.72, camGround + 1.62) + Math.sin(-pose.pitch) * 0.9;
+          const safeX = pose.x + dirX * chosenDist + rightX * shoulder * (chosenDist / maxDist);
+          const safeZ = pose.z + dirZ * chosenDist + rightZ * shoulder * (chosenDist / maxDist);
+          const camGround = groundHeightAt(this.world, pose.scene, safeX, safeZ);
+          const desiredY = Math.max(groundY + 1.72, (camGround ?? groundY) + 1.62) + Math.sin(-pose.pitch) * 0.9;
 
-        if (this.snapCameraNextFrame) {
-          this.camPosCurrent.set(safeX, desiredY, safeZ);
-          this.snapCameraNextFrame = false;
-        } else {
-          this.camPosCurrent.set(
-            THREE.MathUtils.damp(this.camPosCurrent.x, safeX, 14, dt),
-            THREE.MathUtils.damp(this.camPosCurrent.y, desiredY, 14, dt),
-            THREE.MathUtils.damp(this.camPosCurrent.z, safeZ, 14, dt),
+          if (this.snapCameraNextFrame) {
+            this.camPosCurrent.set(safeX, desiredY, safeZ);
+            this.snapCameraNextFrame = false;
+          } else {
+            this.camPosCurrent.set(
+              THREE.MathUtils.damp(this.camPosCurrent.x, safeX, 14, dt),
+              THREE.MathUtils.damp(this.camPosCurrent.y, desiredY, 14, dt),
+              THREE.MathUtils.damp(this.camPosCurrent.z, safeZ, 14, dt),
+            );
+          }
+          this.camTargetCurrent.set(
+            pose.x + rightX * (shoulder * 0.45),
+            groundY + 1.46,
+            pose.z + rightZ * (shoulder * 0.45),
           );
+          this.camera.position.copy(this.camPosCurrent);
+          this.camera.lookAt(this.camTargetCurrent);
+        } else {
+          this.snapCameraNextFrame = false;
+          this.camera.position.set(pose.x, groundY + this.currentEyeHeight + bobY, pose.z);
+          this.camera.rotation.set(pose.pitch, pose.yaw, 0);
+          this.camPosCurrent.copy(this.camera.position);
         }
-        this.camTargetCurrent.set(
-          pose.x + rightX * (shoulder * 0.45),
-          groundY + 1.46,
-          pose.z + rightZ * (shoulder * 0.45),
-        );
-        this.camera.position.copy(this.camPosCurrent);
-        this.camera.lookAt(this.camTargetCurrent);
-      } else {
-        this.snapCameraNextFrame = false;
-        this.camera.position.set(pose.x, groundY + this.currentEyeHeight + bobY, pose.z);
-        this.camera.rotation.set(pose.pitch, pose.yaw, 0);
-        this.camPosCurrent.copy(this.camera.position);
       }
     }
 
+    this.world.farRelief?.update(this.camera);
     this.world.bakedStreamer?.update(this.camera.position);
     this.updateTreeLod(now);
 
@@ -1052,8 +1057,8 @@ export class WorldRenderer {
     const atmo = this.sky.update(hour, season, px, pz);
     // L'anneau est en Y relatif au spectateur : il doit suivre l'altitude
     // absolue du sol, pas Y = 0. Le dôme de ciel, lui, suit la caméra.
-    const groundY = horizonWorldY(groundHeightAt(this.world, sceneId, px, pz));
-    this.horizon.position.set(px, groundY, pz);
+    const ground = groundHeightAt(this.world, sceneId, px, pz);
+    if (ground !== null) this.horizon.position.set(px, horizonWorldY(ground), pz);
     this.sky.group.position.y = this.camera.position.y;
 
     this.scene.background = atmo.horizonColor;
@@ -1135,24 +1140,14 @@ export class WorldRenderer {
 
     if (pose.scene === 'exterior') {
       const src = this.world.minimapCanvas;
-      const { px, py, cropR, scale } = minimapCrop(
-        focusX,
-        focusZ,
-        this.world.hw,
-        this.world.km,
-        src.width,
-        70,
-        w,
-      );
+      const { px, py, cropR, scale } = minimapCrop(focusX, focusZ, this.world.hw, this.world.km, src.width, 70, w);
 
       ctx.drawImage(src, px - cropR, py - cropR, cropR * 2, cropR * 2, 0, 0, w, h);
       ctx.fillStyle = 'rgba(14, 19, 27, 0.16)';
       ctx.fillRect(0, 0, w, h);
 
-      const toMini = (wx: number, wz: number) => [
-        w / 2 + (wx - focusX) * scale,
-        h / 2 + (wz - focusZ) * scale,
-      ] as const;
+      const toMini = (wx: number, wz: number) =>
+        [w / 2 + (wx - focusX) * scale, h / 2 + (wz - focusZ) * scale] as const;
 
       const [ax, az] = toMini(this.world.aptDoor.x, this.world.aptDoor.z);
       ctx.fillStyle = '#e9a46b';

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "date": "2026-12-06",
+  "note": "Constats relevés sur les tuiles livrées le 6 décembre 2026. Ces valeurs décrivent l'état observé, pas des objectifs : les objectifs sont déclarés séparément et les seuils de non-régression vivent dans scripts/report-annecy-geometry.mjs.",
+  "observed": {
+    "zeroAltitudes": 0,
+    "degenerateRatio": 0.000018,
+    "sidewalkBuriedRatio": 0.050878,
+    "sidewalkP99DiffM": 1.069,
+    "roadTerrainP99DiffM": 0.845,
+    "farOverlapMaxM": 14.79,
+    "roofOver45Ratio": 0,
+    "railingTriangles": 0,
+    "waterways": 271,
+    "vegetationAreas": 3110,
+    "osmTrees": 7447
+  },
+  "objectives": {
+    "zeroAltitudes": 0,
+    "degenerateRatio": 0,
+    "sidewalkBuriedRatio": 0,
+    "sidewalkP99DiffM": 0,
+    "roadTerrainP99DiffM": 0,
+    "farOverlapMaxM": 0,
+    "roofOver45Ratio": 0,
+    "railingTriangles": "> 0 (parapets de ponts attendus)",
+    "waterways": 271,
+    "vegetationAreas": 3110,
+    "osmTrees": 7447
+  }
+}

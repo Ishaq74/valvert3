@@ -1,4 +1,6 @@
 import type * as THREE from 'three';
+import type { AltitudeRejections } from './altitude';
+import type { FarReliefBuild } from './farRelief';
 import type { SceneId, SeasonId } from '../types/game';
 
 export interface BakedStreamerView {
@@ -102,7 +104,12 @@ export interface WorldData {
   hw: number;
   rr: number;
   cel: number;
-  getHeight: (x: number, z: number) => number;
+  /** `null` hors couverture du MNT communal : jamais une altitude inventée. */
+  getHeight: (x: number, z: number) => number | null;
+  altitudeDiagnostics?: AltitudeRejections;
+  farRelief?: FarReliefBuild;
+  bridgeViewpoint?: { x: number; z: number; yaw: number };
+  treeDiagnostics?: { osmOutside: number; generatedOutside: number; quotaRejected: number; duplicates: number };
   isBlocked: (x: number, z: number) => boolean;
   benches: BenchSpot[];
   lamps: Array<{ x: number; y: number; z: number }>;
@@ -160,7 +167,7 @@ export function terrainHeightAt(field: TerrainField, X: number, Z: number): numb
 }
 
 /** Hauteur du sol utilisée par la physique, fournie par l'interface du monde. */
-export function groundHeightAt(world: WorldData, sceneId: SceneId, x: number, z: number): number {
+export function groundHeightAt(world: WorldData, sceneId: SceneId, x: number, z: number): number | null {
   return sceneId === 'exterior' ? world.getHeight(x, z) : 0;
 }
 
@@ -176,13 +183,10 @@ export function clampFlyPosition(
 ): { x: number; y: number; z: number } {
   const half = ((world.hw - 1) / 2) * world.km;
   const bounds = world.bounds;
-  const cx = bounds
-    ? Math.max(bounds.minX, Math.min(bounds.maxX, x))
-    : Math.max(-half, Math.min(half, x));
-  const cz = bounds
-    ? Math.max(bounds.minZ, Math.min(bounds.maxZ, z))
-    : Math.max(-half, Math.min(half, z));
+  const cx = bounds ? Math.max(bounds.minX, Math.min(bounds.maxX, x)) : Math.max(-half, Math.min(half, x));
+  const cz = bounds ? Math.max(bounds.minZ, Math.min(bounds.maxZ, z)) : Math.max(-half, Math.min(half, z));
   const ground = groundHeightAt(world, sceneId, cx, cz);
   const ceiling = world.maxAltitude ?? maxAltitude;
+  if (ground === null) return { x: cx, y: Math.min(y, ceiling), z: cz };
   return { x: cx, y: Math.max(ground + minAboveGround, Math.min(y, ceiling)), z: cz };
 }

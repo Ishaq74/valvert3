@@ -1,0 +1,11 @@
+{
+  "capturedAt": "2026-12-06T14:44:50.552Z",
+  "url": "http://127.0.0.1:4173",
+  "profil": "sommets",
+  "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
+  "pointsDeVue": [
+    "vue aérienne depuis le lycée à 13:00 (quatre sommets proches de l’ADR-0003)",
+    "carte complète d’Annecy et emprise paysagère"
+  ],
+  "failures": []
+}

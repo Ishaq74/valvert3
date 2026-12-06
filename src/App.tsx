@@ -74,8 +74,8 @@ export default function App() {
   const [dialogue, setDialogue] = useState<ActiveDialogue | null>(null);
   const [promptLabel, setPromptLabel] = useState<string | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
-  const [slots, setSlots] = useState<Array<{ slotId: string; summary: SaveSlotSummary | null; issue: string | null }>>(() =>
-    listSaveSlots(),
+  const [slots, setSlots] = useState<Array<{ slotId: string; summary: SaveSlotSummary | null; issue: string | null }>>(
+    () => listSaveSlots(),
   );
   const [devFps, setDevFps] = useState<number>(60);
   const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
@@ -136,12 +136,15 @@ export default function App() {
         setLoadingMessage('Chargement des modules 3D et des scènes narratives…');
         // Le moteur 3D (three.js) est chargé à part : l'écran de chargement
         // s'affiche avant le téléchargement des gros chunks.
-        const [{ WorldRenderer }, { loadAnnecyWorld }, { buildApartmentInterior, buildClassroomInterior, buildClaireHomeInterior }] =
-          await Promise.all([
-            import('./engine/WorldRenderer'),
-            import('./engine/annecyWorldLoader'),
-            import('./engine/interiors'),
-          ]);
+        const [
+          { WorldRenderer },
+          { loadAnnecyWorld },
+          { buildApartmentInterior, buildClassroomInterior, buildClaireHomeInterior },
+        ] = await Promise.all([
+          import('./engine/WorldRenderer'),
+          import('./engine/annecyWorldLoader'),
+          import('./engine/interiors'),
+        ]);
         if (cancelled) return;
         // Le nouveau monde extérieur est l'ensemble de la commune d'Annecy.
         // Les intérieurs narratifs restent des scènes séparées et sont conservés.
@@ -161,10 +164,7 @@ export default function App() {
         interiorsRef.current = { apartment, classroom, claireHome };
 
         const savedAuto = loadFromSlot(AUTOSAVE_SLOT_ID);
-        const initialState = migrateGameStateToWorld(
-          savedAuto ? savedAuto.state : createFreshGameState(world),
-          world,
-        );
+        const initialState = migrateGameStateToWorld(savedAuto ? savedAuto.state : createFreshGameState(world), world);
         if (savedAuto) {
           setHasSession(true);
           if (savedAuto.state.worldId !== initialState.worldId) {
@@ -571,25 +571,50 @@ export default function App() {
   };
 
   const handleTeleportPreset = useCallback(
-    (preset: 'park' | 'apt_ext' | 'school_ext' | 'aerial' | 'apartment' | 'classroom' | 'claireHome') => {
+    (
+      preset:
+        | 'park'
+        | 'apt_ext'
+        | 'school_ext'
+        | 'aerial'
+        | 'schoolAerial'
+        | 'bridge'
+        | 'apartment'
+        | 'classroom'
+        | 'claireHome',
+    ) => {
       const eng = engineRef.current;
       const world = worldRef.current;
       const interiors = interiorsRef.current;
       const renderer = rendererRef.current;
       if (!eng || !world || !interiors || !renderer) return;
 
-      if (preset === 'aerial') {
-        eng.teleportActive('exterior', world.startPos.x, world.startPos.z);
+      if (preset === 'bridge' && world.bridgeViewpoint) {
+        const view = world.bridgeViewpoint;
+        eng.teleportActive('exterior', view.x, view.z, view.yaw);
+        renderer.syncActiveSceneVisibility('exterior');
+        handleChangeDev({ ...devStateRef.current, freeFly: true });
+        const base = world.getHeight(view.x, view.z);
+        if (base !== null) {
+          const backX = view.x - Math.sin(view.yaw) * 45;
+          const backZ = view.z - Math.cos(view.yaw) * 45;
+          renderer.moveFlyCameraTo(backX, base + 60, backZ, view.yaw, -0.55);
+        }
+        return;
+      }
+
+      if (preset === 'aerial' || preset === 'schoolAerial') {
+        const schoolAnchor = preset === 'schoolAerial' ? world.storyAnchors?.school : undefined;
+        if (preset === 'schoolAerial' && !schoolAnchor) return;
+        const anchor = schoolAnchor ?? world.startPos;
+        eng.teleportActive('exterior', anchor.x, anchor.z, anchor.yaw);
         renderer.syncActiveSceneVisibility('exterior');
         const nextDev = { ...devStateRef.current, freeFly: true };
         handleChangeDev(nextDev);
-        renderer.moveFlyCameraTo(
-          world.startPos.x,
-          world.getHeight(world.startPos.x, world.startPos.z) + 115,
-          world.startPos.z,
-          world.startPos.yaw,
-          -0.58,
-        );
+        const base = world.getHeight(anchor.x, anchor.z);
+        if (base !== null) {
+          renderer.moveFlyCameraTo(anchor.x, base + 115, anchor.z, anchor.yaw, -0.58);
+        }
         return;
       }
 
@@ -613,8 +638,8 @@ export default function App() {
       eng.teleportActive('exterior', target.x, target.z, target.yaw);
       renderer.syncActiveSceneVisibility('exterior');
       if (devStateRef.current.freeFly) {
-        const y = world.getHeight(target.x, target.z) + 2.5;
-        renderer.moveFlyCameraTo(target.x, y, target.z, target.yaw, -0.1);
+        const base = world.getHeight(target.x, target.z);
+        if (base !== null) renderer.moveFlyCameraTo(target.x, base + 2.5, target.z, target.yaw, -0.1);
       }
     },
     [handleChangeDev],
@@ -667,7 +692,8 @@ export default function App() {
             {loadingMessage}
           </p>
           <p className="mt-3 max-w-lg text-xs leading-5 text-[#e9eadf]/45">
-            Les fichiers cartographiques sont lus depuis public/data. Aucun téléchargement IGN ou OpenStreetMap n’est lancé par pnpm dev.
+            Les fichiers cartographiques sont lus depuis public/data. Aucun téléchargement IGN ou OpenStreetMap n’est
+            lancé par pnpm dev.
           </p>
         </div>
       )}
@@ -758,10 +784,7 @@ export default function App() {
 
       {/* Appel entrant */}
       {loadingState === 'ready' && incomingCall && engine && mode !== 'menu' && (
-        <IncomingCallModal
-          call={incomingCall}
-          onResolve={(outcome) => engine.resolveIncomingCall(outcome)}
-        />
+        <IncomingCallModal call={incomingCall} onResolve={(outcome) => engine.resolveIncomingCall(outcome)} />
       )}
 
       {/* Boîte de dialogue */}

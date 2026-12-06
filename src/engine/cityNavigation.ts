@@ -44,7 +44,8 @@ function isPoint(value: unknown): value is CityPoint {
   );
 }
 
-function toRings(geometry: CityGeometry | null | undefined): CityPoint[][][] {
+/** Polygones → anneaux → points. La profondeur est conservée : un trou reste un anneau distinct. */
+export function polygonRings(geometry: CityGeometry | null | undefined): CityPoint[][][] {
   if (!geometry) return [];
   switch (geometry.type) {
     case 'Polygon':
@@ -58,13 +59,14 @@ function toRings(geometry: CityGeometry | null | undefined): CityPoint[][][] {
           : [],
       );
     case 'GeometryCollection':
-      return (geometry.geometries ?? []).flatMap(toRings);
+      return (geometry.geometries ?? []).flatMap(polygonRings);
     default:
       return [];
   }
 }
 
-function toLinePaths(geometry: CityGeometry | null | undefined): CityPoint[][] {
+/** Lignes → points. Un MultiLineString garde une entrée par ligne, sans aplatissement. */
+export function linePaths(geometry: CityGeometry | null | undefined): CityPoint[][] {
   if (!geometry) return [];
   switch (geometry.type) {
     case 'LineString':
@@ -74,7 +76,7 @@ function toLinePaths(geometry: CityGeometry | null | undefined): CityPoint[][] {
         Array.isArray(line) ? line.filter(isPoint) : [],
       );
     case 'GeometryCollection':
-      return (geometry.geometries ?? []).flatMap(toLinePaths);
+      return (geometry.geometries ?? []).flatMap(linePaths);
     default:
       return [];
   }
@@ -93,13 +95,13 @@ function containsRing(point: CityPoint, ring: CityPoint[]): boolean {
   return inside;
 }
 
-function containsPolygon(point: CityPoint, rings: CityPoint[][]): boolean {
+export function containsPolygon(point: CityPoint, rings: CityPoint[][]): boolean {
   if (!rings.length || rings[0].length < 4 || !containsRing(point, rings[0])) return false;
   return !rings.slice(1).some((hole) => hole.length >= 4 && containsRing(point, hole));
 }
 
 function containsGeometry(point: CityPoint, geometry: CityGeometry): boolean {
-  return toRings(geometry).some((polygon) => containsPolygon(point, polygon));
+  return polygonRings(geometry).some((polygon) => containsPolygon(point, polygon));
 }
 
 function shapeFromPolygon(rings: CityPoint[][]): CityCollisionShape | null {
@@ -130,7 +132,7 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
   const blockers = [...(city.features.buildings ?? []), ...(city.features.waterAreas ?? [])];
 
   for (const feature of blockers) {
-    for (const polygon of toRings(feature.geometry)) {
+    for (const polygon of polygonRings(feature.geometry)) {
       const shape = shapeFromPolygon(polygon);
       if (!shape) continue;
       const minCellX = Math.floor(shape.bounds.minX / cellSize);
@@ -162,7 +164,7 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
     buckets,
     largeShapes,
     boundary: city.boundary,
-    boundaryRings: toRings(city.boundary),
+    boundaryRings: polygonRings(city.boundary),
     bounds: city.frame.bounds,
   };
 }
@@ -237,7 +239,7 @@ export function findCityWalkStart(city: CityCollisionData, index: CityCollisionI
   let bestDistance = Infinity;
 
   for (const road of city.features.roads ?? []) {
-    for (const line of toLinePaths(road.geometry)) {
+    for (const line of linePaths(road.geometry)) {
       for (let i = 1; i < line.length; i++) {
         const a = line[i - 1];
         const b = line[i];
@@ -285,10 +287,6 @@ export interface PedestrianNetwork {
   adjacency: number[][];
   nearestNode: (x: number, z: number) => number;
   findPath: (from: CityPoint, to: CityPoint) => number[];
-}
-
-function linePathsForNetwork(geometry: CityGeometry | null | undefined): CityPoint[][] {
-  return toLinePaths(geometry);
 }
 
 class MinHeap {
@@ -432,7 +430,7 @@ export function buildPedestrianNetwork(
   let pathId = 0;
   for (const road of roads) {
     if (!pedestrianRoadAllowed(road)) continue;
-    for (const line of linePathsForNetwork(road.geometry)) {
+    for (const line of linePaths(road.geometry)) {
       if (line.length < 2) continue;
       for (let i = 1; i < line.length; i++) {
         const a = line[i - 1], b = line[i];

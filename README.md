@@ -4,7 +4,7 @@ Val Vert II est un jeu narratif 3D dont le récit est centré sur le secteur du 
 
 ## Installation et premier lancement
 
-Les données communales et les meshes détaillés sont **versionnés dans Git** (`public/data/` : 1 376 fichiers, environ 210 MiB, dont 1 209 tuiles). Le premier lancement fonctionne donc sans téléchargement ni génération locale. Les commandes de cartographie ci-dessous servent uniquement à **régénérer volontairement** le snapshot depuis les services IGN et, lorsque disponibles, OpenStreetMap.
+Les données communales et les meshes détaillés sont **versionnés dans Git** (`public/data/` : 1 345 fichiers, environ 573 MiB, dont 816 tuiles après le rebake du 6 décembre 2026). Le premier lancement fonctionne donc sans téléchargement ni génération locale. Le cache local `.cache/` est exclu de Git et reconstruisible ; `pnpm bake:annecy --validate` vérifie les versions et les fichiers sans écrire, et `pnpm bake:annecy --force` force un rebake. Les commandes de cartographie ci-dessous servent uniquement à **régénérer volontairement** le snapshot depuis les services IGN et, lorsque disponibles, OpenStreetMap.
 
 ```bash
 pnpm install

@@ -1,0 +1,8 @@
+{
+  "capturedAt": "2026-12-06T17:20:30.865Z",
+  "url": "http://127.0.0.1:4173",
+  "profil": "hydrographie",
+  "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
+  "pointsDeVue": ["vue aérienne depuis le point de départ"],
+  "failures": []
+}
