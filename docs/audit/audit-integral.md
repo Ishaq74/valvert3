@@ -2,6 +2,8 @@
 
 Date : 2026-11-29. Périmètre : `src/`, `scripts/`, `public/data/`, `data_sources/`, `tests/`, docs, pipeline GitHub, état git. Objectif de référence : **une seule carte réelle Annecy/Seynod, 60 FPS sur Intel HD Graphics P3000 / Xeon E3, rendu aussi réaliste que possible, narration et sauvegardes robustes**.
 
+Suite géographique : [cahier de corrections de l'environnement extérieur](corrections-exterieur.md) (2026-12-04) — relief étendu, datum vertical de l'horizon, routes, bâtiments, eau, végétation, garde-fous de géométrie et campagne de captures.
+
 ## Méthode et état vérifié
 
 - `pnpm lint` ✅, `pnpm test` ✅ **47/47**, `pnpm build` ✅.

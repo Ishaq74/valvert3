@@ -16,6 +16,10 @@ export const ALTIMETRY_URL = 'https://data.geopf.fr/altimetrie/1.0/calcul/alti/r
 export const RESOURCE_ID = 'ign_rge_alti_wld';
 export const MAX_POINTS_PER_REQUEST = 5000;
 export const NO_DATA = -99999;
+export const FAR_TERRAIN_MARGIN_M = 12_000;
+export const FAR_TERRAIN_STEP_MIN_M = 50;
+export const FAR_TERRAIN_STEP_MAX_M = 150;
+export const FAR_TERRAIN_CACHE_DIR = '.cache/annecy-far-terrain-v1';
 const MIN_REQUEST_INTERVAL_MS = 220;
 const REQUEST_TIMEOUT_MS = 90_000;
 const MAX_RETRIES = 4;
@@ -167,6 +171,72 @@ export function createTerrainGrid(city, stepM = 10) {
   if (!samplePoints.length) throw new Error('Aucun échantillon de terrain dans la limite communale.');
   return { width, height, stepM, originX, originZ, validMask, samplePoints };
 }
+
+/**
+ * Far-relief DEM: the commune bounding box extended by 12 km on every side.
+ * Unlike the local DEM there is no municipal mask: every cell is sampled, so
+ * surrounding massifs are real IGN altitudes rather than a synthetic ring.
+ */
+export function createFarTerrainGrid(city, stepM = 100) {
+  if (!Number.isFinite(stepM) || stepM < FAR_TERRAIN_STEP_MIN_M || stepM > FAR_TERRAIN_STEP_MAX_M) {
+    throw new Error('La résolution du MNT lointain doit être comprise entre 50 et 150 mètres.');
+  }
+  if (!city?.frame?.bounds || !city?.frame?.originLambert93) {
+    throw new Error('Le paquet cartographique Annecy est absent ou invalide.');
+  }
+
+  const { minX, maxX, minZ, maxZ } = city.frame.bounds;
+  const originX = Math.floor((minX - FAR_TERRAIN_MARGIN_M) / stepM) * stepM;
+  const originZ = Math.floor((minZ - FAR_TERRAIN_MARGIN_M) / stepM) * stepM;
+  const width = Math.ceil((maxX + FAR_TERRAIN_MARGIN_M - originX) / stepM) + 1;
+  const height = Math.ceil((maxZ + FAR_TERRAIN_MARGIN_M - originZ) / stepM) + 1;
+  if (width * height > 5_000_000) {
+    throw new Error(`Grille MNT lointain trop grande : ${width} × ${height}.`);
+  }
+
+  const validMask = new Uint8Array(width * height).fill(1);
+  const samplePoints = [];
+  const [originEast, originNorth] = city.frame.originLambert93;
+
+  for (let row = 0; row < height; row++) {
+    for (let column = 0; column < width; column++) {
+      const x = originX + column * stepM;
+      const z = originZ + row * stepM;
+      const [lon, lat] = fromLambert93(originEast + x, originNorth - z);
+      samplePoints.push({ index: row * width + column, lon, lat });
+    }
+  }
+
+  return {
+    width,
+    height,
+    stepM,
+    originX,
+    originZ,
+    bounds: {
+      minX: minX - FAR_TERRAIN_MARGIN_M,
+      maxX: maxX + FAR_TERRAIN_MARGIN_M,
+      minZ: minZ - FAR_TERRAIN_MARGIN_M,
+      maxZ: maxZ + FAR_TERRAIN_MARGIN_M,
+    },
+    validMask,
+    samplePoints,
+  };
+}
+
+function farSnapshotKey(city, grid) {
+  return JSON.stringify({
+    stepM: grid.stepM,
+    marginM: FAR_TERRAIN_MARGIN_M,
+    originX: grid.originX,
+    originZ: grid.originZ,
+    width: grid.width,
+    height: grid.height,
+    bounds: grid.bounds,
+    citySnapshot: city.source?.retrievedAt ?? null,
+  });
+}
+
 function encodeTerrainBinary(header, validMask, heights) {
   const headerBytes = Buffer.from(JSON.stringify(header), 'utf8');
   const maskBytes = Buffer.from(validMask.buffer, validMask.byteOffset, validMask.byteLength);
@@ -230,6 +300,195 @@ async function fetchElevationBatch(points, batchNumber) {
   throw lastError;
 }
 
+function farBatchPath(cacheDir, batchIndex) {
+  return path.join(cacheDir, `batch-${String(batchIndex).padStart(4, '0')}.json`);
+}
+
+/** Reload only batches produced for the exact same grid and city snapshot. */
+async function readFarBatchCache(cacheDir, snapshotKey, batchLengths) {
+  const cached = new Array(batchLengths.length).fill(null);
+  await Promise.all(
+    batchLengths.map(async (length, batchIndex) => {
+      try {
+        const record = JSON.parse(await fs.readFile(farBatchPath(cacheDir, batchIndex), 'utf8'));
+        if (
+          record.snapshotKey !== snapshotKey ||
+          record.batchIndex !== batchIndex ||
+          !Array.isArray(record.values) ||
+          record.values.length !== length ||
+          !record.values.every((value) => Number.isFinite(value))
+        ) {
+          return;
+        }
+        cached[batchIndex] = record.values;
+      } catch (error) {
+        if (error?.code !== 'ENOENT') {
+          console.warn(`Cache MNT lointain lot ${batchIndex + 1} ignoré : ${error.message}`);
+        }
+      }
+    }),
+  );
+  return cached;
+}
+
+async function writeFarBatchCache(cacheDir, batchIndex, snapshotKey, values) {
+  const destination = farBatchPath(cacheDir, batchIndex);
+  const temporary = `${destination}.tmp-${process.pid}`;
+  await fs.writeFile(temporary, JSON.stringify({ snapshotKey, batchIndex, values }));
+  await fs.rename(temporary, destination);
+}
+
+/** Build (or reuse) the second, far-relief DEM next to the commune DEM. */
+export async function ensureFarTerrain(city, stepM = 100, forceRefresh = false) {
+  const outputPath = path.resolve(process.cwd(), 'public/data/annecy-far-terrain.bin');
+  const manifestPath = path.resolve(process.cwd(), 'public/data/annecy-far-terrain.json');
+  const cacheDir = path.resolve(process.cwd(), FAR_TERRAIN_CACHE_DIR);
+  const grid = createFarTerrainGrid(city, stepM);
+  const snapshotKey = farSnapshotKey(city, grid);
+  const sampleCount = grid.width * grid.height;
+
+  if (!forceRefresh) {
+    try {
+      const [existing, manifestRaw] = await Promise.all([fs.readFile(outputPath), fs.readFile(manifestPath, 'utf8')]);
+      if (existing.length >= 12 && existing.toString('ascii', 0, 8) === MAGIC) {
+        const headerLength = existing.readUInt32LE(8);
+        const headerEnd = 12 + headerLength;
+        const header = JSON.parse(existing.toString('utf8', 12, headerEnd));
+        const manifest = JSON.parse(manifestRaw);
+        const expectedLength = 12 + headerLength + sampleCount * 5;
+        if (
+          existing.length === expectedLength &&
+          header.magic === MAGIC &&
+          header.purpose === 'far-relief' &&
+          header.snapshotKey === snapshotKey &&
+          header.grid?.stepM === stepM &&
+          manifest.snapshotKey === snapshotKey &&
+          manifest.purpose === 'far-relief' &&
+          manifest.grid?.stepM === stepM &&
+          Number(header.quality?.validRatio) >= 0.95
+        ) {
+          console.log(
+            `MNT lointain déjà complet : ${header.grid.width} × ${header.grid.height} points à ${stepM} m sur ±12 km ` +
+              `(${(100 * header.quality.validRatio).toFixed(2)} % valides).`,
+          );
+          console.log('Aucun nouvel appel à l’API altimétrique IGN pour le relief lointain.');
+          return;
+        }
+      }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') {
+        console.warn('MNT lointain existant non réutilisable : ' + error.message);
+      }
+    }
+  }
+
+  await fs.mkdir(cacheDir, { recursive: true });
+  const batches = [];
+  for (let i = 0; i < grid.samplePoints.length; i += MAX_POINTS_PER_REQUEST) {
+    batches.push(grid.samplePoints.slice(i, i + MAX_POINTS_PER_REQUEST));
+  }
+  const cached = forceRefresh
+    ? new Array(batches.length).fill(null)
+    : await readFarBatchCache(
+        cacheDir,
+        snapshotKey,
+        batches.map((batch) => batch.length),
+      );
+
+  const heights = new Float32Array(sampleCount);
+  heights.fill(NO_DATA);
+  let received = 0;
+  let noData = 0;
+  let completedBatches = 0;
+  let nextBatchIndex = 0;
+  let nextRequestStart = Date.now();
+  console.log(
+    `MNT lointain Annecy : grille ${grid.width} × ${grid.height}, résolution ${stepM} m, ` +
+      `${sampleCount} points sur ±12 km, ${batches.length} lots (${cached.filter(Boolean).length} déjà en cache).`,
+  );
+
+  const worker = async () => {
+    while (true) {
+      const batchIndex = nextBatchIndex++;
+      if (batchIndex >= batches.length) return;
+
+      const batch = batches[batchIndex];
+      let values = cached[batchIndex];
+      if (!values) {
+        // Keep request starts at least 220 ms apart, with at most four in flight.
+        const scheduledStart = Math.max(Date.now(), nextRequestStart);
+        nextRequestStart = scheduledStart + MIN_REQUEST_INTERVAL_MS;
+        const waitMs = scheduledStart - Date.now();
+        if (waitMs > 0) await delay(waitMs);
+
+        values = await fetchElevationBatch(batch, batchIndex + 1);
+        await writeFarBatchCache(cacheDir, batchIndex, snapshotKey, values);
+      }
+
+      for (let i = 0; i < batch.length; i++) {
+        const value = values[i];
+        heights[batch[i].index] = value;
+        if (value === NO_DATA) noData++;
+        else received++;
+      }
+
+      completedBatches++;
+      if (completedBatches % 5 === 0 || completedBatches === batches.length) {
+        console.log(
+          `  MNT lointain lots ${completedBatches}/${batches.length} — ${received} altitudes valides, ${noData} sans donnée.`,
+        );
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(4, batches.length) }, () => worker()));
+
+  const header = {
+    schemaVersion: 1,
+    magic: MAGIC,
+    purpose: 'far-relief',
+    marginM: FAR_TERRAIN_MARGIN_M,
+    stepM,
+    snapshotKey,
+    grid: {
+      width: grid.width,
+      height: grid.height,
+      stepM,
+      originX: grid.originX,
+      originZ: grid.originZ,
+      noData: NO_DATA,
+      layout: 'row-major; x increases east, z increases south',
+      horizontalCrs: 'EPSG:2154 local frame from annecy-city.json',
+      originLambert93: city.frame.originLambert93,
+      marginM: FAR_TERRAIN_MARGIN_M,
+      bounds: grid.bounds,
+    },
+    city: { name: 'Annecy', insee: '74010' },
+    citySnapshot: city.source?.retrievedAt ?? null,
+    source: {
+      provider: 'IGN — Géoplateforme / API de calcul altimétrique',
+      endpoint: ALTIMETRY_URL,
+      resource: RESOURCE_ID,
+      requestedAt: new Date().toISOString(),
+      attribution: 'Source : IGN — RGE ALTI® via Géoplateforme.',
+      note: 'Toutes les cellules sont échantillonnées, y compris hors commune, afin de fournir un relief lointain réel. Les altitudes manquantes restent à -99999 et ne sont pas interpolées artificiellement.',
+    },
+    quality: {
+      requestedSamples: sampleCount,
+      validSamples: received,
+      noDataSamples: noData,
+      validRatio: received / sampleCount,
+    },
+  };
+
+  await fs.writeFile(outputPath, encodeTerrainBinary(header, grid.validMask, heights));
+  await fs.writeFile(manifestPath, JSON.stringify(header, null, 2));
+  console.log(
+    `MNT lointain écrit : ${outputPath} — ${received}/${sampleCount} points valides ` +
+      `(${((100 * received) / sampleCount).toFixed(2)} %).`,
+  );
+}
+
 async function run() {
   const inputPath = path.resolve(process.cwd(), 'public/data/annecy-city.json');
   const outputPath = path.resolve(process.cwd(), 'public/data/annecy-terrain.bin');
@@ -238,6 +497,11 @@ async function run() {
   const forceRefresh = process.env.ANNECY_FETCH_FORCE === '1' || process.env.ANNECY_TERRAIN_FORCE === '1';
 
   const city = JSON.parse(await fs.readFile(inputPath, 'utf8'));
+
+  // The far DEM is independent of the commune DEM (and of its early-reuse path).
+  const farStepM = Number(process.env.ANNECY_FAR_TERRAIN_STEP_M ?? 100);
+  await ensureFarTerrain(city, farStepM, forceRefresh);
+
   if (!forceRefresh && city.source?.extractionComplete === true) {
     try {
       const existing = await fs.readFile(outputPath);

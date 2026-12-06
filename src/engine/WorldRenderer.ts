@@ -16,7 +16,7 @@ import {
   type QualityState,
 } from './qualityController';
 import { createTwilightSky, type SkySystem } from './skyDome';
-import { createDistantHorizon } from './distantHorizon';
+import { createDistantHorizon, horizonWorldY } from './distantHorizon';
 import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
 
@@ -1050,7 +1050,10 @@ export class WorldRenderer {
 
     const hour = (this.engine.state.worldTimeSec / 3600) % 24;
     const atmo = this.sky.update(hour, season, px, pz);
-    this.horizon.position.set(px, 0, pz);
+    // L'anneau est en Y relatif au spectateur : il doit suivre l'altitude
+    // absolue du sol, pas Y = 0. Le dôme de ciel, lui, suit la caméra.
+    const groundY = horizonWorldY(groundHeightAt(this.world, sceneId, px, pz));
+    this.horizon.position.set(px, groundY, pz);
     this.sky.group.position.y = this.camera.position.y;
 
     this.scene.background = atmo.horizonColor;

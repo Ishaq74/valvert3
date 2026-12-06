@@ -115,8 +115,10 @@ const ROOT = '/data/annecy-tiles/';
 const WORLD_ID = 'annecy-74010-v1';
 const TILE_LIMIT = 48;
 const MAX_PENDING = 4;
-const MAX_TREES = 7000;
+const MAX_TREES = 18000;
 const TREE_BUCKET = 3;
+/** Rayon de repli du bake VVTILE01 : garder l'échantillonneur runtime aligné. */
+const HEIGHT_FALLBACK_CELLS = 2;
 
 const isPoint = (value: unknown): value is CityPoint =>
   Array.isArray(value) && value.length >= 2 &&
@@ -285,10 +287,16 @@ function centerOf(feature: Feature): CityPoint {
   }
   return best[0] ?? [0, 0];
 }
-function sampleHeight(terrain: Terrain, x: number, z: number): number {
+/**
+ * Échantillonne exactement le maillage rendu (deux triangles par quad, diagonale b↔c,
+ * voir `bake-annecy-tiles.mjs` : indices `a,c,b` puis `b,c,d`). Hors couverture, on
+ * renvoie `null` : un appelant ne doit jamais confondre « absence de donnée » avec
+ * une altitude nulle, surtout à ~450 m d'altitude absolue.
+ */
+function sampleHeight(terrain: Terrain, x: number, z: number): number | null {
   const g = terrain.header.grid;
   const fx = (x - g.originX) / g.stepM, fz = (z - g.originZ) / g.stepM;
-  if (fx < 0 || fz < 0 || fx > g.width - 1 || fz > g.height - 1) return 0;
+  if (fx < 0 || fz < 0 || fx > g.width - 1 || fz > g.height - 1) return null;
   const c0 = Math.min(g.width - 1, Math.floor(fx)), r0 = Math.min(g.height - 1, Math.floor(fz));
   const c1 = Math.min(g.width - 1, c0 + 1), r1 = Math.min(g.height - 1, r0 + 1);
   const at = (c: number, r: number) => r * g.width + c;
@@ -297,16 +305,18 @@ function sampleHeight(terrain: Terrain, x: number, z: number): number {
     ? terrain.heights[i] : NaN);
   if (values.every(Number.isFinite)) {
     const tx = fx - c0, tz = fz - r0;
-    return values[0] * (1 - tx) * (1 - tz) + values[1] * tx * (1 - tz) +
-      values[2] * (1 - tx) * tz + values[3] * tx * tz;
+    const [a, b, c, d] = values;
+    return tx + tz <= 1
+      ? a + tx * (b - a) + tz * (c - a)
+      : d + (1 - tx) * (c - d) + (1 - tz) * (b - d);
   }
-  let best = 0, bestDistance = Infinity;
-  for (let r = Math.max(0, r0 - 3); r <= Math.min(g.height - 1, r0 + 3); r++) {
-    for (let c = Math.max(0, c0 - 3); c <= Math.min(g.width - 1, c0 + 3); c++) {
+  let best: number | null = null, bestDistance = Infinity;
+  for (let r = Math.max(0, r0 - HEIGHT_FALLBACK_CELLS); r <= Math.min(g.height - 1, r0 + HEIGHT_FALLBACK_CELLS); r++) {
+    for (let c = Math.max(0, c0 - HEIGHT_FALLBACK_CELLS); c <= Math.min(g.width - 1, c0 + HEIGHT_FALLBACK_CELLS); c++) {
       const i = at(c, r), value = terrain.heights[i];
       if (terrain.mask[i] !== 1 || !Number.isFinite(value) || value <= g.noData) continue;
-      const d = (c - fx) ** 2 + (r - fz) ** 2;
-      if (d < bestDistance) { bestDistance = d; best = value; }
+      const distance = (c - fx) ** 2 + (r - fz) ** 2;
+      if (distance < bestDistance) { bestDistance = distance; best = value; }
     }
   }
   return best;
@@ -327,19 +337,61 @@ async function json(url: string): Promise<unknown> {
     throw new Error(`Le fichier cartographique local ${url} n’est pas un JSON valide : ${error instanceof Error ? error.message : String(error)}.`);
   }
 }
-function parseTerrain(buffer: ArrayBuffer): Terrain {
+function parseTerrain(buffer: ArrayBuffer, headerOverride?: TerrainHeader): Terrain {
   const bytes = new Uint8Array(buffer), view = new DataView(buffer);
-  if (buffer.byteLength < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== 'VVTERRA1') {
+  const embedded = buffer.byteLength >= 12 && new TextDecoder().decode(bytes.subarray(0, 8)) === 'VVTERRA1';
+  let header: TerrainHeader, dataStart: number;
+  if (embedded) {
+    const headerSize = view.getUint32(8, true);
+    header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + headerSize))) as TerrainHeader;
+    dataStart = 12 + headerSize;
+  } else if (headerOverride) {
+    header = headerOverride;
+    dataStart = 0;
+  } else {
     throw new Error('Signature du MNT Annecy invalide.');
   }
-  const headerSize = view.getUint32(8, true);
-  const header = JSON.parse(new TextDecoder().decode(bytes.subarray(12, 12 + headerSize))) as TerrainHeader;
   const count = header.grid.width * header.grid.height;
-  const maskStart = 12 + headerSize, heightStart = maskStart + count;
+  const maskStart = dataStart, heightStart = maskStart + count;
   if (heightStart + count * 4 !== buffer.byteLength) throw new Error('Longueur du MNT Annecy invalide.');
   const mask = bytes.slice(maskStart, heightStart), heights = new Float32Array(count);
   for (let i = 0; i < count; i++) heights[i] = view.getFloat32(heightStart + i * 4, true);
   return { header, mask, heights };
+}
+
+/** En-tête séparé éventuel (`annecy-far-terrain.json`) pour un .bin sans magie. */
+function normalizeTerrainHeader(raw: unknown): TerrainHeader {
+  const source = raw as Record<string, unknown>;
+  const grid = (source.grid ?? source) as Record<string, unknown>;
+  const bounds = (grid.bounds ?? source.bounds) as Record<string, unknown> | undefined;
+  const width = Number(grid.width), height = Number(grid.height);
+  const stepM = Number(grid.stepM ?? grid.resolutionM ?? source.resolutionM ?? 100);
+  const originX = Number(grid.originX ?? bounds?.minX);
+  const originZ = Number(grid.originZ ?? bounds?.minZ);
+  const noData = Number(grid.noData ?? source.noData ?? -99999);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
+      !Number.isFinite(stepM) || stepM <= 0 || !Number.isFinite(originX) || !Number.isFinite(originZ) ||
+      !Number.isFinite(noData)) throw new Error('En-tête du MNT lointain invalide.');
+  return { grid: { width, height, stepM, originX, originZ, noData } };
+}
+
+async function tryFetchTerrain(binUrl: string, headerUrl: string): Promise<Terrain | null> {
+  let response: Response;
+  try {
+    response = await fetch(binUrl, { cache: 'no-store' });
+  } catch {
+    return null;
+  }
+  if (!response.ok) return null;
+  const buffer = await response.arrayBuffer();
+  const embedded = buffer.byteLength >= 12 &&
+    new TextDecoder().decode(new Uint8Array(buffer, 0, 8)) === 'VVTERRA1';
+  if (embedded) return parseTerrain(buffer);
+  try {
+    return parseTerrain(buffer, normalizeTerrainHeader(await json(headerUrl)));
+  } catch {
+    return null;
+  }
 }
 async function meshPayload(file: string): Promise<Mesh> {
   const response = await fetch(ROOT + file, { cache: 'force-cache' });
@@ -391,11 +443,241 @@ function createGrainTexture(): THREE.CanvasTexture {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 1;
   return t;
 }
+
+type TerrainColorKey = 'grass' | 'forest' | 'meadow' | 'park' | 'rock' | 'shore' | 'water' | 'urban';
+const TERRAIN_COLORS: Record<TerrainColorKey, THREE.Color> = {
+  grass: new THREE.Color(0x8fa070),
+  forest: new THREE.Color(0x5d7e51),
+  meadow: new THREE.Color(0x86a064),
+  park: new THREE.Color(0x70955b),
+  rock: new THREE.Color(0x9d9788),
+  shore: new THREE.Color(0x93a79a),
+  water: new THREE.Color(0x4d7d8d),
+  urban: new THREE.Color(0xa8a49a),
+};
+const COLOR_BUCKET = 128;
+const WATER_REACH = 26;
+const URBAN_REACH = 22;
+const NO_REGIONS: ColorRegion[] = [];
+
+interface ColorRegion {
+  rings: CityPoint[][];
+  paths: CityPoint[][];
+  bounds: [number, number, number, number];
+  key: TerrainColorKey;
+}
+interface TerrainColorIndex {
+  write: (x: number, z: number, normalY: number, out: Float32Array, offset: number) => void;
+}
+
+function regionBounds(points: CityPoint[][], margin: number): [number, number, number, number] | null {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const line of points) for (const p of line) {
+    if (p[0] < minX) minX = p[0];
+    if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minZ) minZ = p[1];
+    if (p[1] > maxZ) maxZ = p[1];
+  }
+  return Number.isFinite(minX) ? [minX - margin, minZ - margin, maxX + margin, maxZ + margin] : null;
+}
+function regionContains(region: ColorRegion, point: CityPoint): boolean {
+  return region.rings.some((polygon) =>
+    polygon.length > 0 && containsRing(point, polygon[0]) &&
+    !polygon.slice(1).some((hole) => containsRing(point, hole)));
+}
+function regionDistance(region: ColorRegion, point: CityPoint): number {
+  if (regionContains(region, point)) return 0;
+  let best = Infinity;
+  for (const polygon of region.rings) {
+    if (polygon[0]) best = Math.min(best, nearestPointOnRing(point, polygon[0]).distance);
+  }
+  for (const path of region.paths) for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1], b = path[i];
+    const dx = b[0] - a[0], dz = b[1] - a[1], lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 1e-8
+      ? THREE.MathUtils.clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dz) / lengthSq, 0, 1)
+      : 0;
+    best = Math.min(best, Math.hypot(a[0] + dx * t - point[0], a[1] + dz * t - point[1]));
+  }
+  return best;
+}
+
+/**
+ * Index spatial unique (128 m) sur les polyégones IGN : on ne teste que les
+ * quelques régions de la cellule courante, jamais les 3 110 surfaces de végétation
+ * ni les 30 245 emprises pour chaque sommet de tuile 10 m.
+ */
+function createTerrainColorIndex(city: City): TerrainColorIndex {
+  const vegetation = new Map<string, ColorRegion[]>();
+  const hydrology = new Map<string, ColorRegion[]>();
+  const urban = new Map<string, ColorRegion[]>();
+  const insert = (map: Map<string, ColorRegion[]>, region: ColorRegion) => {
+    const [minX, minZ, maxX, maxZ] = region.bounds;
+    for (let cz = Math.floor(minZ / COLOR_BUCKET); cz <= Math.floor(maxZ / COLOR_BUCKET); cz++) {
+      for (let cx = Math.floor(minX / COLOR_BUCKET); cx <= Math.floor(maxX / COLOR_BUCKET); cx++) {
+        const key = `${cx}:${cz}`;
+        const bucket = map.get(key);
+        if (bucket) bucket.push(region); else map.set(key, [region]);
+      }
+    }
+  };
+  const region = (rings: CityPoint[][], paths: CityPoint[][], margin: number, key: TerrainColorKey): ColorRegion | null => {
+    const bounds = regionBounds([...rings.flat(), ...paths.flat()], margin);
+    return bounds ? { rings, paths, bounds, key } : null;
+  };
+
+  for (const feature of city.features.vegetation) {
+    const nature = feature.nature ?? '';
+    const key: TerrainColorKey = /forêt|bois|bosquet/i.test(nature) ? 'forest'
+      : /parc|jardin|verger|espace vert/i.test(nature) ? 'park' : 'meadow';
+    const item = region(polygonRings(feature.geometry), [], 0, key);
+    if (item) insert(vegetation, item);
+  }
+  for (const feature of city.features.waterAreas) {
+    const item = region(polygonRings(feature.geometry), [], WATER_REACH, 'water');
+    if (item) insert(hydrology, item);
+  }
+  for (const feature of city.features.waterways) {
+    const item = region([], linePaths(feature.geometry), WATER_REACH, 'water');
+    if (item) insert(hydrology, item);
+  }
+  for (const feature of city.features.buildings) {
+    const item = region(polygonRings(feature.geometry), [], URBAN_REACH, 'urban');
+    if (item) insert(urban, item);
+  }
+
+  const lookup = (map: Map<string, ColorRegion[]>, x: number, z: number): ColorRegion[] =>
+    map.get(`${Math.floor(x / COLOR_BUCKET)}:${Math.floor(z / COLOR_BUCKET)}`) ?? NO_REGIONS;
+  return {
+    write(x, z, normalY, out, offset) {
+      const point: CityPoint = [x, z];
+      const inBounds = (item: ColorRegion) => {
+        const [minX, minZ, maxX, maxZ] = item.bounds;
+        return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+      };
+      let base = TERRAIN_COLORS.grass;
+      for (const item of lookup(vegetation, x, z)) {
+        if (!inBounds(item) || !regionContains(item, point)) continue;
+        base = TERRAIN_COLORS[item.key];
+        break;
+      }
+      let r = base.r, g = base.g, b = base.b;
+      const slope = Math.acos(THREE.MathUtils.clamp(normalY, 0, 1)) * (180 / Math.PI);
+      if (slope > 35) {
+        const t = Math.min(1, (slope - 35) / 20), rock = TERRAIN_COLORS.rock;
+        r += (rock.r - r) * t; g += (rock.g - g) * t; b += (rock.b - b) * t;
+      }
+      for (const item of lookup(urban, x, z)) {
+        if (!inBounds(item)) continue;
+        const d = regionDistance(item, point);
+        if (d >= URBAN_REACH) continue;
+        const t = d === 0 ? 0.85 : 0.85 * (1 - d / URBAN_REACH), c = TERRAIN_COLORS.urban;
+        r += (c.r - r) * t; g += (c.g - g) * t; b += (c.b - b) * t;
+      }
+      for (const item of lookup(hydrology, x, z)) {
+        if (!inBounds(item)) continue;
+        const d = regionDistance(item, point);
+        if (d === 0) {
+          const c = TERRAIN_COLORS.water;
+          r = c.r; g = c.g; b = c.b; break;
+        }
+        if (d >= WATER_REACH) continue;
+        const t = 0.9 * (1 - d / WATER_REACH), c = TERRAIN_COLORS.shore;
+        r += (c.r - r) * t; g += (c.g - g) * t; b += (c.b - b) * t;
+      }
+      out[offset] = r; out[offset + 1] = g; out[offset + 2] = b;
+    },
+  };
+}
+
+function applyTerrainColors(geometry: THREE.BufferGeometry, index: TerrainColorIndex): void {
+  const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!pos) return;
+  const colors = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    index.write(pos.getX(i), pos.getZ(i), nor ? nor.getY(i) : 1, colors, i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+/**
+ * Un seul maillage pour le relief hors commune (bbox + 12 km, pas 100 m). Il reste
+ * en coordonnées absolues : WorldRenderer ne doit pas le recentrer sur la caméra.
+ * `fog: false` est indispensable avec fogDensity = 0.0004, sinon les massifs
+ * disparaissent avant 5 km ; la perspective aérienne est portée par les couleurs.
+ */
+function buildFarReliefMesh(far: Terrain, bounds: WorldBounds): THREE.Mesh {
+  const g = far.header.grid;
+  const minX = g.originX, maxX = g.originX + (g.width - 1) * g.stepM;
+  const minZ = g.originZ, maxZ = g.originZ + (g.height - 1) * g.stepM;
+  const stepM = 100;
+  const columns = Math.max(2, Math.floor((maxX - minX) / stepM) + 1);
+  const rows = Math.max(2, Math.floor((maxZ - minZ) / stepM) + 1);
+  const positions = new Float32Array(columns * rows * 3);
+  const colors = new Float32Array(columns * rows * 3);
+  const indices = new Uint32Array((columns - 1) * (rows - 1) * 6);
+  let fallbackHeight: number | null = null;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const x = Math.min(maxX, minX + c * stepM), z = Math.min(maxZ, minZ + r * stepM);
+      const i = r * columns + c, height = sampleHeight(far, x, z);
+      if (height !== null && fallbackHeight === null) fallbackHeight = height;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = height ?? Number.NaN;
+      positions[i * 3 + 2] = z;
+    }
+  }
+  if (fallbackHeight === null) fallbackHeight = 0;
+  for (let i = 0; i < columns * rows; i++) {
+    if (!Number.isFinite(positions[i * 3 + 1])) positions[i * 3 + 1] = fallbackHeight;
+  }
+  let cursor = 0;
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < columns - 1; c++) {
+      const a = r * columns + c, b = a + 1, below = a + columns, d = below + 1;
+      if (![a, b, below, d].every((i) => Number.isFinite(positions[i * 3 + 1]))) continue;
+      indices[cursor++] = a; indices[cursor++] = below; indices[cursor++] = b;
+      indices[cursor++] = b; indices[cursor++] = below; indices[cursor++] = d;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices.subarray(0, cursor), 1));
+  geometry.computeVertexNormals();
+  const normals = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const valley = new THREE.Color(0x6f8a5a), rock = new THREE.Color(0x99968c);
+  const snow = new THREE.Color(0xd7dcd8), haze = new THREE.Color(0xb9c9d2);
+  const tint = new THREE.Color();
+  for (let i = 0; i < columns * rows; i++) {
+    const x = positions[i * 3], y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+    const slope = Math.acos(THREE.MathUtils.clamp(normals.getY(i), 0, 1)) * (180 / Math.PI);
+    tint.copy(valley);
+    if (y > 900) tint.lerp(rock, THREE.MathUtils.clamp((y - 900) / 500, 0, 1));
+    if (slope > 35) tint.lerp(rock, Math.min(1, (slope - 35) / 20));
+    if (y > 1700) tint.lerp(snow, THREE.MathUtils.clamp((y - 1700) / 450, 0, 1));
+    const dx = Math.max(bounds.minX - x, 0, x - bounds.maxX);
+    const dz = Math.max(bounds.minZ - z, 0, z - bounds.maxZ);
+    const distance = Math.hypot(dx, dz);
+    const air = 0.82 * THREE.MathUtils.clamp((distance - 1500) / 13000, 0, 1);
+    if (air > 0) tint.lerp(haze, air);
+    colors[i * 3] = tint.r; colors[i * 3 + 1] = tint.g; colors[i * 3 + 2] = tint.b;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.computeBoundingSphere();
+  const material = new THREE.MeshLambertMaterial({
+    color: 0xffffff, vertexColors: true, side: THREE.DoubleSide, fog: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'Annecy · relief lointain IGN';
+  return mesh;
+}
+
 /**
  * Les tuiles cuites ne contiennent que positions + normales (pas d'UV). On génère
  * ici des UV monde (planaires) + couleurs de sommet pour pouvoir texturer sans coût GPU notable.
  */
-function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string): void {
+function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string, colorIndex?: TerrainColorIndex): void {
   const pos = geometry.getAttribute('position') as THREE.BufferAttribute;
   const nor = geometry.getAttribute('normal') as THREE.BufferAttribute | undefined;
   if (!pos) return;
@@ -404,6 +686,7 @@ function decorateTileGeometry(geometry: THREE.BufferGeometry, kind: string): voi
     const k = kind === 'terrain' ? 1 / 5 : kind === 'roads' ? 1 / 5 : 1 / 3;
     for (let i = 0; i < n; i++) { uv[i * 2] = pos.getX(i) * k; uv[i * 2 + 1] = pos.getZ(i) * k; }
     geometry.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (kind === 'terrain' && colorIndex) applyTerrainColors(geometry, colorIndex);
     return;
   }
   const BAY = 2.2 * 4, STOREY = 3.1;
@@ -581,6 +864,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
   constructor(
     private tiles: Tile[],
     private materials: Record<string, THREE.Material>,
+    private colorIndex: TerrainColorIndex,
     private onTileChange?: (tile: Tile, loaded: boolean) => void,
   ) { this.byId = new Map(tiles.map((tile) => [tile.id, tile])); }
   private unload(id: string, group: THREE.Group): void {
@@ -607,10 +891,10 @@ class AnnecyTileStreamer implements BakedStreamerView {
     const queue = near.map((entry) => entry.tile).filter((tile) => !this.active.has(tile.id) && !this.pending.has(tile.id));
     let cursor = 0;
     const pump = () => {
-      if (this.disposed || cursor >= queue.length || this.pending.size >= 4) return;
+      if (this.disposed || cursor >= queue.length || this.pending.size >= MAX_PENDING) return;
       void this.load(queue[cursor++]).finally(pump);
     };
-    for (let i = 0; i < 4; i++) pump();
+    for (let i = 0; i < MAX_PENDING; i++) pump();
   }
   private async load(tile: Tile): Promise<void> {
     if (this.disposed || this.pending.has(tile.id) || this.active.has(tile.id)) return;
@@ -619,7 +903,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
       for (const [kind, file] of Object.entries(tile.files)) {
         if (!file || !this.materials[kind]) continue;
         const payload = await meshPayload(file), geometry = asGeometry(payload);
-        decorateTileGeometry(geometry, kind);
+        decorateTileGeometry(geometry, kind, this.colorIndex);
         group.add(new THREE.Mesh(geometry, this.materials[kind]));
       }
       if (this.disposed || generation !== this.generation) {
@@ -628,7 +912,7 @@ class AnnecyTileStreamer implements BakedStreamerView {
       }
       this.active.set(tile.id, group); this.group.add(group);
       this.onTileChange?.(tile, true);
-      while (this.active.size > 48) {
+      while (this.active.size > TILE_LIMIT) {
         const oldest = this.active.entries().next().value as [string, THREE.Group] | undefined;
         if (!oldest) break;
         this.unload(oldest[0], oldest[1]);
@@ -713,7 +997,7 @@ function createRoadClearance(city: City, clearanceM = 5): (x: number, z: number)
   };
 }
 
-function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof createCityCollisionIndex>): {
+function treeMeshes(city: City, heightAt: (x: number, z: number) => number, collision: ReturnType<typeof createCityCollisionIndex>): {
   spots: TreeSpot[]; meshes: TreeMeshes; dispose: () => void;
 } {
   let seed = 0x2f6e2b1;
@@ -722,31 +1006,40 @@ function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof c
   const nearRoad = createRoadClearance(city, 5);
   const add = (x: number, z: number, kind?: number, mappedPoint = false) => {
     if (
-      spots.length >= 7000 ||
+      spots.length >= MAX_TREES ||
       isCityPositionBlocked(collision, x, z, 0.25) ||
       (!mappedPoint && nearRoad(x, z))
     ) return;
     const key = `${Math.round(x / 3)}:${Math.round(z / 3)}`;
     if (occupied.has(key)) return;
     occupied.add(key);
-    spots.push({ x, z, y: sampleHeight(terrain, x, z), kind: kind ?? (random() < .18 ? 0 : random() < .25 ? 2 : 1), s: .78 + random() * .52 });
+    spots.push({ x, z, y: heightAt(x, z), kind: kind ?? (random() < .18 ? 0 : random() < .25 ? 2 : 1), s: .78 + random() * .52 });
   };
+  // Les 7 447 arbres OSM ponctuels passent en premier et ne sont plus tronqués.
   for (const item of city.osmExtras ?? []) if (item.kind === 'tree') add(item.x, item.z, undefined, true);
   for (const feature of city.features.vegetation) {
-    if (spots.length >= 7000) break;
-    if (!/forêt|bois|alignement|haie|verger|bosquet|parc arboré/i.test(feature.nature ?? '')) continue;
+    if (spots.length >= MAX_TREES) break;
+    const nature = feature.nature ?? '';
+    if (!/forêt|bois|alignement|haie|verger|bosquet|parc arboré/i.test(nature)) continue;
+    // Densités distinctes : une forêt est plus fourrée qu'un parc, une haie plus
+    // dense au mètre linéaire qu'un verger.
+    const forest = /forêt|bois|bosquet/i.test(nature);
+    const hedge = /haie|alignement/i.test(nature);
+    const orchard = /verger/i.test(nature);
+    const divisor = forest ? 70 : hedge ? 45 : orchard ? 95 : 150;
+    const cap = forest ? 260 : hedge ? 90 : orchard ? 130 : 110;
     for (const polygon of polygonRings(feature.geometry)) {
       const ring = polygon[0]; if (!ring || ring.length < 4) continue;
       const minX = Math.min(...ring.map((p) => p[0])), maxX = Math.max(...ring.map((p) => p[0]));
       const minZ = Math.min(...ring.map((p) => p[1])), maxZ = Math.max(...ring.map((p) => p[1]));
       const area = Math.abs(ring.reduce((sum, a, i) => { const b = ring[(i + 1) % ring.length]; return sum + a[0] * b[1] - b[0] * a[1]; }, 0)) / 2;
-      const target = Math.min(180, Math.max(1, Math.floor(area / 125)));
+      const target = Math.min(cap, Math.max(1, Math.floor(area / divisor)));
       let accepted = 0;
       for (let attempt = 0; attempt < target * 9 + 12 && accepted < target; attempt++) {
         const x = minX + random() * (maxX - minX), z = minZ + random() * (maxZ - minZ);
         if (!containsRing([x, z], ring) || polygon.slice(1).some((hole) => containsRing([x, z], hole))) continue;
         const before = spots.length; add(x, z); if (spots.length > before) accepted++;
-        if (spots.length >= 7000) break;
+        if (spots.length >= MAX_TREES) break;
       }
     }
   }
@@ -793,7 +1086,7 @@ function treeMeshes(city: City, terrain: Terrain, collision: ReturnType<typeof c
 
 function addWorldFurniture(
   city: City,
-  terrain: Terrain,
+  heightAt: (x: number, z: number) => number,
   group: THREE.Group,
   collision: ReturnType<typeof createCityCollisionIndex>,
 ): {
@@ -817,7 +1110,7 @@ function addWorldFurniture(
       benches.push({ id: `bench-valvert-estime-${i + 1}`, x: road.p[0], z: road.p[1], ry: road.yaw, estimated: true, name: 'Banc de parc (emplacement estimé)' });
     });
   }
-  const lamps = extras.filter((x) => x.kind === 'street-lamp').map((x) => ({ x: x.x, z: x.z, y: sampleHeight(terrain, x.x, x.z) }));
+  const lamps = extras.filter((x) => x.kind === 'street-lamp').map((x) => ({ x: x.x, z: x.z, y: heightAt(x.x, x.z) }));
   if (!lamps.length) {
     const seen = new Set<string>();
     for (const road of city.features.roads) {
@@ -838,7 +1131,7 @@ function addWorldFurniture(
           const key = `${Math.round(x / 25)}:${Math.round(z / 25)}`;
           if (seen.has(key)) continue;
           seen.add(key);
-          lamps.push({ x, z, y: sampleHeight(terrain, x, z) });
+          lamps.push({ x, z, y: heightAt(x, z) });
         }
       }
     }
@@ -854,7 +1147,7 @@ function addWorldFurniture(
   const backs = new THREE.InstancedMesh(benchBack, wood, benches.length);
   const legs = new THREE.InstancedMesh(benchIron, iron, benches.length * 2);
   benches.forEach((bench, i) => {
-    const y = sampleHeight(terrain, bench.x, bench.z);
+    const y = heightAt(bench.x, bench.z);
     dummy.position.set(bench.x, y + .48, bench.z); dummy.rotation.set(0, bench.ry, 0); dummy.scale.set(1, 1, 1); dummy.updateMatrix(); seats.setMatrixAt(i, dummy.matrix);
     dummy.position.set(bench.x, y + .85, bench.z); dummy.updateMatrix(); backs.setMatrixAt(i, dummy.matrix);
     for (let side = -1; side <= 1; side += 2) {
@@ -875,7 +1168,7 @@ function addWorldFurniture(
 
   const markerObjects: THREE.Object3D[] = [];
   for (const item of furniture) {
-    const marker = new THREE.Group(), y = sampleHeight(terrain, item.x, item.z);
+    const marker = new THREE.Group(), y = heightAt(item.x, item.z);
     if (item.kind === 'bus-stop') {
       const shell = new THREE.Mesh(new THREE.BoxGeometry(2.5, 2.2, 1), new THREE.MeshLambertMaterial({ color: 0x52636c }));
       shell.position.y = 1.1; marker.add(shell);
@@ -900,8 +1193,8 @@ function addWorldFurniture(
   };
 }
 
-function addDoor(group: THREE.Group, terrain: Terrain, anchor: DoorAnchor, width: number, color: number): void {
-  const base = sampleHeight(terrain, anchor.x, anchor.z), door = new THREE.Group();
+function addDoor(group: THREE.Group, heightAt: (x: number, z: number) => number, anchor: DoorAnchor, width: number, color: number): void {
+  const base = heightAt(anchor.x, anchor.z), door = new THREE.Group();
   const frameMat = new THREE.MeshLambertMaterial({ color: 0x252a2d }), leafMat = new THREE.MeshLambertMaterial({ color });
   const frame = new THREE.Mesh(new THREE.BoxGeometry(width + .3, 2.5, .15), frameMat);
   frame.position.y = 1.25;
@@ -930,6 +1223,11 @@ export async function loadAnnecyWorld(
   }
   const terrainBuffer = await terrainResponse.arrayBuffer();
 
+  await report('Recherche du MNT lointain (annecy-far-terrain.bin)…');
+  const farTerrain = await tryFetchTerrain('/data/annecy-far-terrain.bin', '/data/annecy-far-terrain.json');
+  if (farTerrain) await report('MNT lointain détecté : relief paysager étendu disponible.');
+  else await report('MNT lointain absent : relief paysager ignoré, la scène reste chargée.');
+
   await report('Lecture du manifeste des tuiles 3D locales…');
   const manifestRaw = await json(ROOT + 'manifest.json');
 
@@ -945,6 +1243,11 @@ export async function loadAnnecyWorld(
   const bounds = city.frame.bounds;
   const maxSpan = Math.ceil(Math.max(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
   const hw = maxSpan + 1;
+  // MNT communal d'abord, MNT lointain en repli. Les objets de scène restent
+  // toujours finis (un arbre ou une porte ne doit jamais recevoir NaN).
+  const heightAt = (x: number, z: number): number =>
+    sampleHeight(terrain, x, z) ?? sampleHeight(farTerrain, x, z) ?? 0;
+  const colorIndex = createTerrainColorIndex(city);
   const collision = createCityCollisionIndex(city, 100);
   const treeCollisionBuckets = new Map<string, TreeSpot[]>();
   const treeCellSize = 8;
@@ -1066,7 +1369,7 @@ export async function loadAnnecyWorld(
   const grain = createGrainTexture();
   const tileMask = createTileMask(manifest.tiles, manifest.tileSizeM ?? 500);
   const materials: Record<string, THREE.Material> = {
-    terrain: new THREE.MeshLambertMaterial({ color: 0x8fa070, map: grain }),
+    terrain: new THREE.MeshLambertMaterial({ color: 0xffffff, map: grain, vertexColors: true }),
     roads: new THREE.MeshLambertMaterial({ color: 0x55595b, map: grain }),
     sidewalks: new THREE.MeshLambertMaterial({ color: 0xc2c0b3, map: grain }),
     buildings: new THREE.MeshLambertMaterial({ color: 0xffffff, map: createBuildingFacadeTexture(), vertexColors: true }),
@@ -1078,24 +1381,35 @@ export async function loadAnnecyWorld(
     'waterways-overview': new THREE.LineBasicMaterial({ color: 0x73c2df, transparent: true, opacity: .9 }),
   };
   for (const [kind, file] of Object.entries(manifest.overviewFiles ?? {})) {
-    if (!file) continue;
+    // La végétation est désormais portée par les couleurs de sommet du terrain :
+    // ni téléchargement ni ~176 k triangles de maillage d'aperçu (matériau conservé).
+    if (!file || kind === 'vegetation') continue;
     await report(`Chargement du maillage global : ${kind} (${file})…`);
     const geometry = asGeometry(await meshPayload(file));
-    const object = kind === 'terrain' || kind === 'water' || kind === 'vegetation'
+    if (kind === 'terrain') applyTerrainColors(geometry, colorIndex);
+    const object = kind === 'terrain' || kind === 'water'
       ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
       : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
     // Le maillage global (50 m) est masqué là où une tuile détaillée est chargée,
-    // sinon il recouvre routes, trottoirs et bâtiments (z-fighting entre 50 m et 10 m).
+    // sinon il recouvre routes, trottoirs, bâtiments et hydrographie (z-fighting).
     // Matériau propre (libéré avec les autres) : le masque ne doit pas toucher les tuiles détaillées.
     if (kind === 'terrain') object.material = materials['terrain-overview'] = materials.terrain.clone();
-    if (kind === 'terrain' || kind === 'roads' || kind === 'buildings') tileMask.apply(object.material as THREE.Material);
+    if (kind === 'terrain' || kind === 'roads' || kind === 'buildings' || kind === 'water' || kind === 'waterways') {
+      tileMask.apply(object.material as THREE.Material);
+    }
     object.frustumCulled = true; exteriorGroup.add(object);
   }
   await report(`Préparation des ${manifest.tiles.length.toLocaleString('fr-FR')} tuiles 3D détaillées…`);
-  const streamer = new AnnecyTileStreamer(manifest.tiles, materials, (tile, loaded) => tileMask.set(tile, loaded));
+  const streamer = new AnnecyTileStreamer(manifest.tiles, materials, colorIndex, (tile, loaded) => tileMask.set(tile, loaded));
   exteriorGroup.add(streamer.group);
+  let farReliefMesh: THREE.Mesh | null = null;
+  if (farTerrain) {
+    await report('Construction du maillage de relief lointain (IGN, bbox + 12 km)…');
+    farReliefMesh = buildFarReliefMesh(farTerrain, bounds);
+    exteriorGroup.add(farReliefMesh);
+  }
   await report('Construction des arbres issus des données cartographiques…');
-  const forest = treeMeshes(city, terrain, collision);
+  const forest = treeMeshes(city, heightAt, collision);
   for (const tree of forest.spots) {
     const key = treeBucketKey(tree.x, tree.z);
     const bucket = treeCollisionBuckets.get(key);
@@ -1105,10 +1419,10 @@ export async function loadAnnecyWorld(
   forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
   forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
   await report('Placement du mobilier urbain et des lampadaires…');
-  const street = addWorldFurniture(city, terrain, exteriorGroup, collision);
-  addDoor(exteriorGroup, terrain, aptDoor, 1.5, 0x6f4a32);
-  addDoor(exteriorGroup, terrain, claireHomeDoor, 1.5, 0x7b5d86);
-  addDoor(exteriorGroup, terrain, schoolDoor, 2, 0x36536b);
+  const street = addWorldFurniture(city, heightAt, exteriorGroup, collision);
+  addDoor(exteriorGroup, heightAt, aptDoor, 1.5, 0x6f4a32);
+  addDoor(exteriorGroup, heightAt, claireHomeDoor, 1.5, 0x7b5d86);
+  addDoor(exteriorGroup, heightAt, schoolDoor, 2, 0x36536b);
 
   await report('Assemblage final de la scène et des éclairages…');
   const shadowTexture = createSoftShadowTexture();

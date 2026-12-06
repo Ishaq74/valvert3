@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "magic": "VVTERRA1",
+  "purpose": "far-relief",
+  "marginM": 12000,
+  "stepM": 100,
+  "snapshotKey": "{\"stepM\":100,\"marginM\":12000,\"originX\":-17900,\"originZ\":-20300,\"width\":359,\"height\":407,\"bounds\":{\"minX\":-17880.2,\"maxX\":17880.2,\"minZ\":-20287,\"maxZ\":20287},\"citySnapshot\":\"2026-11-30T16:18:59.443Z\"}",
+  "grid": {
+    "width": 359,
+    "height": 407,
+    "stepM": 100,
+    "originX": -17900,
+    "originZ": -20300,
+    "noData": -99999,
+    "layout": "row-major; x increases east, z increases south",
+    "horizontalCrs": "EPSG:2154 local frame from annecy-city.json",
+    "originLambert93": [
+      942468.9,
+      6538276
+    ],
+    "marginM": 12000,
+    "bounds": {
+      "minX": -17880.2,
+      "maxX": 17880.2,
+      "minZ": -20287,
+      "maxZ": 20287
+    }
+  },
+  "city": {
+    "name": "Annecy",
+    "insee": "74010"
+  },
+  "citySnapshot": "2026-11-30T16:18:59.443Z",
+  "source": {
+    "provider": "IGN — Géoplateforme / API de calcul altimétrique",
+    "endpoint": "https://data.geopf.fr/altimetrie/1.0/calcul/alti/rest/elevation.json",
+    "resource": "ign_rge_alti_wld",
+    "requestedAt": "2026-12-04T18:32:17.796Z",
+    "attribution": "Source : IGN — RGE ALTI® via Géoplateforme.",
+    "note": "Toutes les cellules sont échantillonnées, y compris hors commune, afin de fournir un relief lointain réel. Les altitudes manquantes restent à -99999 et ne sont pas interpolées artificiellement."
+  },
+  "quality": {
+    "requestedSamples": 146113,
+    "validSamples": 146113,
+    "noDataSamples": 0,
+    "validRatio": 1
+  }
+}

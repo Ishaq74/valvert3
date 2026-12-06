@@ -4,20 +4,26 @@ Val Vert II est un jeu narratif 3D dont le récit est centré sur le secteur du 
 
 ## Installation et premier lancement
 
-Les données communales et les meshes détaillés ne sont pas stockés dans Git : ils sont générés localement depuis les services IGN et, lorsque disponibles, OpenStreetMap.
+Les données communales et les meshes détaillés sont **versionnés dans Git** (`public/data/` : 1 376 fichiers, environ 210 MiB, dont 1 209 tuiles). Le premier lancement fonctionne donc sans téléchargement ni génération locale. Les commandes de cartographie ci-dessous servent uniquement à **régénérer volontairement** le snapshot depuis les services IGN et, lorsque disponibles, OpenStreetMap.
 
 ```bash
 pnpm install
-pnpm cartography:annecy
 pnpm dev
 ```
 
+Pour actualiser le snapshot (facultatif, nécessite l'accès aux services IGN/OSM) :
+
+```bash
+pnpm cartography:annecy
+```
+
 La commande de génération enchaîne :
+
 1. l'extraction BD TOPO IGN (routes, voies nommées, bâtiments, végétation, eau, équipements, toponymes et limites) ;
 2. le MNT RGE ALTI IGN à 10 m ;
 3. le bake des tuiles terrain, chaussées, trottoirs et bâtiments.
 
-Les fichiers sont placés sous `public/data/` et ignorés par Git. La récupération du mobilier et des arbres individuels OSM est facultative ; les manifestes enregistrent le nombre récupéré et les attributions. Les arbres échantillonnés dans les zones boisées IGN et les lampadaires estimés sont des éléments explicitement générés, et non des relevés individuels.
+Les fichiers générés sont placés sous `public/data/` et **committés avec le projet** : l'application les lit localement au démarrage. La récupération du mobilier et des arbres individuels OSM est facultative ; les manifestes enregistrent le nombre récupéré et les attributions. Les arbres échantillonnés dans les zones boisées IGN et les lampadaires estimés sont des éléments explicitement générés, et non des relevés individuels. Les défauts géographiques encore ouverts et leurs critères de correction sont détaillés dans [docs/audit/corrections-exterieur.md](docs/audit/corrections-exterieur.md).
 
 ## Monde jouable
 

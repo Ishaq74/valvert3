@@ -170,14 +170,15 @@ export function sampleHeight(terrain, x, z) {
     terrain.mask[index] === 1 && terrain.heights[index] > NO_DATA ? terrain.heights[index] : NaN,
   );
   if (values.every(Number.isFinite)) {
+    // The rendered mesh triangulates each quad a,c,b / b,c,d (diagonal b-c).
+    // Interpolate inside that exact triangle: physics and draped objects must
+    // not float above the visible ground.
     const tx = fx - c0;
     const tz = fz - r0;
-    return (
-      values[0] * (1 - tx) * (1 - tz) +
-      values[1] * tx * (1 - tz) +
-      values[2] * (1 - tx) * tz +
-      values[3] * tx * tz
-    );
+    if (tx + tz <= 1) {
+      return values[0] * (1 - tx - tz) + values[1] * tx + values[2] * tz;
+    }
+    return values[3] * (tx + tz - 1) + values[1] * (1 - tz) + values[2] * (1 - tx);
   }
 
   let best = null;
@@ -325,85 +326,187 @@ function buildTerrainTiles(terrain, tiles) {
   }
 }
 
+const ROAD_STEP_M = 4;
+const ROAD_LIFT_M = 0.18;
+const BRIDGE_DECK_M = 0.8;
+const UPPER_LEVEL_M = 8;
+const TUNNEL_PORTAL_M = 12;
+
+/** Code BD TOPO `position_par_rapport_au_sol` -> explicit road class. */
+function roadSurfaceClass(road) {
+  const code = String(road.surfacePosition ?? '0');
+  if (code === '1') return 'bridge';
+  if (code === '-1') return 'tunnel';
+  if (code === '2') return 'upper-level';
+  return 'ground';
+}
+
+function edgeNormal(dirX, dirZ, nx, nz, alongSlope, acrossSlope) {
+  const vx = -alongSlope * dirX - acrossSlope * nx;
+  const vy = 1;
+  const vz = -alongSlope * dirZ - acrossSlope * nz;
+  const length = Math.hypot(vx, vy, vz);
+  return [vx / length, vy / length, vz / length];
+}
+
+/**
+ * Rebuild a road as a continuous strip: every polyline is resampled every
+ * ROAD_STEP_M, and both pavement edges get their own height sample. The old
+ * one-quad-per-segment version left long quads floating over the 10 m DEM.
+ */
 export function buildRoadTiles(city, terrain, tiles) {
-  let roadSegments = 0;
-  let sidewalkSegments = 0;
-  let estimatedWidths = 0;
+  const statistics = {
+    roadSegments: 0,
+    sidewalkSegments: 0,
+    estimatedWidths: 0,
+    maxSegmentLengthM: 0,
+    bridgeSegments: 0,
+    tunnelPortals: 0,
+    upperLevelSegments: 0,
+    railingSegments: 0,
+  };
 
   for (const road of city.features.roads ?? []) {
     const width = roadWidth(road);
     const suppliedWidth = Number(road.widthM);
-    if (!Number.isFinite(suppliedWidth) || suppliedWidth <= 0) estimatedWidths++;
+    if (!Number.isFinite(suppliedWidth) || suppliedWidth <= 0) statistics.estimatedWidths++;
     const half = width / 2;
     const isUrban = road.urban === true;
     const sidewalkWidth = isUrban ? 1.5 : 0;
+    const surfaceClass = roadSurfaceClass(road);
 
     for (const line of linePaths(road.geometry)) {
+      if (line.length < 2) continue;
+      const lengths = [];
+      let totalLength = 0;
+      for (let i = 1; i < line.length; i++) {
+        const length = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
+        lengths.push(length);
+        totalLength += length;
+      }
+      if (totalLength < 0.1) continue;
+      const deckStart = sampleHeight(terrain, line[0][0], line[0][1]) ?? 0;
+      const deckEnd = sampleHeight(terrain, line.at(-1)[0], line.at(-1)[1]) ?? deckStart;
+      let travelled = 0;
+
       for (let i = 1; i < line.length; i++) {
         const a = line[i - 1];
         const b = line[i];
-        if (!a || !b) continue;
-        const dx = b[0] - a[0];
-        const dz = b[1] - a[1];
-        const length = Math.hypot(dx, dz);
+        const length = lengths[i - 1];
         if (length < 0.1) continue;
-        const nx = -dz / length;
-        const nz = dx / length;
+        const dirX = (b[0] - a[0]) / length;
+        const dirZ = (b[1] - a[1]) / length;
+        const nx = -dirZ;
+        const nz = dirX;
+        const steps = Math.max(1, Math.ceil(length / ROAD_STEP_M));
+        const stepLength = length / steps;
         const pad = half + sidewalkWidth + 2;
         const minTileX = Math.floor((Math.min(a[0], b[0]) - pad) / TILE_SIZE_M);
         const maxTileX = Math.floor((Math.max(a[0], b[0]) + pad) / TILE_SIZE_M);
         const minTileZ = Math.floor((Math.min(a[1], b[1]) - pad) / TILE_SIZE_M);
         const maxTileZ = Math.floor((Math.max(a[1], b[1]) + pad) / TILE_SIZE_M);
 
-        const y0 = sampleHeight(terrain, a[0], a[1]);
-        const y1 = sampleHeight(terrain, b[0], b[1]);
-        if (y0 === null || y1 === null) continue;
-        const lift = 0.06;
-        const asphalt = [
-          [a[0] + nx * half, y0 + lift, a[1] + nz * half, 0, 1, 0],
-          [a[0] - nx * half, y0 + lift, a[1] - nz * half, 0, 1, 0],
-          [b[0] + nx * half, y1 + lift, b[1] + nz * half, 0, 1, 0],
-          [b[0] - nx * half, y1 + lift, b[1] - nz * half, 0, 1, 0],
-        ];
+        const crossSection = (point, distance) => {
+          const centerY = sampleHeight(terrain, point[0], point[1]);
+          let leftY = sampleHeight(terrain, point[0] + nx * half, point[1] + nz * half);
+          let rightY = sampleHeight(terrain, point[0] - nx * half, point[1] - nz * half);
+          if (leftY === null) leftY = centerY;
+          if (rightY === null) rightY = centerY;
+          if (centerY === null) return null;
+          const fraction = totalLength > 0 ? distance / totalLength : 0;
+          let base = centerY;
+          if (surfaceClass === 'bridge') {
+            base = deckStart + (deckEnd - deckStart) * fraction + BRIDGE_DECK_M;
+            leftY = base;
+            rightY = base;
+          } else if (surfaceClass === 'upper-level') {
+            base = centerY + UPPER_LEVEL_M;
+            leftY = base;
+            rightY = base;
+          }
+          return { centerY, leftY, rightY, base };
+        };
 
-        for (let tz = minTileZ; tz <= maxTileZ; tz++) {
-          for (let tx = minTileX; tx <= maxTileX; tx++) {
-            const tile = createTile(tiles, tx, tz);
-            const tileBounds = {
-              minX: tx * TILE_SIZE_M,
-              maxX: (tx + 1) * TILE_SIZE_M,
-              minZ: tz * TILE_SIZE_M,
-              maxZ: (tz + 1) * TILE_SIZE_M,
-            };
+        for (let step = 0; step < steps; step++) {
+          const d0 = travelled + step * stepLength;
+          const d1 = d0 + stepLength;
+          if (surfaceClass === 'tunnel' && d0 > TUNNEL_PORTAL_M && d1 < totalLength - TUNNEL_PORTAL_M) continue;
+          const p = [a[0] + dirX * stepLength * step, a[1] + dirZ * stepLength * step];
+          const q = [p[0] + dirX * stepLength, p[1] + dirZ * stepLength];
+          const cp = crossSection(p, d0);
+          const cq = crossSection(q, d1);
+          if (!cp || !cq) continue;
+          statistics.maxSegmentLengthM = Math.max(statistics.maxSegmentLengthM, stepLength);
+          const alongSlope = (cq.base - cp.base) / stepLength;
+          const acrossP = (cp.rightY - cp.leftY) / (2 * half);
+          const acrossQ = (cq.rightY - cq.leftY) / (2 * half);
+          const np = edgeNormal(dirX, dirZ, nx, nz, alongSlope, acrossP);
+          const nq = edgeNormal(dirX, dirZ, nx, nz, alongSlope, acrossQ);
+          const asphalt = [
+            [p[0] + nx * half, cp.leftY + ROAD_LIFT_M, p[1] + nz * half, ...np],
+            [p[0] - nx * half, cp.rightY + ROAD_LIFT_M, p[1] - nz * half, ...np],
+            [q[0] + nx * half, cq.leftY + ROAD_LIFT_M, q[1] + nz * half, ...nq],
+            [q[0] - nx * half, cq.rightY + ROAD_LIFT_M, q[1] - nz * half, ...nq],
+          ];
 
-            if (addQuadClippedToTile(tile.roads, asphalt, tileBounds)) {
-              tile.roadFeatures.add(road.id);
-              roadSegments++;
-            }
+          for (let tz = minTileZ; tz <= maxTileZ; tz++) {
+            for (let tx = minTileX; tx <= maxTileX; tx++) {
+              const tile = createTile(tiles, tx, tz);
+              const tileBounds = {
+                minX: tx * TILE_SIZE_M,
+                maxX: (tx + 1) * TILE_SIZE_M,
+                minZ: tz * TILE_SIZE_M,
+                maxZ: (tz + 1) * TILE_SIZE_M,
+              };
+              if (addQuadClippedToTile(tile.roads, asphalt, tileBounds)) {
+                tile.roadFeatures.add(road.id);
+                statistics.roadSegments++;
+                if (surfaceClass === 'bridge') statistics.bridgeSegments++;
+                if (surfaceClass === 'tunnel') statistics.tunnelPortals++;
+                if (surfaceClass === 'upper-level') statistics.upperLevelSegments++;
+              }
 
-            if (isUrban) {
-              for (const side of [-1, 1]) {
-                const inner = half;
-                const outer = half + sidewalkWidth;
-                const pavement = [
-                  [a[0] + nx * inner * side, y0 + lift + 0.025, a[1] + nz * inner * side, 0, 1, 0],
-                  [a[0] + nx * outer * side, y0 + lift + 0.025, a[1] + nz * outer * side, 0, 1, 0],
-                  [b[0] + nx * inner * side, y1 + lift + 0.025, b[1] + nz * inner * side, 0, 1, 0],
-                  [b[0] + nx * outer * side, y1 + lift + 0.025, b[1] + nz * outer * side, 0, 1, 0],
-                ];
-                // The +normal side has the opposite XZ winding; flip its
-                // triangles so both sidewalks face upward in the world frame.
-                if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds, side > 0)) {
-                  sidewalkSegments++;
+              if (surfaceClass === 'bridge' || surfaceClass === 'upper-level') {
+                // Thin double-sided guard rails on both deck edges.
+                for (const side of [-1, 1]) {
+                  const rail = [
+                    [p[0] + nx * half * side, cp.base + ROAD_LIFT_M, p[1] + nz * half * side, 0, 1, 0],
+                    [p[0] + nx * half * side, cp.base + ROAD_LIFT_M + 0.65, p[1] + nz * half * side, 0, 1, 0],
+                    [q[0] + nx * half * side, cq.base + ROAD_LIFT_M, q[1] + nz * half * side, 0, 1, 0],
+                    [q[0] + nx * half * side, cq.base + ROAD_LIFT_M + 0.65, q[1] + nz * half * side, 0, 1, 0],
+                  ];
+                  if (addQuadClippedToTile(tile.roads, rail, tileBounds)) {
+                    addQuadClippedToTile(tile.roads, [rail[0], rail[2], rail[1], rail[3]], tileBounds);
+                    statistics.railingSegments++;
+                  }
+                }
+              }
+
+              if (isUrban) {
+                for (const side of [-1, 1]) {
+                  const inner = half;
+                  const outer = half + sidewalkWidth;
+                  const pavement = [
+                    [p[0] + nx * inner * side, cp.centerY + ROAD_LIFT_M + 0.025, p[1] + nz * inner * side, 0, 1, 0],
+                    [p[0] + nx * outer * side, cp.centerY + ROAD_LIFT_M, p[1] + nz * outer * side, 0, 1, 0],
+                    [q[0] + nx * inner * side, cq.centerY + ROAD_LIFT_M + 0.025, q[1] + nz * inner * side, 0, 1, 0],
+                    [q[0] + nx * outer * side, cq.centerY + ROAD_LIFT_M, q[1] + nz * outer * side, 0, 1, 0],
+                  ];
+                  // The +normal side has the opposite XZ winding; flip its
+                  // triangles so both sidewalks face upward in the world frame.
+                  if (addQuadClippedToTile(tile.sidewalks, pavement, tileBounds, side > 0)) {
+                    statistics.sidewalkSegments++;
+                  }
                 }
               }
             }
           }
         }
+        travelled += length;
       }
     }
   }
-  return { roadSegments, sidewalkSegments, estimatedWidths };
+  return statistics;
 }
 
 function addLineSegment(mesh, a, b) {
@@ -550,7 +653,44 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
     }
   }
 
-  const buildDrapedPolygons = (features, lift) => {
+  const LAKE_LEVEL_M = 447;
+  const MAX_SURFACE_EDGE_M = 25;
+
+  const edgeDistance = (edge) => Math.hypot(edge[1][0] - edge[0][0], edge[1][1] - edge[0][1]);
+  const longestOf = (a, b, c) => Math.max(edgeDistance([a, b]), edgeDistance([b, c]), edgeDistance([c, a]));
+
+  /** Subdivide a triangle until no edge spans more than 25 m, sampling the height at new points. */
+  const pushSurfaceTriangle = (mesh, a, b, c, flatLevel, lift) => {
+    const split = ([a0, b0, c0], depth) => {
+      if (depth < 5 && longestOf(a0, b0, c0) > MAX_SURFACE_EDGE_M) {
+        const edges = [[a0, b0], [b0, c0], [c0, a0]];
+        const [u, v] = edges.reduce((best, edge) => (edgeDistance(edge) > edgeDistance(best) ? edge : best));
+        const mid = [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+        split([a0, b0, mid], depth + 1);
+        split([b0, c0, mid], depth + 1);
+        split([c0, a0, mid], depth + 1);
+        return;
+      }
+      const ys = [a0, b0, c0].map((point) => flatLevel ?? ((sampleHeight(terrain, point[0], point[1]) ?? 0) + lift));
+      let [ta, tb, tc] = [a0, b0, c0];
+      let [ya, yb, yc] = ys;
+      const signed = (tb[0] - ta[0]) * (tc[1] - ta[1]) - (tc[0] - ta[0]) * (tb[1] - ta[1]);
+      // X=east/Z=south reverses the conventional 2D Y axis.
+      if (signed > 0) {
+        [tb, tc] = [tc, tb];
+        [yb, yc] = [yc, yb];
+      }
+      const ids = [
+        addVertex(mesh, ta[0], ya, ta[1], 0, 1, 0),
+        addVertex(mesh, tb[0], yb, tb[1], 0, 1, 0),
+        addVertex(mesh, tc[0], yc, tc[1], 0, 1, 0),
+      ];
+      mesh.indices.push(ids[0], ids[1], ids[2]);
+    };
+    split([a, b, c], 0);
+  };
+
+  const buildDrapedPolygons = (features, lift, horizontalLakes = false) => {
     const mesh = emptyMesh();
     for (const feature of features ?? []) {
       for (const polygon of polygonRings(feature.geometry)) {
@@ -566,50 +706,43 @@ export function buildOverviewMeshes(city, terrain, overviewStepM = 50) {
         } catch {
           continue;
         }
-        const heights = allPoints.map((point) => sampleHeight(terrain, point[0], point[1]));
-        const center = polygonCentroid(outer);
-        const fallbackHeight = sampleHeight(terrain, center[0], center[1]);
+        const area = Math.abs(signedRingArea(outer));
+        const flatLevel = horizontalLakes && area > 1_000_000 ? LAKE_LEVEL_M : null;
         for (const face of faces) {
-          const points = face.map((index) => allPoints[index]);
-          const ys = face.map((index) => heights[index] ?? fallbackHeight);
-          if (ys.some((value) => value === null || value === undefined)) continue;
-          let [a, b, d] = points;
-          let [ya, yb, yd] = ys;
-          const signed = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
-          // X=east/Z=south reverses the conventional 2D Y winding.
-          if (signed > 0) {
-            [b, d] = [d, b];
-            [yb, yd] = [yd, yb];
-          }
-          const ids = [
-            addVertex(mesh, a[0], ya + lift, a[1], 0, 1, 0),
-            addVertex(mesh, b[0], yb + lift, b[1], 0, 1, 0),
-            addVertex(mesh, d[0], yd + lift, d[1], 0, 1, 0),
-          ];
-          mesh.indices.push(ids[0], ids[1], ids[2]);
+          const a = allPoints[face[0]];
+          const b = allPoints[face[1]];
+          const c = allPoints[face[2]];
+          if (a && b && c) pushSurfaceTriangle(mesh, a, b, c, flatLevel, lift);
         }
       }
     }
     return mesh;
   };
 
-  const waterMesh = buildDrapedPolygons(city.features.waterAreas, 0.35);
-  const vegetationMesh = buildDrapedPolygons(city.features.vegetation, 0.2);
+  const waterMesh = buildDrapedPolygons(city.features.waterAreas, 0.12, true);
+  const vegetationMesh = buildDrapedPolygons(city.features.vegetation, 0.2, false);
 
   const waterwayMesh = emptyMesh();
   for (const feature of city.features.waterways ?? []) {
     for (const line of linePaths(feature.geometry)) {
-      for (let i = 1; i < line.length; i++) {
-        const a = line[i - 1];
-        const b = line[i];
-        const y0 = sampleHeight(terrain, a[0], a[1]);
-        const y1 = sampleHeight(terrain, b[0], b[1]);
-        if (y0 === null || y1 === null) continue;
-        addLineSegment(waterwayMesh, [a[0], y0 + 1.1, a[1]], [b[0], y1 + 1.1, b[1]]);
+      if (line.length < 2) continue;
+      const heights = line.map((point) => sampleHeight(terrain, point[0], point[1]));
+      if (heights.some((value) => value === null)) continue;
+      // BD TOPO gives no flow direction: orient the profile from the higher
+      // to the lower end, then clamp every step to be non-increasing.
+      const forward = heights[0] >= heights.at(-1);
+      const path = forward ? line : [...line].reverse();
+      const levels = (forward ? heights : [...heights].reverse()).map((value) => value + 0.12);
+      for (let i = 1; i < path.length; i++) {
+        if (levels[i] > levels[i - 1]) levels[i] = levels[i - 1] - 0.01;
+        addLineSegment(
+          waterwayMesh,
+          [path[i - 1][0], levels[i - 1], path[i - 1][1]],
+          [path[i][0], levels[i], path[i][1]],
+        );
       }
     }
   }
-
   return {
     terrain: terrainMesh,
     roads: roadsMesh,
@@ -673,30 +806,61 @@ function polygonCentroid(points) {
   return [x / (3 * twiceArea), z / (3 * twiceArea)];
 }
 
-function addRoofTriangle(mesh, a, b, c, roofY) {
+function addRoofTriangle(mesh, a, b, c, ya, yb, yc) {
   // x/east and z/south invert the conventional 2D Y axis: negative XZ
   // signed area is the upward-facing winding in the Three.js world frame.
   const signedArea = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-  if (signedArea > 0) [b, c] = [c, b];
+  if (signedArea > 0) {
+    [b, c] = [c, b];
+    [yb, yc] = [yc, yb];
+  }
+  const abx = b[0] - a[0], abz = b[1] - a[1], aby = yb - ya;
+  const acx = c[0] - a[0], acz = c[1] - a[1], acy = yc - ya;
+  const nx = aby * acz - abz * acy;
+  const ny = abz * acx - abx * acz;
+  const nz = abx * acy - aby * acx;
+  const length = Math.hypot(nx, ny, nz) || 1;
   const ids = [
-    addVertex(mesh, a[0], roofY, a[1], 0, 1, 0),
-    addVertex(mesh, b[0], roofY, b[1], 0, 1, 0),
-    addVertex(mesh, c[0], roofY, c[1], 0, 1, 0),
+    addVertex(mesh, a[0], ya, a[1], nx / length, ny / length, nz / length),
+    addVertex(mesh, b[0], yb, b[1], nx / length, ny / length, nz / length),
+    addVertex(mesh, c[0], yc, c[1], nx / length, ny / length, nz / length),
   ];
   mesh.indices.push(ids[0], ids[1], ids[2]);
 }
 
-function addBuildingWall(mesh, a, b, baseY, roofY, normal, orientation) {
+function addBuildingWall(mesh, a, b, baseY, topA, topB, normal, orientation) {
   const aBottom = [a[0], baseY, a[1]];
-  const aTop = [a[0], roofY, a[1]];
+  const aTop = [a[0], topA, a[1]];
   const bBottom = [b[0], baseY, b[1]];
-  const bTop = [b[0], roofY, b[1]];
+  const bTop = [b[0], topB, b[1]];
   const points =
     orientation > 0
       ? [aBottom, aTop, bTop, bBottom]
       : [bBottom, bTop, aTop, aBottom];
   const ids = points.map((point) => addVertex(mesh, ...point, normal[0], 0, normal[1]));
   mesh.indices.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
+}
+
+/** Two-pane roof along the long axis for narrow footprints; flat otherwise. */
+function roofHeights(points, roofY, height) {
+  const xs = points.map((point) => point[0]);
+  const zs = points.map((point) => point[1]);
+  const spanX = Math.max(...xs) - Math.min(...xs);
+  const spanZ = Math.max(...zs) - Math.min(...zs);
+  const longX = spanX >= spanZ;
+  const along = longX ? 1 : 0;
+  const short = longX ? spanZ : spanX;
+  if (short < 10 || Math.max(spanX, spanZ) < 16 || height < 3) {
+    return points.map(() => roofY);
+  }
+  const cx = (Math.max(...xs) + Math.min(...xs)) / 2;
+  const cz = (Math.max(...zs) + Math.min(...zs)) / 2;
+  const slope = 0.35;
+  const ridgeY = roofY + slope * (short / 2);
+  return points.map((point) => {
+    const distance = longX ? Math.abs(point[1] - cz) : Math.abs(point[0] - cx);
+    return ridgeY - slope * distance;
+  });
 }
 
 function buildingHeightM(building) {
@@ -759,12 +923,15 @@ export function buildBuildingTiles(city, terrain, tiles) {
       }
 
       const [cx, cz] = polygonCentroid(outer);
-      const baseY = sampleHeight(terrain, cx, cz);
-      if (baseY === null) {
+      // The base follows the lowest terrain point under the whole footprint,
+      // not the centroid: a single-point base leaves the downhill wall floating.
+      const outline = [...outer, ...holes.flat()];
+      const ground = outline.map((point) => sampleHeight(terrain, point[0], point[1]));
+      if (ground.some((value) => value === null)) {
         statistics.skippedFootprints++;
         continue;
       }
-
+      const baseY = Math.min(...ground) - 0.5;
       const roofY = baseY + heightInfo.value;
       const tileCoords = tileFor(cx, cz);
       const tile = createTile(tiles, tileCoords[0], tileCoords[1]);
@@ -773,7 +940,7 @@ export function buildBuildingTiles(city, terrain, tiles) {
       // ShapeUtils/Earcut triangulates concave footprints and courtyard holes.
       const contour = outer.map(([x, z]) => new Vector2(x, z));
       const holeContours = holes.map((ring) => ring.map(([x, z]) => new Vector2(x, z)));
-      const allPoints = [...outer, ...holes.flat()];
+      const allPoints = outline;
       let roofFaces = [];
       try {
         roofFaces = ShapeUtils.triangulateShape(contour, holeContours);
@@ -781,12 +948,13 @@ export function buildBuildingTiles(city, terrain, tiles) {
         statistics.skippedFootprints++;
         continue;
       }
+      const roofLevel = roofHeights(allPoints, roofY, heightInfo.value);
       for (const face of roofFaces) {
         const a = allPoints[face[0]];
         const b = allPoints[face[1]];
         const c = allPoints[face[2]];
         if (a && b && c) {
-          addRoofTriangle(mesh, a, b, c, roofY);
+          addRoofTriangle(mesh, a, b, c, roofLevel[face[0]], roofLevel[face[1]], roofLevel[face[2]]);
           statistics.roofTriangles++;
         }
       }
@@ -806,7 +974,10 @@ export function buildBuildingTiles(city, terrain, tiles) {
           const length = Math.hypot(dx, dz);
           if (length < 0.05) continue;
           const normal = [(dz / length) * orientation, (-dx / length) * orientation];
-          addBuildingWall(mesh, a, b, baseY, roofY, normal, orientation);
+          const pointIndex = (point) => allPoints.findIndex((p) => p[0] === point[0] && p[1] === point[1]);
+          const topA = roofLevel[pointIndex(a)] ?? roofY;
+          const topB = roofLevel[pointIndex(b)] ?? roofY;
+          addBuildingWall(mesh, a, b, baseY, topA, topB, normal, orientation);
           statistics.wallTriangles += 2;
         }
       });

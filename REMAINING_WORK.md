@@ -6,6 +6,7 @@ Mesures faites sous Chromium headless + SwiftShader (rendu logiciel, sans GPU), 
 ## Déjà corrigé
 
 ### `dedc38d` — rendu sans GPU
+
 - **Altitude du ciel** : le dôme suit la hauteur de la caméra (~450 m) et est peint en premier (`renderOrder -1000`, `depthTest: false`). Avant, il n'affichait que le zénith (bleu nuit uni) et masquait le relief au-delà de ~170 m.
 - **Maillage global basse résolution** (overview 50 m) : il ne recouvre plus routes et trottoirs (décalage provisoire de -4 m, remplacé dans `4f8e1c2`).
 - **Textures de façade** : UV monde + couleurs de sommet générés au chargement des tuiles ; façades à fenêtres, toits, grain sur terrain/routes/trottoirs ; `MeshLambertMaterial`.
@@ -15,6 +16,7 @@ Mesures faites sous Chromium headless + SwiftShader (rendu logiciel, sans GPU), 
 - Résultat : 350–372 ms/image à 0.7 DPR → 299–327 ms à 1.0 DPR ; 874k → 562k triangles.
 
 ### `4f8e1c2` — deuxième lot
+
 - Le maillage global et ses lignes routes/bâtiments sont masqués (discard via texture-masque) sous les tuiles détaillées chargées ; le hack -4 m est supprimé.
 - Le plancher du rayon de streaming passe de 320 m à 100 m : les paliers de qualité agissent (plancher 280 m conservé en rendu logiciel).
 - Contrôleur de qualité : les compteurs d'hystérésis étaient perdus à chaque fenêtre, le palier restait bloqué à 0. Il atteint maintenant le palier 4.
@@ -37,7 +39,8 @@ Mesures faites sous Chromium headless + SwiftShader (rendu logiciel, sans GPU), 
 8. **Bâtiments** : une seule texture de façade et une couleur de toit pour tout Annecy. Varier par usage BD TOPO (résidentiel, industriel, scolaire), hauteur et toit en pente. L'ancien `surveyLoader` avait des enduits et des toits qui ne sont pas réutilisés.
 9. **Antialiasing** : désactivé hors preset `high` ; les bords en escalier restent visibles à 0.85 DPR. Un FXAA léger est possible, mais coûte en rendu logiciel (à mesurer).
 10. **Smoke test CI** : ajouter une capture du point de départ avec un seuil sur la couleur du ciel et la présence de bâtiments, pour éviter une régression du type « ciel bleu nuit uni ».
-11. **Docs** : `AGENTS.md` décrit encore `world.json`/`surveyLoader` comme chargement principal, alors que le monde jouable passe par `annecyWorldLoader`. À mettre à jour.
+11. ~~**Docs** : `AGENTS.md` décrit encore `world.json`/`surveyLoader` comme chargement principal.~~ ✅ Corrigé le 4 déc. 2026 : `AGENTS.md` et `README.md` décrivent le monde Annecy comme monde actif et les données comme versionnées. Le cahier de corrections géographiques est dans `docs/audit/corrections-exterieur.md`.
 
 ## Captures de référence (machine de dev, hors dépôt)
+
 `/workspace/polbotweb/screenshots-valvert/` : `before-*`, `after-*`, `after-dpr1-*`, `step2-before-*`, `step2-final-*`.
