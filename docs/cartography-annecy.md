@@ -58,6 +58,8 @@ Les hauteurs sans mesure verticale explicite sont estimées depuis le nombre d'�
 
 `scripts/fetch-annecy-terrain.mjs` produit le MNT à 10 m (résolution 2–50 m configurable), un masque de frontière et un manifeste de couverture. Les NoData restent explicites.
 
+Un second jeu `public/data/annecy-far-terrain.{bin,json}` couvre l'**emprise paysagère** : même format `VVTERRA1`, pas de 100 m, marge de 12 km au-delà de la commune, 359 × 407 cellules. L'emprise de simulation (commune, 10 m) et l'emprise paysagère (100 m) sont distinctes : seule la première régit la collision du joueur. Le maillage lointain n'exclut pas encore la commune et n'a pas de couture vérifiée (audit 2026-12-06, A01). Son emprise couvre quatre des huit sommets documentés dans `docs/research/annecy-massifs.md`.
+
 `scripts/bake-annecy-tiles.mjs` fabrique :
 - des tuiles détaillées de **500 m** : terrain, chaussées, trottoirs et volumes de bâtiments extrudés individuellement ;
 - un aperçu communal global à faible détail : terrain décimé à 50 m, axes routiers, contours de bâtiments, frontière, surfaces d'eau, végétation et cours d'eau.

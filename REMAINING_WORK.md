@@ -1,7 +1,7 @@
 # Valvert3 — reste à faire
 
-Dernière mise à jour : 2 décembre 2026 (après les commits `dedc38d` et `4f8e1c2`).
-Mesures faites sous Chromium headless + SwiftShader (rendu logiciel, sans GPU), 1280×800.
+Dernière mise à jour : 6 décembre 2026. Source canonique de l'état du monde extérieur : [`docs/audit/audit-exterieur-2026-12-06.md`](docs/audit/audit-exterieur-2026-12-06.md).
+Les mesures ci-dessous ont été faites sous Chromium headless + SwiftShader (rendu logiciel, **pas** la machine cible Xeon E3 / HD P3000), 1280×800. Elles ne valident aucun *Budget d'image*.
 
 ## Déjà corrigé
 
@@ -25,16 +25,16 @@ Mesures faites sous Chromium headless + SwiftShader (rendu logiciel, sans GPU), 
 
 ## Reste à faire, par priorité
 
-1. **Arbres manquants : bug de code, pas de données.** `treeMeshes()` (`annecyWorldLoader.ts`) ajoute d'abord les 7447 arbres OSM puis s'arrête à la limite codée en dur de 7000 (la constante `MAX_TREES` est déclarée mais pas utilisée). Conséquences : 447 arbres OSM perdus, dont 91 des 109 arbres situés à moins de 200 m du point de départ (le lycée), et **aucun** arbre échantillonné dans les forêts/bois IGN. Correctif proposé : utiliser `MAX_TREES`, le monter (~16–20k, coût faible depuis le compactage : imposteurs = 1 quad par arbre), et/ou prioriser par distance aux ancres du récit. À vérifier en perf CPU.
+1. ~~**Arbres manquants : plafond 7000.**~~ ✅ Corrigé le 6 décembre 2026 : `MAX_TREES = 18000` est utilisé et les 7 447 arbres OSM sont ajoutés en premier. **Reste à faire** : le quota est épuisé au polygone 347/3 110, des arbres peuvent être générés hors commune, et la répartition par tuile/nature n'existe pas encore (audit §4/A11). À vérifier en perf CPU sur la machine cible.
 2. **Pelouse vide au départ** : Karim apparaît devant la porte du lycée, dos au bâtiment (`startYaw = schoolDoor.exitYaw + π`) et face à la cour/pelouse du campus. Le lycée est bien derrière lui. La pelouse vide vient surtout du point 1 (arbres coupés). Option narrative : orienter la vue de départ vers la rue ou le bâtiment.
 3. **Raccords au bord des tuiles détaillées** : le maillage global (50 m) et le terrain détaillé (10 m) ne coïncident pas exactement entre les points de grille. Des fentes de ciel peuvent apparaître à la frontière tuile chargée / non chargée (vers 300 m et plus, atténuées par le brouillard). Correctif : jupes verticales sur les bords des tuiles, ou interpolation de l'overview sur la même grille.
 4. **Fluidité sans GPU** : environ 3–4 images/s en SwiftShader. Pistes mesurées ou à mesurer :
    - le ciel plein écran (shader nuages) coûte environ 100 ms/image en logiciel : version low-cost (dégradé simple ou texture précalculée) quand `softwareRenderer` ;
    - ~2000 petits groupes (mobilier, bancs, lampadaires) dans `exteriorGroup` : fusionner ou instancier ;
-   - le maillage de végétation overview (176k triangles) et les lignes overview sont dessinés en entier : découper en tuiles pour le frustum culling ;
+   - les lignes overview sont dessinées en entier (la végétation overview est déjà masquée sous les tuiles chargées, `annecyWorldLoader.ts:1383-1386`) : découper en tuiles pour le frustum culling ;
    - envisager un mode « sans GPU » explicite (paramètre de confort) plutôt que la seule détection par chaîne de renderer.
-5. **Détection GPU fragile** (cf. `docs/audit/audit-integral.md` §8) : dépend de `WEBGL_debug_renderer_info`. Sans l'extension, ni le rendu logiciel ni les iGPU ne sont détectés. Ajouter un repli (renderer non masqué, mini-benchmark au démarrage).
-6. **Contrôleur de qualité en rendu logiciel** : il descend toujours au palier 4 (le budget de 16,7 ms est inatteignable). En logiciel, le DPR (plancher 0.85) et le rayon (plancher 280 m) sont protégés, mais la distance LOD des arbres tombe à 24 m. Envisager un budget adapté (p. ex. 100 ms) ou geler les paliers.
+5. **Détection GPU — à revérifier** (cf. `docs/audit/audit-exterieur-2026-12-06.md` §5/B06) : la détection des iGPU et des renderers logiciels est en place dans `WorldRenderer.ts` avec les planchers DPR/rayon, mais elle dépend de `WEBGL_debug_renderer_info`. Valider le repli sans extension sur la machine cible (renderer non masqué, mini-benchmark au démarrage).
+6. **Contrôleur de qualité en rendu logiciel** : il descend toujours au palier 4 (le budget de 16,7 ms est inatteignable). En logiciel, le DPR (plancher 0.85) et le rayon (plancher 280 m) sont protégés, mais la distance LOD des arbres tombe à 24 m. Envisager un budget adapté (p. ex. 100 ms) ou geler les paliers — ceci concerne le rendu logiciel de développement, **pas** la machine cible, où le plancher est p95 ≤ 22,2 ms.
 7. **Texture du terrain** : grain uniforme. Varier selon la pente/l'altitude ou la végétation IGN (herbe, forêt, minéral), avec des couleurs de sommet bon marché.
 8. **Bâtiments** : une seule texture de façade et une couleur de toit pour tout Annecy. Varier par usage BD TOPO (résidentiel, industriel, scolaire), hauteur et toit en pente. L'ancien `surveyLoader` avait des enduits et des toits qui ne sont pas réutilisés.
 9. **Antialiasing** : désactivé hors preset `high` ; les bords en escalier restent visibles à 0.85 DPR. Un FXAA léger est possible, mais coûte en rendu logiciel (à mesurer).

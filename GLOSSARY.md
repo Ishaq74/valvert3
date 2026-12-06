@@ -26,6 +26,10 @@ _Avoid_: PC de dev, machine de test
 Le temps maximum alloué à une image sur la **Machine cible** pour tenir 60 FPS, évalué sur la queue des images les plus lentes plutôt que sur la moyenne.
 _Avoid_: FPS, performances
 
+**Plancher machine cible** :
+La limite en dessous de laquelle le jeu cesse d'être jouable sur la **Machine cible** : p95 ≤ 22,2 ms (45 FPS), mesuré comme le **Budget d'image**. Le **Budget d'image** de 60 FPS reste l'objectif sur les autres machines ; ce plancher ne le redéfinit pas.
+_Avoid_: FPS minimum, mode dégradé, profil de performances
+
 **Stabilité de frame time** :
 L'absence de saccade perceptible : l'image suit le **Budget d'image** de façon régulière, pas seulement en moyenne.
 _Avoid_: fluidité ressentie, FPS moyen

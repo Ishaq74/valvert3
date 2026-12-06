@@ -4,6 +4,8 @@ Date : 2026-11-29. Périmètre : `src/`, `scripts/`, `public/data/`, `data_sourc
 
 Suite géographique : [cahier de corrections de l'environnement extérieur](corrections-exterieur.md) (2026-12-04) — relief étendu, datum vertical de l'horizon, routes, bâtiments, eau, végétation, garde-fous de géométrie et campagne de captures.
 
+> **Document historique (2026-11-29).** La source canonique de l'environnement extérieur est désormais [`audit-exterieur-2026-12-06.md`](audit-exterieur-2026-12-06.md). Ce document décrit surtout le **monde historique** (`world.json` / `surveyLoader.ts`), non chargé au démarrage. Plusieurs constats sont périmés : `pnpm lint` et `pnpm test` sont désormais rouges (10 diagnostics, 2 tests de routes) alors que `pnpm build` passe ; le monde compte quatre scènes (`claireHome`) ; le CI existe ; le MNT lointain et le plafond d'arbres 18 000 sont en place ; l'anneau d'horizon est ancré à l'altitude du sol. Les constats §2–§9 qui concernent le monde historique restent valides. Le blocage P0.1 (benchmark p95 sur la machine cible) reste ouvert : le *Budget d'image* vise 60 FPS, avec un **Plancher machine cible** de 45 FPS (p95 ≤ 22,2 ms) en dessous duquel la livraison est bloquée (ADR-0001 révisé).
+
 ## Méthode et état vérifié
 
 - `pnpm lint` ✅, `pnpm test` ✅ **47/47**, `pnpm build` ✅.

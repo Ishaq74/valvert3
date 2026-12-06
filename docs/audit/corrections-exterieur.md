@@ -4,13 +4,26 @@ Date : 2026-12-04. Périmètre : **uniquement le monde extérieur IGN chargé au
 
 Ce document transforme le diagnostic géographique en prescriptions fichier par fichier. Il ne lance pas de chantier : les corrections sont à exécuter dans l'ordre indiqué, avec les critères de validation associés. Il ne remplace pas le blocage P0.1 de `docs/audit/audit-integral.md` (benchmark p95 sur la machine cible toujours non mesuré).
 
+> **État au 6 décembre 2026 — document historique.** La source canonique est désormais [`audit-exterieur-2026-12-06.md`](audit-exterieur-2026-12-06.md). Plusieurs sections ci-dessous décrivent l'état d'entrée du 4 décembre et sont périmées :
+>
+> - §2 : le MNT lointain `annecy-far-terrain.bin/.json` **existe déjà** (359 × 407, pas de 100 m, marge 12 km) ; le défaut restant est le recouvrement de la commune et l'absence de couture. Son emprise couvre 4 des 8 sommets, pas 8.
+> - §3 : l'anneau est **déjà ancré à l'altitude du sol** (`WorldRenderer.ts:1055-1056`), pas à Y=0 ; il reste sans parallaxe et son profil max est ~66 m, pas 57. Les azimuts 184°/83°/119° sont une estimation grossière : les valeurs calculées depuis le lycée sont dans `docs/research/annecy-massifs.md`.
+> - §4 : `sampleHeight()` renvoie déjà `null` hors grille et interpole les triangles rendus ; le repli `?? 0` subsiste dans `heightAt()` (`annecyWorldLoader.ts:1248-1249`).
+> - §5 : le rééchantillonnage à 4 m, la pente transversale et les classes de structure sont déjà dans le bake ; les tests qui les attendent encore à l'ancien comptage sont rouges.
+> - §7 : le lac à 447 m est déjà horizontal pour les polygones > 1 km² ; l'aperçu de végétation est déjà masqué sous les tuiles chargées.
+> - §8 : l'assise par sommet (`min - 0,5 m`) et les toits en pente sont déjà implémentés ; le défaut restant est l'orientation du faîtage et les pentes excessives.
+> - §9.2 : `MAX_TREES = 18000`, les 7 447 arbres OSM ne sont plus tronqués ; reste le quota par ordre de polygone et les arbres hors commune.
+> - §12 : les corrections de documentation y sont décrites comme à faire ; elles ont été appliquées le 6 décembre.
+>
+> Les chiffres de la §1 restent valables pour les **tuiles livrées** (snapshots du 30 novembre), pas pour le bake courant, qui n'a pas été régénéré.
+
 ## 1. État d'entrée vérifié
 
 ### Monde actif et référentiel
 
 - `src/App.tsx:148` charge `/data/annecy-city.json` ; `src/engine/annecyWorldLoader.ts:114-119` lit les tuiles `/data/annecy-tiles/` et le MNT `VVTERRA1`. Les fichiers générés sont **versionnés** dans `public/data/` (1 376 fichiers, ~210 MiB dont 1 209 tuiles) : aucun téléchargement n'est nécessaire au premier lancement.
 - Repère local : X = est, Z = sud, origine Lambert-93 `[942468.9, 6538276]` (`public/data/annecy-city.json`, `frame`). Nord de scène = `-Z`. **Les altitudes du MNT sont des altitudes absolues** : 397,84 à 1 163,47 m (`public/data/annecy-terrain.json`) ; la caméra est donc autour de Y = 450 m, pas autour de Y = 0.
-- `annecyWorldLoader.ts:1170-1172` fixe `farPlane: 28_000`, `fogDensity: 0.0004`, `maxAltitude: 1_300`. Le plan de coupe n'est donc pas la limite du paysage ; **le brouillard, lui, l'est** : avec `FogExp2` à 0,0004, un relief à 5 km est à ~98 % noyé dans la couleur de ciel. Toute correction du relief lointain doit traiter ce paramètre en même temps.
+- `annecyWorldLoader.ts:1484-1485` fixe `farPlane: 28_000`, `fogDensity: 0.0004` (et `maxAltitude: 1_300` juste après). Le plan de coupe n'est donc pas la limite du paysage ; **le brouillard, lui, l'est** : avec `FogExp2` à 0,0004, un relief à 5 km est à ~98 % noyé dans la couleur de ciel. Toute correction du relief lointain doit traiter ce paramètre en même temps.
 
 ### Jeu de données livré
 
