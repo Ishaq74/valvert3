@@ -12,7 +12,7 @@ function parseVV(buffer: Buffer) {
   const count = header.grid.width * header.grid.height;
   const start = 12 + headerSize;
   const rawHeights = new Uint8Array(count * 4);
-  rawHeights.set(buffer.subarray(start + count, start + count * 2));
+  rawHeights.set(buffer.subarray(start + count, start + count + count * 4));
   return {
     header,
     mask: new Uint8Array(buffer.subarray(start, start + count)),
@@ -35,6 +35,19 @@ function terrain(width: number, height: number, heightAt: (x: number, z: number)
 const farGrid = () => terrain(81, 81, () => 460);
 const localGrid = () => terrain(81, 81, () => 450);
 
+/** Commune synthétique : masque NoData hors d'un carré de 600 m, donc un vrai contour. */
+const localCommune = () => {
+  const t = localGrid();
+  for (let r = 0; r < t.header.grid.height; r++) {
+    for (let c = 0; c < t.header.grid.width; c++) {
+      const x = t.header.grid.originX + c * t.header.grid.stepM;
+      const z = t.header.grid.originZ + r * t.header.grid.stepM;
+      if (Math.abs(x) > 300 || Math.abs(z) > 300) t.mask[r * t.header.grid.width + c] = 0;
+    }
+  }
+  return t;
+};
+
 const bounds = { minX: -500, maxX: 500, minZ: -500, maxZ: 500 };
 
 test('le relief lointain ne couvre aucune cellule de la commune', () => {
@@ -48,13 +61,11 @@ test('le relief lointain ne couvre aucune cellule de la commune', () => {
 });
 
 test('les sommets de couture prennent l’altitude du MNT communal', () => {
-  const far = farGrid();
-  const local = localGrid();
-  const relief = buildFarRelief(far, local, bounds);
+  const relief = buildFarRelief(farGrid(), localCommune(), bounds);
   assert.ok(relief.metrics.maxSeamDiffM <= 0.5, 'écart de couture borné après recalage');
   assert.ok(relief.metrics.rawSeamDiffM > 5, 'l’écart brut reste mesuré et visible dans le rapport');
-  const snapped = relief.metrics.seamVerticesSnapped;
-  assert.ok(snapped > 0, 'au moins un sommet de bord a été recalé');
+  assert.ok(relief.metrics.seamVerticesSnapped > 0, 'au moins un sommet de contour a été recalé');
+  assert.equal(relief.metrics.seamGaps, 0, 'le ruban rejoint partout le relief rendu');
   relief.dispose();
 });
 
@@ -75,22 +86,40 @@ test('le relief livré respecte le budget de triangles et l’emprise communale'
     'une couture est rendue',
   );
   assert.ok(relief.metrics.seamVerticesSnapped > 0);
-  for (const child of relief.group.children) {
-    const positions = (child as THREE.Mesh).geometry?.getAttribute('position');
-    if (!positions) continue;
-    for (let i = 0; i < positions.count; i++) {
-      const x = positions.getX(i),
-        z = positions.getZ(i);
-      assert.ok(
-        x <= bounds.minX + 1e-6 || x >= bounds.maxX - 1e-6 || z <= bounds.minZ + 1e-6 || z >= bounds.maxZ - 1e-6,
-        `aucun sommet lointain dans l'intérieur communal (${x}, ${z})`,
-      );
-    }
+  assert.equal(relief.metrics.seamGaps, 0, 'toutes les coutures rejoignent le relief rendu');
+  assert.ok(relief.metrics.maxSeamDiffM <= 0.5, `écart de couture ${relief.metrics.maxSeamDiffM} m`);
+  const seam = relief.group.getObjectByName('Relief lointain · couture communale') as THREE.Mesh;
+  assert.ok(seam, 'une couture est rendue');
+  const seamPositions = seam.geometry.getAttribute('position');
+  const lg = local.header.grid;
+  const valid = (c: number, r: number) => {
+    if (c < 0 || r < 0 || c >= lg.width || r >= lg.height) return false;
+    const i = r * lg.width + c;
+    return local.mask[i] === 1 && local.heights[i] > lg.noData;
+  };
+  const renderedVertically = new Set<string>();
+  for (let i = 0; i < seamPositions.count; i++) {
+    const x = seamPositions.getX(i),
+      z = seamPositions.getZ(i),
+      y = seamPositions.getY(i);
+    assert.ok(Number.isFinite(y), `altitude de couture finie en ${x}, ${z}`);
+    const c = Math.round((x - lg.originX) / lg.stepM),
+      r = Math.round((z - lg.originZ) / lg.stepM);
+    if (!valid(c, r)) continue;
+    if (Math.abs(y - local.heights[r * lg.width + c]) <= 0.001) renderedVertically.add(`${c}:${r}`);
   }
+  assert.ok(renderedVertically.size > 100, 'la couture touche le contour communal mesuré');
   for (const block of relief.blocks) {
     for (const mesh of [block.detailed, block.coarse]) {
-      const values = mesh.geometry.getAttribute('position').array;
-      assert.ok([...values].every(Number.isFinite), `positions finies dans ${block.id}/${mesh.name || 'LOD'}`);
+      const positions = mesh.geometry.getAttribute('position');
+      for (let i = 0; i < positions.count; i++) {
+        const x = positions.getX(i),
+          z = positions.getZ(i);
+        assert.ok(
+          x <= bounds.minX + 1e-6 || x >= bounds.maxX - 1e-6 || z <= bounds.minZ + 1e-6 || z >= bounds.maxZ - 1e-6,
+          `aucun sommet de bloc dans l'intérieur communal (${x}, ${z})`,
+        );
+      }
     }
   }
   relief.dispose();

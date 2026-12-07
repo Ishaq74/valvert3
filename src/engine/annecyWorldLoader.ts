@@ -1452,29 +1452,35 @@ export async function loadAnnecyWorld(
 
   const landscapeViewpoints = (() => {
     const center: CityPoint = [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
-    const edge = graph.points.reduce(
+    // Le point de vue doit être posé sur une altitude communale mesurée.
+    const usable = graph.points.filter((point) => heightAt(point[0], point[1]) !== null);
+    const placed = usable.length ? usable : graph.points;
+    const edge = placed.reduce(
       (best, point) =>
         (point[0] - center[0]) ** 2 + (point[1] - center[1]) ** 2 >
         (best[0] - center[0]) ** 2 + (best[1] - center[1]) ** 2
           ? point
           : best,
-      graph.points[0],
+      placed[0],
     );
     const lake = city.features.waterAreas
       .map((feature) => ({ feature, area: featureArea(feature), center: centerOf(feature) }))
       .sort((a, b) => b.area - a.area)[0]?.center;
     const nearLake = lake
-      ? graph.points.reduce(
+      ? placed.reduce(
           (best, point) =>
             (point[0] - lake[0]) ** 2 + (point[1] - lake[1]) ** 2 < (best[0] - lake[0]) ** 2 + (best[1] - lake[1]) ** 2
               ? point
               : best,
-          graph.points[0],
+          placed[0],
         )
       : edge;
-    const facing = (point: CityPoint, target: CityPoint) => Math.atan2(target[0] - point[0], target[1] - point[1]);
+    // La caméra regarde selon (-sin(yaw), -cos(yaw)) : viser la cible revient
+    // à prendre atan2(point - cible). Au bord communal on regarde vers
+    // l'extérieur, là où la couture et le relief lointain doivent être joints.
+    const facing = (point: CityPoint, target: CityPoint) => Math.atan2(point[0] - target[0], point[1] - target[1]);
     return {
-      communeEdge: { x: edge[0], z: edge[1], yaw: facing(edge, center) },
+      communeEdge: { x: edge[0], z: edge[1], yaw: facing(center, edge) },
       lake: { x: nearLake[0], z: nearLake[1], yaw: facing(nearLake, lake ?? center) },
     };
   })();

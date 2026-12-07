@@ -72,7 +72,7 @@ export class WorldRenderer {
     showSectorNames: false,
     debug: {
       relief: true,
-      ring: true,
+      ring: false,
       tileBorders: false,
       roofWireframe: false,
       regionColors: true,

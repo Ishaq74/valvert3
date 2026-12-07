@@ -25,7 +25,15 @@ const THRESHOLDS = {
   sidewalkBuriedRatio: { max: 0, why: 'aucun trottoir au sol enterré de plus de 0,3 m' },
   sidewalkP99DiffM: { max: 0.35, why: 'écart trottoir/terrain au 99e percentile' },
   roadTerrainP99DiffM: { max: 1.2, why: 'écart chaussée/terrain au 99e percentile' },
-  farOverlapMaxM: { max: 60, why: 'le MNT lointain ne doit pas recouvrir la commune au-delà de l’écart connu' },
+  farOverlapMaxM: {
+    max: 60,
+    why: 'écart brut de résolution (10 m vs 100 m) sur la commune ; la couture est mesurée séparément',
+  },
+  farDatumOffsetM: {
+    min: -0.5,
+    max: 0.5,
+    why: 'aucun décalage systématique de datum vertical entre les deux MNT',
+  },
   roofOver45Ratio: { max: 0, why: 'aucun triangle de toit au-delà de 45° sans typologie justifiée' },
   waterways: { min: 271, why: 'aucun cours d’eau source ne doit être perdu' },
   vegetationAreas: { min: 3000, why: 'les zones de végétation source restent présentes' },
@@ -189,7 +197,11 @@ export async function buildGeometryReport() {
   let farCells = 0,
     farOverlapCells = 0,
     farMaxDiff = 0,
-    farSumDiff = 0;
+    farSumDiff = 0,
+    farSignedSum = 0,
+    farPositiveCells = 0,
+    farNegativeCells = 0;
+  const farSignedDiffs = [];
   for (let r = 0; r < farGrid.height; r++) {
     for (let c = 0; c < farGrid.width; c++) {
       const i = r * farGrid.width + c;
@@ -200,9 +212,14 @@ export async function buildGeometryReport() {
       if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) continue;
       const local = sampleHeight(terrain, x, z);
       if (local === null) continue;
-      const diff = Math.abs(far.heights[i] - local);
+      const signed = far.heights[i] - local;
+      const diff = Math.abs(signed);
       farOverlapCells++;
       farSumDiff += diff;
+      farSignedSum += signed;
+      farSignedDiffs.push(signed);
+      if (signed > 0) farPositiveCells++;
+      if (signed < 0) farNegativeCells++;
       farMaxDiff = Math.max(farMaxDiff, diff);
     }
   }
@@ -232,6 +249,8 @@ export async function buildGeometryReport() {
 
   const sortedDiffs = stats.sidewalkDiffs.sort((a, b) => a - b);
   const sortedRoadDiffs = stats.roadDiffs.sort((a, b) => a - b);
+  const sortedFarDiffs = farSignedDiffs.sort((a, b) => a - b);
+  const farDatumOffsetM = Number((farSignedSum / Math.max(1, farOverlapCells)).toFixed(3));
   const metrics = {
     zeroAltitudes: stats.zeroAltitudes,
     degenerateTriangles: stats.degenerateTriangles,
@@ -247,8 +266,13 @@ export async function buildGeometryReport() {
       communeCells: farOverlapCells,
       meanOverlapDiffM: Number((farSumDiff / Math.max(1, farOverlapCells)).toFixed(3)),
       maxOverlapDiffM: Number(farMaxDiff.toFixed(3)),
+      signedMeanM: farDatumOffsetM,
+      signedMedianM: Number(percentile(sortedFarDiffs, 0.5).toFixed(3)),
+      positiveCells: farPositiveCells,
+      negativeCells: farNegativeCells,
     },
     farOverlapMaxM: Number(farMaxDiff.toFixed(3)),
+    farDatumOffsetM,
     railingTriangles: stats.railingTriangles,
     bridgePiers: manifest.quality?.bridgePiers ?? 0,
     deckEdgeTriangles: manifest.quality?.deckEdgeTriangles ?? 0,
@@ -277,7 +301,7 @@ export async function buildGeometryReport() {
   const checks = Object.fromEntries(
     Object.entries(THRESHOLDS).map(([name, rule]) => {
       const value = metrics[name];
-      const pass = 'max' in rule ? value <= rule.max : value >= rule.min;
+      const pass = ('min' in rule ? value >= rule.min : true) && ('max' in rule ? value <= rule.max : true);
       return [name, { value, rule, pass }];
     }),
   );
@@ -306,7 +330,9 @@ export async function buildGeometryReport() {
     },
   };
   const deltas = Object.fromEntries(
-    Object.keys(baseline.observed).map((name) => [name, Number((metrics[name] - baseline.observed[name]).toFixed(6))]),
+    Object.keys(baseline.observed)
+      .filter((name) => Number.isFinite(metrics[name]))
+      .map((name) => [name, Number((metrics[name] - baseline.observed[name]).toFixed(6))]),
   );
 
   return {
@@ -345,7 +371,9 @@ function summary(report) {
   const rows = Object.entries(report.checks).map(([name, check]) => [
     name,
     String(check.value),
-    'max' in check.rule ? `≤ ${check.rule.max}` : `≥ ${check.rule.min}`,
+    ['min' in check.rule ? `≥ ${check.rule.min}` : '', 'max' in check.rule ? `≤ ${check.rule.max}` : '']
+      .filter(Boolean)
+      .join(' '),
     check.pass ? 'OK' : 'ÉCHEC',
   ]);
   const widths = headers.map((header, i) => Math.max(header.length, ...rows.map((row) => row[i].length)));
@@ -365,7 +393,10 @@ function summary(report) {
     `- Trottoirs : ${(report.metrics.sidewalkBuriedRatio * 100).toFixed(2)} % enterrés > 0,3 m ; écart p99 ${report.metrics.sidewalkP99DiffM} m.`,
   );
   lines.push(
-    `- Relief lointain : ${report.metrics.farCoverage.communeCells} cellules communales, écart max ${report.metrics.farOverlapMaxM} m.`,
+    `- Relief lointain : ${report.metrics.farCoverage.communeCells} cellules communales en recouvrement brut ; écart brut max ${report.metrics.farOverlapMaxM} m, moyen ${report.metrics.farCoverage.meanOverlapDiffM} m (résolution 10 m vs 100 m).`,
+  );
+  lines.push(
+    `- Datum : écart signé moyen ${report.metrics.farDatumOffsetM} m, médiane ${report.metrics.farCoverage.signedMedianM} m (${report.metrics.farCoverage.positiveCells} positifs / ${report.metrics.farCoverage.negativeCells} négatifs) : aucun décalage systématique. La couture rendue est validée sur les sommets du contour dans \`tests/far-relief.test.ts\`.`,
   );
   lines.push(
     `- Parapets (triangles verticaux de tablier) : ${report.metrics.railingTriangles} (objectif : ${report.advisories.railingTriangles.objective}) ; toits > 45° : ${report.metrics.roofs.over45} ; toits refusés : ${report.metrics.rejectedRoofs}, toits plats par règle : ${report.metrics.flatRoofs}, toits orientés : ${report.metrics.orientedRoofs} (montée max ${report.metrics.maxRoofRiseM} m), triangles de toit aplatis (pente > 45° ou face fine) : ${report.metrics.flattenedRoofTriangles}.`,

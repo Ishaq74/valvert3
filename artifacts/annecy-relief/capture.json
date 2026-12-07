@@ -1,8 +1,12 @@
 {
-  "capturedAt": "2026-12-07T18:47:43.525Z",
-  "url": "http://127.0.0.1:4173",
+  "capturedAt": "2026-12-07T21:30:05.837Z",
+  "url": "http://127.0.0.1:3000",
   "profil": "relief",
   "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
-  "pointsDeVue": ["lycée (sol)", "bord communal (sol)", "lac (sol)"],
+  "pointsDeVue": [
+    "lycée (sol)",
+    "bord communal (sol)",
+    "lac (sol)"
+  ],
   "failures": []
 }

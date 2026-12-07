@@ -30,6 +30,7 @@ export interface FarReliefBuild {
     maxSeamDiffM: number;
     rawSeamDiffM: number;
     seamVerticesSnapped: number;
+    seamGaps: number;
   };
   update: (camera: THREE.Camera) => void;
   setCoarseAlways: (value: boolean) => void;
@@ -114,6 +115,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
     maxSeamDiffM: 0,
     rawSeamDiffM: 0,
     seamVerticesSnapped: 0,
+    seamGaps: 0,
   };
 
   const heights = new Float32Array(columns * rows).fill(Number.NaN);
@@ -226,50 +228,177 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   }
   metrics.blockCount = blocks.length;
 
-  // Couture réelle : un ruban relie le bord communal (altitude du MNT local)
-  // à la première cellule lointaine, sans recouvrir la commune ni laisser de
-  // fente de ciel. L'écart brut entre les deux MNT est mesuré séparément.
+  // Couture réelle : le contour de la commune est lu dans le masque du MNT
+  // communal, jamais dans le rectangle englobant. Chaque sommet du contour
+  // porte une altitude mesurée ; le ruban rejoint le premier cellule du
+  // maillage lointain réellement rendue. Aucun repli d'altitude : un point
+  // sans altitude mesurée n'est pas dessiné.
+  const lg = local.header.grid;
+  const localValid = (c: number, r: number): boolean =>
+    c >= 0 &&
+    r >= 0 &&
+    c < lg.width &&
+    r < lg.height &&
+    local.mask[r * lg.width + c] === 1 &&
+    local.heights[r * lg.width + c] > lg.noData;
+
+  const rendered = new Uint8Array((columns - 1) * (rows - 1));
+  for (const [r, c] of cells) rendered[r * (columns - 1) + c] = 1;
+  const renderedCellAt = (x: number, z: number): boolean => {
+    const c = Math.floor((x - originX) / RENDER_STEP_M),
+      r = Math.floor((z - originZ) / RENDER_STEP_M);
+    return c >= 0 && r >= 0 && c < columns - 1 && r < rows - 1 && rendered[r * (columns - 1) + c] === 1;
+  };
+  // Même interpolation triangulaire que buildGeometry (diagonale a↔d) : le
+  // bord extérieur du ruban recouvre exactement la surface lointaine rendue.
+  const renderedHeightAt = (x: number, z: number): number | null => {
+    const fx = (x - originX) / RENDER_STEP_M,
+      fz = (z - originZ) / RENDER_STEP_M;
+    const c = Math.floor(fx),
+      r = Math.floor(fz);
+    if (c < 0 || r < 0 || c >= columns - 1 || r >= rows - 1) return null;
+    const a = heights[r * columns + c],
+      b = heights[r * columns + c + 1];
+    const d = heights[(r + 1) * columns + c],
+      e = heights[(r + 1) * columns + c + 1];
+    if (![a, b, d, e].every(Number.isFinite)) return null;
+    const tx = fx - c,
+      tz = fz - r;
+    return tx + tz <= 1 ? a + tx * (b - a) + tz * (d - a) : e + (1 - tx) * (d - e) + (1 - tz) * (b - e);
+  };
+
+  type Radial = Array<[number, number, number]>;
+  const radials = new Map<number, Radial>();
+  const MAX_RADIAL_STEPS = 8;
+  const radialFor = (c: number, r: number, hintX: number, hintZ: number): Radial => {
+    const key = r * lg.width + c;
+    const cached = radials.get(key);
+    if (cached) return cached;
+    if (!localValid(c, r)) {
+      radials.set(key, []);
+      return [];
+    }
+    const x0 = lg.originX + c * lg.stepM,
+      z0 = lg.originZ + r * lg.stepM;
+    const y0 = local.heights[key];
+    // La direction sortante vient du côté du segment de contour : la moyenne
+    // des voisins NoData peut pointer vers l'intérieur d'une baie et faire
+    // passer le ruban au-dessus du joueur.
+    const normal = Math.hypot(hintX, hintZ) || 1;
+    const nx = hintX / normal,
+      nz = hintZ / normal;
+    const chain: Radial = [[x0, y0, z0]];
+    const farAtEdge = renderedHeightAt(x0, z0);
+    if (farAtEdge !== null) metrics.rawSeamDiffM = Math.max(metrics.rawSeamDiffM, Math.abs(farAtEdge - y0));
+    for (let step = 1; step <= MAX_RADIAL_STEPS; step++) {
+      const x = x0 + nx * step * RENDER_STEP_M,
+        z = z0 + nz * step * RENDER_STEP_M;
+      const y = renderedHeightAt(x, z);
+      if (y === null) break;
+      chain.push([x, y - 0.05, z]);
+      if (renderedCellAt(x, z)) break;
+    }
+    if (chain.length < 2) metrics.seamGaps++;
+    radials.set(key, chain);
+    return chain;
+  };
+
   const seamPositions: number[] = [];
   const seamColors: number[] = [];
   const seamIndices: number[] = [];
-  const seamSide = (from: [number, number], to: [number, number], outward: [number, number]) => {
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    const steps = Math.max(1, Math.ceil(length / RENDER_STEP_M));
-    let previous: { inner: number; outer: number } | null = null;
-    for (let step = 0; step <= steps; step++) {
-      const t = step / steps;
-      const p: [number, number] = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
-      const q: [number, number] = [p[0] + outward[0] * RENDER_STEP_M, p[1] + outward[1] * RENDER_STEP_M];
-      const insideP: [number, number] = [
-        Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, p[0])),
-        Math.max(bounds.minZ + 1, Math.min(bounds.maxZ - 1, p[1])),
-      ];
-      const localHeight =
-        sampleAltitude(local, p[0], p[1]) ?? sampleAltitude(local, insideP[0], insideP[1]) ?? fallbackHeight;
-      const farAtBoundary = sampleAltitude(far, p[0], p[1]);
-      const farHeight = sampleAltitude(far, q[0], q[1]) ?? fallbackHeight;
-      if (localHeight === null) {
-        previous = null;
-        continue;
-      }
-      if (farAtBoundary !== null)
-        metrics.rawSeamDiffM = Math.max(metrics.rawSeamDiffM, Math.abs(farAtBoundary - localHeight));
-      const inner = seamPositions.length / 3;
-      seamPositions.push(p[0], localHeight, p[1], q[0], farHeight, q[1]);
-      tintAt(tint, p[0], localHeight, p[1], bounds);
-      seamColors.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b);
-      metrics.seamVerticesSnapped++;
-      if (previous) {
-        seamIndices.push(previous.inner, previous.outer, inner, inner, previous.outer, inner + 1);
-        metrics.triangles += 2;
-      }
-      previous = { inner, outer: inner + 1 };
+  const pushVertex = (point: [number, number, number]): number => {
+    const index = seamPositions.length / 3;
+    seamPositions.push(point[0], point[1], point[2]);
+    tintAt(tint, point[0], point[1], point[2], bounds);
+    seamColors.push(tint.r, tint.g, tint.b);
+    return index;
+  };
+  const stitch = (a: Radial, b: Radial) => {
+    if (!a.length || !b.length) return;
+    const steps = Math.max(a.length, b.length) - 1;
+    for (let step = 0; step < steps; step++) {
+      const i0 = Math.min(step, a.length - 1),
+        i1 = Math.min(step + 1, a.length - 1);
+      const j0 = Math.min(step, b.length - 1),
+        j1 = Math.min(step + 1, b.length - 1);
+      const va = pushVertex(a[i0]),
+        vb = pushVertex(b[j0]);
+      const vaNext = pushVertex(a[i1]),
+        vbNext = pushVertex(b[j1]);
+      seamIndices.push(va, vb, vaNext, vaNext, vb, vbNext);
+      metrics.triangles += 2;
     }
   };
-  seamSide([bounds.minX, bounds.minZ], [bounds.maxX, bounds.minZ], [0, -1]);
-  seamSide([bounds.maxX, bounds.minZ], [bounds.maxX, bounds.maxZ], [1, 0]);
-  seamSide([bounds.maxX, bounds.maxZ], [bounds.minX, bounds.maxZ], [0, 1]);
-  seamSide([bounds.minX, bounds.maxZ], [bounds.minX, bounds.minZ], [-1, 0]);
+  // Les côtés consécutifs forment des segments droits : la couture est
+  // échantillonnée au pas de rendu (200 m), pas au pas du MNT source (10 m).
+  const sampleCells = Math.max(1, Math.round(RENDER_STEP_M / lg.stepM));
+  const stitchRun = (fixed: number, from: number, to: number, alongX: boolean, hintX: number, hintZ: number) => {
+    const at = (v: number): [number, number] => (alongX ? [v, fixed] : [fixed, v]);
+    const validAt = (v: number) => {
+      const [c, r] = at(v);
+      return localValid(c, r);
+    };
+    // Une extrémité peut appartenir à une cellule NoData : on rentre d'une
+    // cellule dans le segment plutôt que d'inventer son altitude.
+    const inward = (v: number) => {
+      let result = v;
+      while (result > from && !validAt(result)) result--;
+      if (!validAt(result)) {
+        result = v;
+        while (result < to && !validAt(result)) result++;
+      }
+      return validAt(result) ? result : null;
+    };
+    const values = new Set<number>();
+    for (let v = from; v <= to; v += sampleCells) {
+      const valid = validAt(v) ? v : inward(v);
+      if (valid !== null) values.add(valid);
+    }
+    for (const v of [from, to]) {
+      const valid = validAt(v) ? v : inward(v);
+      if (valid !== null) values.add(valid);
+    }
+    const ordered = [...values].sort((a, b) => a - b);
+    let previous: Radial | null = null;
+    for (const v of ordered) {
+      const [c, r] = at(v);
+      const chain = radialFor(c, r, hintX, hintZ);
+      if (previous) stitch(previous, chain);
+      previous = chain;
+    }
+  };
+  for (let c = 0; c < lg.width; c++) {
+    for (const dc of [-1, 1]) {
+      let start = -1;
+      for (let r = 0; r < lg.height; r++) {
+        const boundary = r < lg.height - 1 && localValid(c, r) && !localValid(c + dc, r);
+        if (boundary && start < 0) start = r;
+        if (!boundary && start >= 0) {
+          stitchRun(c + (dc > 0 ? 1 : 0), start, r, false, dc, 0);
+          start = -1;
+        }
+      }
+    }
+  }
+  for (let r = 0; r < lg.height; r++) {
+    for (const dr of [-1, 1]) {
+      let start = -1;
+      for (let c = 0; c < lg.width; c++) {
+        const boundary = c < lg.width - 1 && localValid(c, r) && !localValid(c, r + dr);
+        if (boundary && start < 0) start = c;
+        if (!boundary && start >= 0) {
+          stitchRun(r + (dr > 0 ? 1 : 0), start, c, true, 0, dr);
+          start = -1;
+        }
+      }
+    }
+  }
+  metrics.maxSeamDiffM = 0;
+  for (const [key, chain] of radials) {
+    if (!chain.length) continue;
+    metrics.seamVerticesSnapped++;
+    metrics.maxSeamDiffM = Math.max(metrics.maxSeamDiffM, Math.abs(chain[0][1] - local.heights[key]));
+  }
   if (seamIndices.length) {
     const seamGeometry = new THREE.BufferGeometry();
     seamGeometry.setAttribute('position', new THREE.Float32BufferAttribute(seamPositions, 3));

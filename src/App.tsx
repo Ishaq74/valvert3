@@ -72,7 +72,7 @@ export default function App() {
     showSectorNames: false,
     debug: {
       relief: true,
-      ring: true,
+      ring: false,
       tileBorders: false,
       roofWireframe: false,
       regionColors: true,
@@ -626,7 +626,8 @@ export default function App() {
         renderer.syncActiveSceneVisibility('exterior');
         handleChangeDev({ ...devStateRef.current, freeFly: true });
         const base = world.getHeight(view.x, view.z);
-        if (base !== null) renderer.moveFlyCameraTo(view.x, base + 2.5, view.z, view.yaw, -0.08);
+        if (base !== null)
+          renderer.moveFlyCameraTo(view.x, base + 2.5, view.z, view.yaw, preset === 'communeEdge' ? 0.16 : -0.08);
         return;
       }
 
