@@ -22,6 +22,21 @@ import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 const SOFTWARE_DPR_CAP = 1.0;
 const SOFTWARE_DPR_FLOOR = 0.85;
 const LOW_END_DPR_CAP = 0.85;
+/** Plan proche prudent : 0,5 m au lieu de 0,1 m, sans reverse-Z ni seconde passe. */
+export const NEAR_PLANE_M = 0.5;
+
+export interface WebGLContextInfo {
+  version: string;
+  vendor: string;
+  renderer: string;
+  unmaskedVendor: string | null;
+  unmaskedRenderer: string | null;
+  depthBits: number;
+  nearM: number;
+  farM: number;
+  debugRendererInfoAvailable: boolean;
+}
+
 export interface RendererCallbacks {
   onPromptChange: (label: string | null) => void;
   onPauseRequest: () => void;
@@ -30,6 +45,7 @@ export interface RendererCallbacks {
   onFpsUpdate?: (fps: number) => void;
   onPerfUpdate?: (stats: FrameStats) => void;
   onQualityUpdate?: (state: QualityState) => void;
+  onContextInfo?: (info: WebGLContextInfo) => void;
 }
 
 const SKY_INTERIOR = new THREE.Color(0x10141c);
@@ -181,11 +197,27 @@ export class WorldRenderer {
     this.camera = new THREE.PerspectiveCamera(
       initialSettings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.1,
+      NEAR_PLANE_M,
       this.world.farPlane ?? 600,
     );
     this.camera.rotation.order = 'YXZ';
     this.camera.updateProjectionMatrix();
+
+    // Profondeur standard : on consigne near/far et le buffer réel plutôt que
+    // de présumer un reverse-Z ou un DEPTH_BITS de 24 sur la machine cible.
+    const contextInfo: WebGLContextInfo = {
+      version: String(gl.getParameter(gl.VERSION)),
+      vendor: String(gl.getParameter(gl.VENDOR)),
+      renderer: String(gl.getParameter(gl.RENDERER)),
+      unmaskedVendor: info ? String(gl.getParameter(info.UNMASKED_VENDOR_WEBGL)) : null,
+      unmaskedRenderer: name || null,
+      depthBits: Number(gl.getParameter(gl.DEPTH_BITS)),
+      nearM: NEAR_PLANE_M,
+      farM: this.camera.far,
+      debugRendererInfoAvailable: info !== null,
+    };
+    console.info('[vv-webgl]', JSON.stringify(contextInfo));
+    this.cb.onContextInfo?.(contextInfo);
 
     this.sky = createTwilightSky();
     this.horizon = createDistantHorizon();
@@ -314,7 +346,7 @@ export class WorldRenderer {
 
   private debugOverlays = new THREE.Group();
   private debugOverlaysBuilt = false;
-  private ringDebugAllowed = true;
+  private ringDebugAllowed = false;
 
   private applyDebugVisuals(): void {
     if (import.meta.env.PROD) return;

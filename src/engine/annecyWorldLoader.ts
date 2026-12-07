@@ -1556,8 +1556,22 @@ export async function loadAnnecyWorld(
   const tileMask = createTileMask(manifest.tiles, manifest.tileSizeM ?? 500);
   const materials: Record<string, THREE.Material> = {
     terrain: new THREE.MeshLambertMaterial({ color: 0xffffff, map: grain, vertexColors: true }),
-    roads: new THREE.MeshLambertMaterial({ color: 0x55595b, map: grain }),
-    sidewalks: new THREE.MeshLambertMaterial({ color: 0xc2c0b3, map: grain }),
+    // Biais de profondeur calibré : les chaussées et trottoirs restent au-dessus
+    // du terrain à grande distance sans dépendre d'un reverse-Z ni d'une extension.
+    roads: new THREE.MeshLambertMaterial({
+      color: 0x55595b,
+      map: grain,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    sidewalks: new THREE.MeshLambertMaterial({
+      color: 0xc2c0b3,
+      map: grain,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
     buildings: new THREE.MeshLambertMaterial({
       color: 0xffffff,
       map: createBuildingFacadeTexture(),

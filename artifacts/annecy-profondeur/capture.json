@@ -1,0 +1,90 @@
+{
+  "capturedAt": "2026-12-07T23:35:07.019Z",
+  "url": "http://127.0.0.1:3000",
+  "profil": "profondeur",
+  "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
+  "webglContext": {
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "unmaskedVendor": "Google Inc. (Google)",
+    "unmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "depthBits": 24,
+    "nearM": 0.5,
+    "farM": 28000,
+    "debugRendererInfoAvailable": true
+  },
+  "observations": [
+    {
+      "distanceM": 380,
+      "bearingDeg": 0,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 45,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 90,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 135,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 180,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 225,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 270,
+      "stable": true
+    },
+    {
+      "distanceM": 380,
+      "bearingDeg": 315,
+      "stable": true
+    },
+    {
+      "distanceM": 800,
+      "bearingDeg": 0,
+      "stable": true
+    },
+    {
+      "distanceM": 800,
+      "bearingDeg": 120,
+      "stable": true
+    },
+    {
+      "distanceM": 800,
+      "bearingDeg": 240,
+      "stable": true
+    },
+    {
+      "distanceM": 2000,
+      "bearingDeg": 0,
+      "stable": true
+    },
+    {
+      "distanceM": 2000,
+      "bearingDeg": 120,
+      "stable": true
+    },
+    {
+      "distanceM": 2000,
+      "bearingDeg": 240,
+      "stable": true
+    }
+  ],
+  "failures": []
+}

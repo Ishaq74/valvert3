@@ -13,7 +13,7 @@ import type { FrameStats } from './engine/frameTelemetry';
 import type { QualityState } from './engine/qualityController';
 import type { BuiltInterior } from './engine/interiors';
 import type { WorldData } from './engine/worldData';
-import type { WorldRenderer } from './engine/WorldRenderer';
+import type { WebGLContextInfo, WorldRenderer } from './engine/WorldRenderer';
 import {
   AUTOSAVE_SLOT_ID,
   deleteSlot,
@@ -85,6 +85,46 @@ export default function App() {
     },
   });
   const devStateRef = useRef<DevControlsState>(devState);
+
+  // Hook de capture reproductible, réservé au profil développeur : place la
+  // caméra à une distance et un azimut donnés depuis l'ancre du lycée.
+  useEffect(() => {
+    if (!DEV_TOOLS) return;
+    const global = window as Window & { __vvFlyAt?: (distanceM: number, bearingDeg: number) => boolean };
+    global.__vvFlyAt = (distanceM, bearingDeg) => {
+      const world = worldRef.current;
+      const renderer = rendererRef.current;
+      if (!world || !renderer || !Number.isFinite(distanceM) || !Number.isFinite(bearingDeg)) return false;
+      const anchor = world.storyAnchors?.school ?? world.startPos;
+      const rad = (bearingDeg * Math.PI) / 180;
+      const x = anchor.x + Math.sin(rad) * distanceM;
+      const z = anchor.z - Math.cos(rad) * distanceM;
+      let base = world.getHeight(x, z);
+      if (base === null) {
+        // Un point sans altitude mesurée n'est pas utilisé : chercher à proximité.
+        search: for (let ring = 10; ring <= 200; ring += 10) {
+          for (let step = 0; step < 8; step++) {
+            const angle = (step * Math.PI) / 4;
+            const height = world.getHeight(x + Math.cos(angle) * ring, z + Math.sin(angle) * ring);
+            if (height !== null) {
+              base = height;
+              break search;
+            }
+          }
+        }
+      }
+      if (base === null) return false;
+      const fly = { ...devStateRef.current, freeFly: true, timePaused: true };
+      devStateRef.current = fly;
+      setDevState(fly);
+      renderer.setDevState(fly);
+      renderer.moveFlyCameraTo(x, base + 60, z, Math.atan2(x - anchor.x, z - anchor.z), -0.25);
+      return true;
+    };
+    return () => {
+      delete global.__vvFlyAt;
+    };
+  }, []);
   devStateRef.current = devState;
   const [dialogue, setDialogue] = useState<ActiveDialogue | null>(null);
   const [promptLabel, setPromptLabel] = useState<string | null>(null);
@@ -94,6 +134,7 @@ export default function App() {
   );
   const [devFps, setDevFps] = useState<number>(60);
   const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
+  const [webglContext, setWebglContext] = useState<WebGLContextInfo | null>(null);
   const [qualityState, setQualityState] = useState<QualityState | null>(null);
   const [bakedActive, setBakedActive] = useState(false);
   const [perfVisible, setPerfVisible] = useState(false);
@@ -242,6 +283,7 @@ export default function App() {
               onFpsUpdate: (fps) => setDevFps(fps),
               onPerfUpdate: (stats) => setPerfStats(stats),
               onQualityUpdate: (state) => setQualityState(state),
+              onContextInfo: (info) => setWebglContext(info),
             },
           );
           rendererRef.current = wr;
@@ -808,7 +850,7 @@ export default function App() {
 
       {/* Budget d'image : indépendant du panneau de développement et du mode */}
       {loadingState === 'ready' && perfVisible && (
-        <PerfOverlay stats={perfStats} quality={qualityState} bakedActive={bakedActive} />
+        <PerfOverlay stats={perfStats} quality={qualityState} bakedActive={bakedActive} context={webglContext} />
       )}
 
       {/* Appel entrant */}

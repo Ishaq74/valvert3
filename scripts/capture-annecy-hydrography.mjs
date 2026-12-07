@@ -4,6 +4,7 @@
  * Nécessite un serveur `pnpm preview` et Playwright (PLAYWRIGHT_MODULE_PATH ou dépendance locale).
  */
 import fs from 'node:fs/promises';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
 const playwright = await import(modulePath ? pathToFileURL(modulePath).href : 'playwright');
@@ -14,8 +15,10 @@ const profile = process.env.ANNECY_CAPTURE_PROFILE ?? 'hydrographie';
 const summits = profile === 'sommets';
 const bridges = profile === 'ponts';
 const relief = profile === 'relief';
+const depth = profile === 'profondeur';
 const outputDir =
-  process.env.ANNECY_CAPTURE_OUTPUT ?? (summits ? 'artifacts/annecy-sommets' : 'artifacts/annecy-hydrographie');
+  process.env.ANNECY_CAPTURE_OUTPUT ??
+  (summits ? 'artifacts/annecy-sommets' : depth ? 'artifacts/annecy-profondeur' : 'artifacts/annecy-hydrographie');
 const aerialFile = relief
   ? '01-lycee-sol.png'
   : summits
@@ -25,6 +28,7 @@ const aerialFile = relief
       : '01-vue-aerienne-cours-deau.png';
 const mapFile = summits ? '02-carte-emprise.png' : '02-carte-cours-deau.png';
 const failures = [];
+const webglContexts = [];
 
 await fs.mkdir(outputDir, { recursive: true });
 const browser = await chromium.launch({
@@ -42,6 +46,13 @@ const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, de
 page.on('pageerror', (error) => failures.push(error.message));
 page.on('console', (message) => {
   if (message.type() === 'error') failures.push(message.text());
+  if (message.text().startsWith('[vv-webgl]')) {
+    try {
+      webglContexts.push(JSON.parse(message.text().slice('[vv-webgl]'.length).trim()));
+    } catch {
+      failures.push('Contexte WebGL illisible');
+    }
+  }
 });
 
 try {
@@ -118,6 +129,67 @@ try {
     { timeout: 180_000 },
   );
   await page.waitForTimeout(8_000);
+  if (depth) {
+    // Bande basse du canvas : sol, routes et eau, sans ciel animé ni HUD.
+    const groundClip = { x: 320, y: 620, width: 1160, height: 330 };
+    const observations = [];
+    // 380 m : les huit azimuts vérifient l'absence de paroi synthétique sur
+    // un tour complet ; 800 m et 2 km : trois directions pour la profondeur.
+    const views = [
+      [380, [0, 45, 90, 135, 180, 225, 270, 315]],
+      [800, [0, 120, 240]],
+      [2000, [0, 120, 240]],
+    ];
+    for (const [distance, bearings] of views) {
+      for (const bearing of bearings) {
+        const placed = await page.evaluate(({ d, b }) => window.__vvFlyAt?.(d, b) ?? false, {
+          d: distance,
+          b: bearing,
+        });
+        if (!placed) throw new Error(`Point de vue impossible à ${distance} m / ${bearing}°`);
+        await page.waitForTimeout(1_000);
+        const name = `${distance}m-${bearing}deg`;
+        await page.screenshot({ path: `${outputDir}/${name}.png`, timeout: 120_000 });
+        const hash = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+        const hashes = [hash(await page.screenshot({ clip: groundClip, timeout: 120_000 }))];
+        await page.waitForTimeout(600);
+        hashes.push(hash(await page.screenshot({ clip: groundClip, timeout: 120_000 })));
+        if (hashes[0] !== hashes[1]) {
+          await page.waitForTimeout(600);
+          hashes.push(hash(await page.screenshot({ clip: groundClip, timeout: 120_000 })));
+        }
+        // Un LOD peut basculer entre deux images : un troisième échantillon
+        // départage, sans masquer un scintillement persistant.
+        const counts = new Map();
+        for (const value of hashes) counts.set(value, (counts.get(value) ?? 0) + 1);
+        observations.push({
+          distanceM: distance,
+          bearingDeg: bearing,
+          stable: Math.max(...counts.values()) >= 2,
+        });
+      }
+    }
+    await fs.writeFile(
+      `${outputDir}/capture.json`,
+      JSON.stringify(
+        {
+          capturedAt: new Date().toISOString(),
+          url: baseUrl,
+          profil: profile,
+          source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
+          webglContext: webglContexts[0] ?? null,
+          observations,
+          failures,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    if (failures.length) throw new Error(failures.join('\n'));
+    console.log(`Captures écrites dans ${outputDir}`);
+    await browser.close();
+    process.exit(0);
+  }
   await page.screenshot({ path: `${outputDir}/${aerialFile}`, fullPage: true, timeout: 120_000 });
 
   if (relief) {
@@ -162,6 +234,7 @@ try {
         url: baseUrl,
         profil: profile,
         source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
+        webglContext: webglContexts[0] ?? null,
         pointsDeVue: relief
           ? ['lycée (sol)', 'bord communal (sol)', 'lac (sol)']
           : skipMap
