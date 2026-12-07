@@ -114,7 +114,7 @@ export interface WorldData {
   landscapeViewpoints?: Record<'communeEdge' | 'lake', { x: number; z: number; yaw: number }>;
   debugTiles?: import('./annecyWorldLoader').Tile[];
   debugMaterials?: Record<string, THREE.Material>;
-  debugNoData?: Array<[number, number, number]>;
+  debugNoData?: Array<[number, number]>;
   treeDiagnostics?: TreeDiagnostics;
   isBlocked: (x: number, z: number, radius?: number, level?: PedestrianSurfaceClass) => boolean;
   benches: BenchSpot[];

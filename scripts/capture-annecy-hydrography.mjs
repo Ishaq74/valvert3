@@ -55,6 +55,28 @@ try {
   if (profile === 'debug') {
     await page.waitForTimeout(1_000);
     await page.screenshot({ path: `${outputDir}/01-panneau-bascules.png`, fullPage: true, timeout: 120_000 });
+    const toggles = [
+      ['Relief', 'relief'],
+      ['Anneau', 'ring'],
+      ['Frontières de tuiles', 'tile-borders'],
+      ['Filaire toits', 'toits-filaire'],
+      ['Couleurs régions', 'regions'],
+      ['Eau', 'eau'],
+      ['Routes', 'routes'],
+      ['Végétation', 'vegetation'],
+      ['Collisions', 'collisions'],
+      ['NoData', 'nodata'],
+      ['LOD', 'lod'],
+    ];
+    for (const [label, slug] of toggles) {
+      const button = page.getByRole('button', { name: new RegExp(label) });
+      if (!(await button.count())) continue;
+      const before = await button.getAttribute('aria-pressed');
+      await button.click({ force: true });
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: `${outputDir}/bascule-${slug}.png`, fullPage: true, timeout: 120_000 });
+      if (before !== 'true') await button.click({ force: true });
+    }
     await fs.writeFile(
       `${outputDir}/capture.json`,
       JSON.stringify(

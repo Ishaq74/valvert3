@@ -317,7 +317,9 @@ export class WorldRenderer {
   private ringDebugAllowed = true;
 
   private applyDebugVisuals(): void {
+    if (import.meta.env.PROD) return;
     this.buildDebugOverlays();
+    this.syncActiveSceneVisibility(this.activeRenderedScene);
     const debug = this.devState.debug;
     this.ringDebugAllowed = debug.ring;
     if (this.world.farRelief) {
@@ -325,11 +327,11 @@ export class WorldRenderer {
       this.world.farRelief.setCoarseAlways(!debug.lod);
     }
     for (const child of this.world.exteriorGroup.children) {
-      if (!child.name.startsWith('overview:')) continue;
+      if (!child.name.startsWith('overview:') && child.name !== 'debug:vegetation') continue;
       const kind = child.name.slice('overview:'.length);
       if (kind === 'water') child.visible = debug.water;
       if (kind === 'roads') child.visible = debug.roads;
-      if (kind === 'vegetation') child.visible = debug.vegetation;
+      if (kind === 'vegetation' || child.name === 'debug:vegetation') child.visible = debug.vegetation;
     }
     const buildings = this.world.debugMaterials?.buildings as THREE.MeshStandardMaterial | undefined;
     if (buildings) buildings.wireframe = debug.roofWireframe;
@@ -356,7 +358,8 @@ export class WorldRenderer {
     if (this.debugOverlays.children.length) return;
     const borders: number[] = [];
     for (const tile of this.world.debugTiles ?? []) {
-      const y = this.world.getHeight(tile.x * 500 + 250, tile.z * 500 + 250) ?? 450;
+      const y = this.world.getHeight(tile.x * 500 + 250, tile.z * 500 + 250);
+      if (y === null) continue;
       const x0 = tile.x * 500,
         x1 = x0 + 500,
         z0 = tile.z * 500,
@@ -375,7 +378,8 @@ export class WorldRenderer {
     const collisionPoints: number[] = [];
     this.world.waypoints.forEach((point, index) => {
       if (index % 8 !== 0 || this.world.isBlocked(point[0], point[1], 0.42)) return;
-      const y = this.world.getHeight(point[0], point[1]) ?? 450;
+      const y = this.world.getHeight(point[0], point[1]);
+      if (y === null) return;
       collisionPoints.push(point[0], y + 1, point[1]);
     });
     const collisionGeometry = new THREE.BufferGeometry();
@@ -387,8 +391,13 @@ export class WorldRenderer {
     collisions.name = 'debug:collisions';
     this.debugOverlays.add(collisions);
 
+    const noDataPositions: number[] = [];
+    for (const [x, z] of this.world.debugNoData ?? []) {
+      const y = this.world.getHeight(x, z);
+      if (y !== null) noDataPositions.push(x, y + 2, z);
+    }
     const noDataGeometry = new THREE.BufferGeometry();
-    noDataGeometry.setAttribute('position', new THREE.Float32BufferAttribute((this.world.debugNoData ?? []).flat(), 3));
+    noDataGeometry.setAttribute('position', new THREE.Float32BufferAttribute(noDataPositions, 3));
     const noData = new THREE.Points(
       noDataGeometry,
       new THREE.PointsMaterial({ color: 0xff00ff, size: 6, sizeAttenuation: false }),

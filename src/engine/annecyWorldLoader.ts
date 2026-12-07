@@ -1617,8 +1617,14 @@ export async function loadAnnecyWorld(
     if (bucket) bucket.push(tree);
     else treeCollisionBuckets.set(key, [tree]);
   }
-  forest.meshes.trunks.forEach((mesh) => exteriorGroup.add(mesh));
-  forest.meshes.crowns.forEach((mesh) => exteriorGroup.add(mesh));
+  forest.meshes.trunks.forEach((mesh) => {
+    mesh.name = 'debug:vegetation';
+    exteriorGroup.add(mesh);
+  });
+  forest.meshes.crowns.forEach((mesh) => {
+    mesh.name = 'debug:vegetation';
+    exteriorGroup.add(mesh);
+  });
   await report('Placement du mobilier urbain et des lampadaires…');
   const street = addWorldFurniture(city, heightAt, exteriorGroup, collision);
   addDoor(exteriorGroup, heightAt, aptDoor, 1.5, 0x6f4a32);
@@ -1740,13 +1746,13 @@ export async function loadAnnecyWorld(
     debugTiles: manifest.tiles,
     debugMaterials: materials,
     debugNoData: (() => {
-      const points: Array<[number, number, number]> = [];
+      const points: Array<[number, number]> = [];
       const g = terrain.header.grid;
       for (let r = 0; r < g.height; r += 25) {
         for (let c = 0; c < g.width; c += 25) {
           const i = r * g.width + c;
           if (terrain.mask[i] === 1 && terrain.heights[i] > g.noData) continue;
-          points.push([g.originX + c * g.stepM, 450, g.originZ + r * g.stepM]);
+          points.push([g.originX + c * g.stepM, g.originZ + r * g.stepM]);
         }
       }
       return points;

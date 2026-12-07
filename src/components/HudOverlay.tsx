@@ -15,6 +15,7 @@ interface HudOverlayProps {
   worldTimeSec: number;
   season: SeasonId;
   devState: DevControlsState;
+  devTools?: boolean;
   protagonist: ProtagonistId;
   scene: SceneId;
   seated: boolean;
@@ -38,6 +39,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   worldTimeSec,
   season,
   devState,
+  devTools = false,
   protagonist,
   scene,
   seated,
@@ -79,21 +81,31 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <span className="font-mono font-medium tabular-nums tracking-tight text-[#e9a46b]">
             {formatClock(worldTimeSec)}
           </span>
-          <span aria-hidden="true" className="text-[#e9eadf]/40">·</span>
+          <span aria-hidden="true" className="text-[#e9eadf]/40">
+            ·
+          </span>
           <span className="text-xs text-[#e9eadf]/75">{SEASON_LABELS[season]}</span>
-          <span aria-hidden="true" className="text-[#e9eadf]/40">·</span>
+          <span aria-hidden="true" className="text-[#e9eadf]/40">
+            ·
+          </span>
           <span className="font-medium">{meta.firstName}</span>
-          <span aria-hidden="true" className="text-[#e9eadf]/40">·</span>
+          <span aria-hidden="true" className="text-[#e9eadf]/40">
+            ·
+          </span>
           <span className="text-[#e9eadf]/75">{getSceneLabel(scene)}</span>
           {devState.freeFly && (
             <>
-              <span aria-hidden="true" className="text-[#e9eadf]/40">·</span>
+              <span aria-hidden="true" className="text-[#e9eadf]/40">
+                ·
+              </span>
               <span className="font-mono text-xs text-[#7cc4ff]">Vol libre {devState.flySpeed} m/s</span>
             </>
           )}
           {!devState.freeFly && crouched && (
             <>
-              <span aria-hidden="true" className="text-[#e9eadf]/40">·</span>
+              <span aria-hidden="true" className="text-[#e9eadf]/40">
+                ·
+              </span>
               <span className="text-xs text-[#a9cf8e]">Accroupi</span>
             </>
           )}
@@ -103,12 +115,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Zone supérieure droite : minimap circulaire & téléphone */}
       <div className="fixed top-4 right-4 flex flex-col items-end gap-2">
         <div className="relative h-[136px] w-[136px] rounded-full border border-[#e9eadf]/25 bg-[#0e131b]/90 shadow-lg">
-          <canvas
-            ref={minimapRef}
-            width={136}
-            height={136}
-            className="h-full w-full rounded-full"
-          />
+          <canvas ref={minimapRef} width={136} height={136} className="h-full w-full rounded-full" />
         </div>
         {scene === 'exterior' && (
           <div className="flex items-center gap-2 text-[11px] text-[#e9eadf]/70 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
@@ -141,7 +148,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               >
                 [E] Se lever
               </button>
-              <span aria-hidden="true" className="text-[#e9eadf]/30">·</span>
+              <span aria-hidden="true" className="text-[#e9eadf]/30">
+                ·
+              </span>
               <button
                 type="button"
                 onClick={onWait15}
@@ -184,7 +193,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <span className="font-mono font-medium tabular-nums text-[#e9a46b]">({unreadMessages})</span>
             )}
           </button>
-          <span aria-hidden="true" className="text-[#e9eadf]/25">·</span>
+          <span aria-hidden="true" className="text-[#e9eadf]/25">
+            ·
+          </span>
           <button
             type="button"
             onClick={onOpenProtagonistMenu}
@@ -192,18 +203,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           >
             P Changer de point de vue
           </button>
-          <span aria-hidden="true" className="text-[#e9eadf]/25">·</span>
-          <button
-            type="button"
-            onClick={onToggleDev}
-            className={`pointer-events-auto flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-none ${
-              devState.panelOpen || devState.freeFly ? 'text-[#7cc4ff]' : 'hover:text-[#7cc4ff]'
-            }`}
-          >
-            <Wrench className="h-3 w-3" />
-            <span>F3 Dev</span>
-          </button>
-          <span aria-hidden="true" className="text-[#e9eadf]/25">·</span>
+          <span aria-hidden="true" className="text-[#e9eadf]/25">
+            ·
+          </span>
+          {devTools && (
+            <>
+              <button
+                type="button"
+                onClick={onToggleDev}
+                className={`pointer-events-auto flex cursor-pointer items-center gap-1 whitespace-nowrap transition-colors focus-visible:outline-none ${
+                  devState.panelOpen || devState.freeFly ? 'text-[#7cc4ff]' : 'hover:text-[#7cc4ff]'
+                }`}
+              >
+                <Wrench className="h-3 w-3" />
+                <span>F3 Dev</span>
+              </button>
+              <span aria-hidden="true" className="text-[#e9eadf]/25">
+                ·
+              </span>
+            </>
+          )}
           <button
             type="button"
             onClick={onOpenMenu}

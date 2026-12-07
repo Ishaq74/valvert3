@@ -388,14 +388,14 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      if (DEV_TOOLS && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
         e.preventDefault();
         const tier = qualityState?.tier ?? 0;
         rendererRef.current?.setManualQuality(e.code === 'BracketLeft' ? tier - 1 : tier + 1);
         return;
       }
 
-      if (e.code === 'KeyM') {
+      if (DEV_TOOLS && e.code === 'KeyM') {
         e.preventDefault();
         rendererRef.current?.setManualQuality(null);
         return;
@@ -423,7 +423,7 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyF' && modeRef.current === 'play') {
+      if (DEV_TOOLS && e.code === 'KeyF' && modeRef.current === 'play') {
         const cur = devStateRef.current;
         handleChangeDev({ ...cur, freeFly: !cur.freeFly });
         return;
@@ -785,6 +785,7 @@ export default function App() {
               rendererRef.current?.releasePointerLockSilently();
               setShowSwitcher(true);
             }}
+            devTools={DEV_TOOLS}
             onToggleDev={handleToggleDevPanel}
           />
           {DEV_TOOLS && mode === 'play' && (

@@ -31,9 +31,20 @@ test('les bascules de diagnostic sont indépendantes', () => {
 test('les outils développeurs sont absents du profil Release', () => {
   const app = read('src/App.tsx');
   assert.match(app, /const DEV_TOOLS = import\.meta\.env\.DEV/);
-  assert.match(app, /DEV_TOOLS && e\.code === 'F3'/);
-  assert.match(app, /DEV_TOOLS && e\.code === 'F4'/);
+  for (const code of ['F3', 'F4', 'KeyF', 'BracketLeft', 'KeyM']) {
+    assert.match(app, new RegExp(`DEV_TOOLS && (?:\\()?[^\\n]*${code}`), `${code} non protégé`);
+  }
   assert.match(app, /DEV_TOOLS && mode === 'play'/);
+  assert.match(app, /devTools={DEV_TOOLS}/);
+  const hud = read('src/components/HudOverlay.tsx');
+  assert.match(hud, /devTools && \(/);
+  const renderer = read('src/engine/WorldRenderer.ts');
+  assert.match(renderer, /if \(import\.meta\.env\.PROD\) return;\s*\n\s*this\.buildDebugOverlays\(\)/);
+});
+
+test('les bascules ne fabriquent pas d’altitude', () => {
+  const renderer = read('src/engine/WorldRenderer.ts');
+  assert.doesNotMatch(renderer, /getHeight\([^)]*\)\s*\?\?\s*450/);
 });
 
 test('les bascules ne réécrivent pas les données', () => {
