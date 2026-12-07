@@ -70,6 +70,19 @@ export class WorldRenderer {
     timeScale: 12,
     showStreetNames: false,
     showSectorNames: false,
+    debug: {
+      relief: true,
+      ring: true,
+      tileBorders: false,
+      roofWireframe: false,
+      regionColors: true,
+      water: true,
+      roads: true,
+      vegetation: true,
+      collisions: false,
+      noData: false,
+      lod: true,
+    },
   };
   private flyPos = new THREE.Vector3(0, 12, 0);
   private flyYaw = 0;
@@ -299,6 +312,91 @@ export class WorldRenderer {
     this.prevGamepadButtons = [];
   }
 
+  private debugOverlays = new THREE.Group();
+  private debugOverlaysBuilt = false;
+  private ringDebugAllowed = true;
+
+  private applyDebugVisuals(): void {
+    this.buildDebugOverlays();
+    const debug = this.devState.debug;
+    this.ringDebugAllowed = debug.ring;
+    if (this.world.farRelief) {
+      this.world.farRelief.group.visible = debug.relief;
+      this.world.farRelief.setCoarseAlways(!debug.lod);
+    }
+    for (const child of this.world.exteriorGroup.children) {
+      if (!child.name.startsWith('overview:')) continue;
+      const kind = child.name.slice('overview:'.length);
+      if (kind === 'water') child.visible = debug.water;
+      if (kind === 'roads') child.visible = debug.roads;
+      if (kind === 'vegetation') child.visible = debug.vegetation;
+    }
+    const buildings = this.world.debugMaterials?.buildings as THREE.MeshStandardMaterial | undefined;
+    if (buildings) buildings.wireframe = debug.roofWireframe;
+    for (const key of ['terrain', 'terrain-overview']) {
+      const material = this.world.debugMaterials?.[key] as THREE.MeshLambertMaterial | undefined;
+      if (material) {
+        material.vertexColors = debug.regionColors;
+        material.needsUpdate = true;
+      }
+    }
+    if (!this.debugOverlaysBuilt) {
+      this.scene.add(this.debugOverlays);
+      this.debugOverlaysBuilt = true;
+    }
+    const borderGroup = this.debugOverlays.getObjectByName('debug:tile-borders');
+    if (borderGroup) borderGroup.visible = debug.tileBorders;
+    const collisionGroup = this.debugOverlays.getObjectByName('debug:collisions');
+    if (collisionGroup) collisionGroup.visible = debug.collisions;
+    const noDataGroup = this.debugOverlays.getObjectByName('debug:nodata');
+    if (noDataGroup) noDataGroup.visible = debug.noData;
+  }
+
+  private buildDebugOverlays(): void {
+    if (this.debugOverlays.children.length) return;
+    const borders: number[] = [];
+    for (const tile of this.world.debugTiles ?? []) {
+      const y = this.world.getHeight(tile.x * 500 + 250, tile.z * 500 + 250) ?? 450;
+      const x0 = tile.x * 500,
+        x1 = x0 + 500,
+        z0 = tile.z * 500,
+        z1 = z0 + 500;
+      borders.push(x0, y, z0, x1, y, z0, x1, y, z0, x1, y, z1, x1, y, z1, x0, y, z1, x0, y, z1, x0, y, z0);
+    }
+    const borderGeometry = new THREE.BufferGeometry();
+    borderGeometry.setAttribute('position', new THREE.Float32BufferAttribute(borders, 3));
+    const borderLines = new THREE.LineSegments(
+      borderGeometry,
+      new THREE.LineBasicMaterial({ color: 0xffcc00, transparent: true, opacity: 0.55 }),
+    );
+    borderLines.name = 'debug:tile-borders';
+    this.debugOverlays.add(borderLines);
+
+    const collisionPoints: number[] = [];
+    this.world.waypoints.forEach((point, index) => {
+      if (index % 8 !== 0 || this.world.isBlocked(point[0], point[1], 0.42)) return;
+      const y = this.world.getHeight(point[0], point[1]) ?? 450;
+      collisionPoints.push(point[0], y + 1, point[1]);
+    });
+    const collisionGeometry = new THREE.BufferGeometry();
+    collisionGeometry.setAttribute('position', new THREE.Float32BufferAttribute(collisionPoints, 3));
+    const collisions = new THREE.Points(
+      collisionGeometry,
+      new THREE.PointsMaterial({ color: 0xff5555, size: 4, sizeAttenuation: false }),
+    );
+    collisions.name = 'debug:collisions';
+    this.debugOverlays.add(collisions);
+
+    const noDataGeometry = new THREE.BufferGeometry();
+    noDataGeometry.setAttribute('position', new THREE.Float32BufferAttribute((this.world.debugNoData ?? []).flat(), 3));
+    const noData = new THREE.Points(
+      noDataGeometry,
+      new THREE.PointsMaterial({ color: 0xff00ff, size: 6, sizeAttenuation: false }),
+    );
+    noData.name = 'debug:nodata';
+    this.debugOverlays.add(noData);
+  }
+
   public setDevState(next: DevControlsState): void {
     const enteringFly = next.freeFly && !this.devState.freeFly;
     this.devState = next;
@@ -317,6 +415,7 @@ export class WorldRenderer {
       this.vx = 0;
       this.vz = 0;
     }
+    this.applyDebugVisuals();
   }
 
   public getFlyPose(): { x: number; y: number; z: number; yaw: number } {
@@ -397,7 +496,7 @@ export class WorldRenderer {
     this.lastMiniScene = null;
     const isExt = sceneId === 'exterior';
     this.sky.group.visible = isExt;
-    this.horizon.visible = isExt && !this.world.farRelief;
+    this.horizon.visible = isExt && this.ringDebugAllowed;
     this.world.exteriorGroup.visible = isExt;
     this.interiors.apartment.group.visible = sceneId === 'apartment';
     this.interiors.classroom.group.visible = sceneId === 'classroom';
@@ -1216,6 +1315,14 @@ export class WorldRenderer {
     this.impostorMaterials.forEach((m) => m.dispose());
     this.impostorTextures.forEach((t) => t.dispose());
     this.sky.dispose();
+    this.scene.remove(this.debugOverlays);
+    this.debugOverlays.traverse((object) => {
+      if (object instanceof THREE.Mesh || object instanceof THREE.LineSegments || object instanceof THREE.Points) {
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((material) => material.dispose());
+      }
+    });
     this.scene.remove(this.horizon);
     (this.horizon.userData.dispose as (() => void) | undefined)?.();
     Object.values(this.protagonistRigs).forEach((r) => r.dispose());

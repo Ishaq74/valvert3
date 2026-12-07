@@ -32,6 +32,7 @@ export interface FarReliefBuild {
     seamVerticesSnapped: number;
   };
   update: (camera: THREE.Camera) => void;
+  setCoarseAlways: (value: boolean) => void;
   dispose: () => void;
 }
 
@@ -132,6 +133,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       blocks: [],
       metrics,
       update: () => undefined,
+      setCoarseAlways: () => undefined,
       dispose: () => undefined,
     };
   }
@@ -189,6 +191,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       blocks: [],
       metrics,
       update: () => undefined,
+      setCoarseAlways: () => undefined,
       dispose: () => undefined,
     };
   }
@@ -241,8 +244,8 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
         Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, p[0])),
         Math.max(bounds.minZ + 1, Math.min(bounds.maxZ - 1, p[1])),
       ];
-      const localHeight = sampleAltitude(local, p[0], p[1]) ??
-        sampleAltitude(local, insideP[0], insideP[1]) ?? fallbackHeight;
+      const localHeight =
+        sampleAltitude(local, p[0], p[1]) ?? sampleAltitude(local, insideP[0], insideP[1]) ?? fallbackHeight;
       const farAtBoundary = sampleAltitude(far, p[0], p[1]);
       const farHeight = sampleAltitude(far, q[0], q[1]) ?? fallbackHeight;
       if (localHeight === null) {
@@ -282,6 +285,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   const frustum = new THREE.Frustum();
   const projection = new THREE.Matrix4();
   const sphere = new THREE.Sphere();
+  let coarseAlways = false;
   return {
     group,
     blocks,
@@ -295,11 +299,15 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
         sphere.radius = block.radius;
         const visible = frustum.intersectsSphere(sphere);
         const distance = camera.position.distanceTo(block.center);
-        if (block.coarseActive && distance < COARSE_DISTANCE_M - LOD_HYSTERESIS_M) block.coarseActive = false;
+        if (coarseAlways) block.coarseActive = true;
+        else if (block.coarseActive && distance < COARSE_DISTANCE_M - LOD_HYSTERESIS_M) block.coarseActive = false;
         else if (!block.coarseActive && distance > COARSE_DISTANCE_M) block.coarseActive = true;
         block.detailed.visible = visible && !block.coarseActive;
         block.coarse.visible = visible && block.coarseActive;
       }
+    },
+    setCoarseAlways(value) {
+      coarseAlways = value;
     },
     dispose() {
       for (const block of blocks) {

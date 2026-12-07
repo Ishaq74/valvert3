@@ -13,6 +13,20 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type SeasonId = 'spring' | 'summer' | 'autumn' | 'winter';
 
+export interface DebugToggles {
+  relief: boolean;
+  ring: boolean;
+  tileBorders: boolean;
+  roofWireframe: boolean;
+  regionColors: boolean;
+  water: boolean;
+  roads: boolean;
+  vegetation: boolean;
+  collisions: boolean;
+  noData: boolean;
+  lod: boolean;
+}
+
 export interface DevControlsState {
   panelOpen: boolean;
   freeFly: boolean;
@@ -21,6 +35,7 @@ export interface DevControlsState {
   timeScale: number;
   showStreetNames: boolean;
   showSectorNames: boolean;
+  debug: DebugToggles;
 }
 
 export interface ComfortSettings {

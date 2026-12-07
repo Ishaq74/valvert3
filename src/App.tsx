@@ -38,6 +38,8 @@ import type {
   UiMode,
 } from './types/game';
 
+const DEV_TOOLS = import.meta.env.DEV;
+
 export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<NarrativeWorldEngine | null>(null);
@@ -68,6 +70,19 @@ export default function App() {
     timeScale: 12,
     showStreetNames: false,
     showSectorNames: false,
+    debug: {
+      relief: true,
+      ring: true,
+      tileBorders: false,
+      roofWireframe: false,
+      regionColors: true,
+      water: true,
+      roads: true,
+      vegetation: true,
+      collisions: false,
+      noData: false,
+      lod: true,
+    },
   });
   const devStateRef = useRef<DevControlsState>(devState);
   devStateRef.current = devState;
@@ -367,7 +382,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (loadingState !== 'ready' || e.repeat) return;
 
-      if (e.code === 'F4') {
+      if (DEV_TOOLS && e.code === 'F4') {
         e.preventDefault();
         setPerfVisible((visible) => !visible);
         return;
@@ -402,7 +417,7 @@ export default function App() {
       // redémarrer la partie quand le verrouillage souris vient d'être perdu.
       if (modeRef.current === 'menu') return;
 
-      if (e.code === 'F3') {
+      if (DEV_TOOLS && e.code === 'F3') {
         e.preventDefault();
         handleToggleDevPanel();
         return;
@@ -772,7 +787,7 @@ export default function App() {
             }}
             onToggleDev={handleToggleDevPanel}
           />
-          {mode === 'play' && (
+          {DEV_TOOLS && mode === 'play' && (
             <DevOverlay
               devState={devState}
               worldTimeSec={engine.state.worldTimeSec}

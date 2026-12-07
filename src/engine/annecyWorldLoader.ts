@@ -114,7 +114,7 @@ interface Mesh {
   indices: Uint32Array;
   colors?: Float32Array;
 }
-interface Tile {
+export interface Tile {
   id: string;
   x: number;
   z: number;
@@ -1589,6 +1589,7 @@ export async function loadAnnecyWorld(
       kind === 'terrain' || kind === 'water' || kind === 'waterways'
         ? new THREE.Mesh(geometry, materials[kind === 'terrain' ? 'terrain' : `${kind}-overview`])
         : new THREE.LineSegments(geometry, materials[`${kind}-overview`] ?? materials['roads-overview']);
+    object.name = `overview:${kind}`;
     // Le maillage global (50 m) est masqué là où une tuile détaillée est chargée,
     // sinon il recouvre routes, trottoirs, bâtiments et hydrographie (z-fighting).
     // Matériau propre (libéré avec les autres) : le masque ne doit pas toucher les tuiles détaillées.
@@ -1736,6 +1737,20 @@ export async function loadAnnecyWorld(
     farRelief: farRelief ?? undefined,
     bridgeViewpoint,
     landscapeViewpoints,
+    debugTiles: manifest.tiles,
+    debugMaterials: materials,
+    debugNoData: (() => {
+      const points: Array<[number, number, number]> = [];
+      const g = terrain.header.grid;
+      for (let r = 0; r < g.height; r += 25) {
+        for (let c = 0; c < g.width; c += 25) {
+          const i = r * g.width + c;
+          if (terrain.mask[i] === 1 && terrain.heights[i] > g.noData) continue;
+          points.push([g.originX + c * g.stepM, 450, g.originZ + r * g.stepM]);
+        }
+      }
+      return points;
+    })(),
     storyAnchors,
     npcPatrols,
     furniture: street.furniture,

@@ -30,6 +30,20 @@ interface DevOverlayProps {
   onDropCharacterHere: () => void;
 }
 
+const DEBUG_LABELS: Array<[keyof DevControlsState['debug'], string]> = [
+  ['relief', 'Relief'],
+  ['ring', 'Anneau'],
+  ['tileBorders', 'Frontières de tuiles'],
+  ['roofWireframe', 'Filaire toits'],
+  ['regionColors', 'Couleurs régions'],
+  ['water', 'Eau'],
+  ['roads', 'Routes'],
+  ['vegetation', 'Végétation'],
+  ['collisions', 'Collisions'],
+  ['noData', 'NoData'],
+  ['lod', 'LOD'],
+];
+
 const TIME_PRESETS: Array<{ label: string; min: number }> = [
   { label: '06:30 Aube', min: 6 * 60 + 30 },
   { label: '09:30 Matin', min: 9 * 60 + 30 },
@@ -123,6 +137,31 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
               {devState.showSectorNames ? '✓ ' : ''}Secteurs et lieux-dits
             </button>
           </div>
+        </div>
+
+        {/* Bascules de diagnostic indépendantes : aucun fichier n'est modifié. */}
+        <div className="mb-3 grid grid-cols-2 gap-1 border-b border-[#e9eadf]/10 pb-3">
+          {DEBUG_LABELS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={devState.debug[key]}
+              onClick={() =>
+                onChangeDev({
+                  ...devState,
+                  debug: { ...devState.debug, [key]: !devState.debug[key] },
+                })
+              }
+              className={`rounded border px-2 py-1 text-left text-[10px] transition-colors ${
+                devState.debug[key]
+                  ? 'border-[#7cc4ff]/65 bg-[#162b40] text-[#b9e1ff]'
+                  : 'border-[#e9eadf]/15 bg-[#151c27] text-[#9baab5]'
+              }`}
+            >
+              {devState.debug[key] ? '✓ ' : ''}
+              {label}
+            </button>
+          ))}
         </div>
 
         {/* Section Vol Libre */}

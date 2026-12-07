@@ -52,6 +52,26 @@ try {
   await page.waitForTimeout(8_000);
 
   await page.keyboard.press('F3');
+  if (profile === 'debug') {
+    await page.waitForTimeout(1_000);
+    await page.screenshot({ path: `${outputDir}/01-panneau-bascules.png`, fullPage: true, timeout: 120_000 });
+    await fs.writeFile(
+      `${outputDir}/capture.json`,
+      JSON.stringify(
+        {
+          capturedAt: new Date().toISOString(),
+          url: baseUrl,
+          profil: profile,
+          failures,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    console.log(`Capture écrite dans ${outputDir}`);
+    await browser.close();
+    process.exit(0);
+  }
   if (summits) {
     await page.getByRole('button', { name: /13:00 Midi/ }).click({ force: true });
   }
