@@ -13,9 +13,16 @@ const baseUrl = process.env.ANNECY_SMOKE_URL ?? 'http://127.0.0.1:4173';
 const profile = process.env.ANNECY_CAPTURE_PROFILE ?? 'hydrographie';
 const summits = profile === 'sommets';
 const bridges = profile === 'ponts';
+const relief = profile === 'relief';
 const outputDir =
   process.env.ANNECY_CAPTURE_OUTPUT ?? (summits ? 'artifacts/annecy-sommets' : 'artifacts/annecy-hydrographie');
-const aerialFile = summits ? '01-lycee-13h00.png' : bridges ? '02-pont-thiou.png' : '01-vue-aerienne-cours-deau.png';
+const aerialFile = relief
+  ? '01-lycee-sol.png'
+  : summits
+    ? '01-lycee-13h00.png'
+    : bridges
+      ? '02-pont-thiou.png'
+      : '01-vue-aerienne-cours-deau.png';
 const mapFile = summits ? '02-carte-emprise.png' : '02-carte-cours-deau.png';
 const failures = [];
 
@@ -48,7 +55,13 @@ try {
   if (summits) {
     await page.getByRole('button', { name: /13:00 Midi/ }).click({ force: true });
   }
-  const viewButton = bridges ? /Pont · Thiou/ : summits ? /Lycée · vue ADR-0003/ : /Vue aérienne/;
+  const viewButton = relief
+    ? /Lycée \(Ext\.\)/
+    : bridges
+      ? /Pont · Thiou/
+      : summits
+        ? /Lycée · vue ADR-0003/
+        : /Vue aérienne/;
   await page.getByRole('button', { name: viewButton }).click({ force: true });
   // Le canvas reste noir tant que la première image n'a pas été rendue :
   // attendre un FPS non nul puis laisser quelques images se stabiliser.
@@ -64,6 +77,18 @@ try {
   );
   await page.waitForTimeout(8_000);
   await page.screenshot({ path: `${outputDir}/${aerialFile}`, fullPage: true, timeout: 120_000 });
+
+  if (relief) {
+    for (const [label, file] of [
+      [/Bord communal/, '02-bord-communal.png'],
+      [/^Lac$/, '03-lac.png'],
+    ]) {
+      if (!(await page.getByRole('button', { name: label }).count())) await page.keyboard.press('F3');
+      await page.getByRole('button', { name: label }).click({ force: true });
+      await page.waitForTimeout(3_000);
+      await page.screenshot({ path: `${outputDir}/${file}`, fullPage: true, timeout: 120_000 });
+    }
+  }
 
   const skipMap = process.env.ANNECY_CAPTURE_MAP === '0';
   if (!skipMap) {
@@ -95,14 +120,16 @@ try {
         url: baseUrl,
         profil: profile,
         source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
-        pointsDeVue: skipMap
-          ? ['vue aérienne depuis le point de départ']
-          : summits
-            ? [
-                'vue aérienne depuis le lycée à 13:00 (quatre sommets proches de l’ADR-0003)',
-                'carte complète d’Annecy et emprise paysagère',
-              ]
-            : ['vue aérienne depuis le lycée', 'carte complète d’Annecy'],
+        pointsDeVue: relief
+          ? ['lycée (sol)', 'bord communal (sol)', 'lac (sol)']
+          : skipMap
+            ? ['vue aérienne depuis le point de départ']
+            : summits
+              ? [
+                  'vue aérienne depuis le lycée à 13:00 (quatre sommets proches de l’ADR-0003)',
+                  'carte complète d’Annecy et emprise paysagère',
+                ]
+              : ['vue aérienne depuis le lycée', 'carte complète d’Annecy'],
         failures,
       },
       null,

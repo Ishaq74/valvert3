@@ -111,6 +111,7 @@ export interface WorldData {
   altitudeDiagnostics?: AltitudeRejections;
   farRelief?: FarReliefBuild;
   bridgeViewpoint?: { x: number; z: number; yaw: number };
+  landscapeViewpoints?: Record<'communeEdge' | 'lake', { x: number; z: number; yaw: number }>;
   treeDiagnostics?: TreeDiagnostics;
   isBlocked: (x: number, z: number, radius?: number, level?: PedestrianSurfaceClass) => boolean;
   benches: BenchSpot[];

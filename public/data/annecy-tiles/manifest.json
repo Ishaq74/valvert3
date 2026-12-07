@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "bakeVersion": 3,
-  "generatorFingerprint": "8e625dc498a54b59cc8141e01c25d1684ff609637dae3882219b59286db3389f",
+  "generatorFingerprint": "11dc53978d794dde3bb1079eea7aa5167468ad14d8db37f8c6c5a889387cfe79",
   "sourceHashes": {
     "city": "c744845f9fe61d64449facb515cad09bd096fae2a40c7ed4a1e170fd9a2be821",
     "terrain": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
@@ -79,6 +79,10 @@
       "marginM": 12000
     },
     "farPlaneM": 28000,
+    "farDatum": {
+      "verticalDatum": "altitudes absolues du MNT VVTERRA1 (EPSG:2154 local)",
+      "seamRule": "sommets de couture recalés sur le MNT communal ; écart résiduel mesuré dans artifacts/annecy-geometry-report.json"
+    },
     "captureReference": {
       "aerial": "artifacts/annecy-sommets/01-lycee-13h00.png",
       "map": "artifacts/annecy-sommets/02-carte-emprise.png",

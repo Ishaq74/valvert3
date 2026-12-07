@@ -70,6 +70,23 @@ test('le relief livré respecte le budget de triangles et l’emprise communale'
   );
   assert.equal(relief.metrics.communeCellsCovered, 0);
   assert.ok(relief.blocks.length > 1);
+  assert.ok(
+    relief.group.children.some((child) => child.name === 'Relief lointain · couture communale'),
+    'une couture est rendue',
+  );
+  assert.ok(relief.metrics.seamVerticesSnapped > 0);
+  for (const child of relief.group.children) {
+    const positions = (child as THREE.Mesh).geometry?.getAttribute('position');
+    if (!positions) continue;
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i),
+        z = positions.getZ(i);
+      assert.ok(
+        x <= bounds.minX + 1e-6 || x >= bounds.maxX - 1e-6 || z <= bounds.minZ + 1e-6 || z >= bounds.maxZ - 1e-6,
+        `aucun sommet lointain dans l'intérieur communal (${x}, ${z})`,
+      );
+    }
+  }
   for (const block of relief.blocks) {
     for (const mesh of [block.detailed, block.coarse]) {
       const values = mesh.geometry.getAttribute('position').array;

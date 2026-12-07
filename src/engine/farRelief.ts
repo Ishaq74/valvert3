@@ -223,6 +223,62 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   }
   metrics.blockCount = blocks.length;
 
+  // Couture réelle : un ruban relie le bord communal (altitude du MNT local)
+  // à la première cellule lointaine, sans recouvrir la commune ni laisser de
+  // fente de ciel. L'écart brut entre les deux MNT est mesuré séparément.
+  const seamPositions: number[] = [];
+  const seamColors: number[] = [];
+  const seamIndices: number[] = [];
+  const seamSide = (from: [number, number], to: [number, number], outward: [number, number]) => {
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
+    const steps = Math.max(1, Math.ceil(length / RENDER_STEP_M));
+    let previous: { inner: number; outer: number } | null = null;
+    for (let step = 0; step <= steps; step++) {
+      const t = step / steps;
+      const p: [number, number] = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+      const q: [number, number] = [p[0] + outward[0] * RENDER_STEP_M, p[1] + outward[1] * RENDER_STEP_M];
+      const insideP: [number, number] = [
+        Math.max(bounds.minX + 1, Math.min(bounds.maxX - 1, p[0])),
+        Math.max(bounds.minZ + 1, Math.min(bounds.maxZ - 1, p[1])),
+      ];
+      const localHeight = sampleAltitude(local, p[0], p[1]) ??
+        sampleAltitude(local, insideP[0], insideP[1]) ?? fallbackHeight;
+      const farAtBoundary = sampleAltitude(far, p[0], p[1]);
+      const farHeight = sampleAltitude(far, q[0], q[1]) ?? fallbackHeight;
+      if (localHeight === null) {
+        previous = null;
+        continue;
+      }
+      if (farAtBoundary !== null)
+        metrics.rawSeamDiffM = Math.max(metrics.rawSeamDiffM, Math.abs(farAtBoundary - localHeight));
+      const inner = seamPositions.length / 3;
+      seamPositions.push(p[0], localHeight, p[1], q[0], farHeight, q[1]);
+      tintAt(tint, p[0], localHeight, p[1], bounds);
+      seamColors.push(tint.r, tint.g, tint.b, tint.r, tint.g, tint.b);
+      metrics.seamVerticesSnapped++;
+      if (previous) {
+        seamIndices.push(previous.inner, previous.outer, inner, inner, previous.outer, inner + 1);
+        metrics.triangles += 2;
+      }
+      previous = { inner, outer: inner + 1 };
+    }
+  };
+  seamSide([bounds.minX, bounds.minZ], [bounds.maxX, bounds.minZ], [0, -1]);
+  seamSide([bounds.maxX, bounds.minZ], [bounds.maxX, bounds.maxZ], [1, 0]);
+  seamSide([bounds.maxX, bounds.maxZ], [bounds.minX, bounds.maxZ], [0, 1]);
+  seamSide([bounds.minX, bounds.maxZ], [bounds.minX, bounds.minZ], [-1, 0]);
+  if (seamIndices.length) {
+    const seamGeometry = new THREE.BufferGeometry();
+    seamGeometry.setAttribute('position', new THREE.Float32BufferAttribute(seamPositions, 3));
+    seamGeometry.setAttribute('color', new THREE.Float32BufferAttribute(seamColors, 3));
+    seamGeometry.setIndex(seamIndices);
+    seamGeometry.computeVertexNormals();
+    seamGeometry.computeBoundingSphere();
+    const seam = new THREE.Mesh(seamGeometry, material);
+    seam.name = 'Relief lointain · couture communale';
+    group.add(seam);
+  }
+
   const frustum = new THREE.Frustum();
   const projection = new THREE.Matrix4();
   const sphere = new THREE.Sphere();

@@ -1635,6 +1635,11 @@ async function buildGeographicCoverage(dataDir) {
       marginM: far.marginM ?? 12000,
     },
     farPlaneM: FAR_PLANE_M,
+    farDatum: {
+      verticalDatum: 'altitudes absolues du MNT VVTERRA1 (EPSG:2154 local)',
+      seamRule:
+        'sommets de couture recalés sur le MNT communal ; écart résiduel mesuré dans artifacts/annecy-geometry-report.json',
+    },
     captureReference: {
       aerial: 'artifacts/annecy-sommets/01-lycee-13h00.png',
       map: 'artifacts/annecy-sommets/02-carte-emprise.png',

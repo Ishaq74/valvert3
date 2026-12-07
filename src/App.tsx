@@ -579,6 +579,8 @@ export default function App() {
         | 'aerial'
         | 'schoolAerial'
         | 'bridge'
+        | 'communeEdge'
+        | 'lake'
         | 'apartment'
         | 'classroom'
         | 'claireHome',
@@ -600,6 +602,16 @@ export default function App() {
           const backZ = view.z - Math.cos(view.yaw) * 45;
           renderer.moveFlyCameraTo(backX, base + 60, backZ, view.yaw, -0.55);
         }
+        return;
+      }
+
+      if ((preset === 'communeEdge' || preset === 'lake') && world.landscapeViewpoints) {
+        const view = world.landscapeViewpoints[preset === 'lake' ? 'lake' : 'communeEdge'];
+        eng.teleportActive('exterior', view.x, view.z, view.yaw);
+        renderer.syncActiveSceneVisibility('exterior');
+        handleChangeDev({ ...devStateRef.current, freeFly: true });
+        const base = world.getHeight(view.x, view.z);
+        if (base !== null) renderer.moveFlyCameraTo(view.x, base + 2.5, view.z, view.yaw, -0.08);
         return;
       }
 

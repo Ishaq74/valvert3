@@ -21,6 +21,8 @@ interface DevOverlayProps {
       | 'aerial'
       | 'schoolAerial'
       | 'bridge'
+      | 'communeEdge'
+      | 'lake'
       | 'apartment'
       | 'classroom'
       | 'claireHome',
@@ -208,6 +210,20 @@ export const DevOverlay: React.FC<DevOverlayProps> = ({
                 className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
               >
                 Pont · Thiou
+              </button>
+              <button
+                type="button"
+                onClick={() => onTeleportPreset('communeEdge')}
+                className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
+              >
+                Bord communal
+              </button>
+              <button
+                type="button"
+                onClick={() => onTeleportPreset('lake')}
+                className="cursor-pointer rounded border border-[#e9eadf]/15 bg-[#151c27] px-2 py-1 text-left text-[11px] transition-colors hover:border-[#7cc4ff]/50"
+              >
+                Lac
               </button>
               <button
                 type="button"
