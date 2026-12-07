@@ -2,6 +2,7 @@ import type * as THREE from 'three';
 import type { AltitudeRejections } from './altitude';
 import type { FarReliefBuild } from './farRelief';
 import type { TreeDiagnostics } from './treeBudget';
+import type { PedestrianSurfaceClass } from './cityNavigation';
 import type { SceneId, SeasonId } from '../types/game';
 
 export interface BakedStreamerView {
@@ -97,8 +98,8 @@ export interface WorldData {
   furniture?: WorldFurniture[];
   devLabelsGroup?: THREE.Group;
   updateDevLabels?: (x: number, z: number, showStreets: boolean, showSectors: boolean) => void;
-  findPath?: (from: [number, number], to: [number, number]) => number[];
-  nearestWaypoint?: (x: number, z: number) => number;
+  findPath?: (from: [number, number], to: [number, number], level?: PedestrianSurfaceClass) => number[];
+  nearestWaypoint?: (x: number, z: number, level?: PedestrianSurfaceClass) => number;
   findSafePosition?: (x: number, z: number, radius?: number, maxDistance?: number) => [number, number] | null;
   km: number;
   kv: number;
@@ -111,7 +112,7 @@ export interface WorldData {
   farRelief?: FarReliefBuild;
   bridgeViewpoint?: { x: number; z: number; yaw: number };
   treeDiagnostics?: TreeDiagnostics;
-  isBlocked: (x: number, z: number) => boolean;
+  isBlocked: (x: number, z: number, radius?: number, level?: PedestrianSurfaceClass) => boolean;
   benches: BenchSpot[];
   lamps: Array<{ x: number; y: number; z: number }>;
   /** Home of Karim / family at 9 rue du Val Vert. */

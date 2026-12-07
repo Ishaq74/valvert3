@@ -15,6 +15,7 @@ import { ShapeUtils, Vector2 } from 'three';
 import { pathToFileURL } from 'node:url';
 import { COVERAGE_SUMMITS, DEFERRED_SUMMITS, FAR_PLANE_M } from '../src/engine/annecyCoverage.mjs';
 import { createTerrainColorIndex } from '../src/engine/terrainColors.mjs';
+import { roadSurfaceClass } from '../src/engine/roadSurface.mjs';
 
 /** Structure des fichiers générés ; indépendante de la logique de production. */
 export const SCHEMA_VERSION = 2;
@@ -25,6 +26,7 @@ const GENERATOR_FILES = [
   'src/engine/altitude.ts',
   'src/engine/annecyCoverage.mjs',
   'src/engine/terrainColors.mjs',
+  'src/engine/roadSurface.mjs',
 ];
 
 const TILE_SIZE_M = 500;
@@ -390,15 +392,6 @@ export const BAKE_CONSTANTS = {
   MAX_SURFACE_EDGE_M,
   MAX_SURFACE_SPLIT_DEPTH,
 };
-
-/** Code BD TOPO `position_par_rapport_au_sol` -> explicit road class. */
-function roadSurfaceClass(road) {
-  const code = String(road.surfacePosition ?? '0');
-  if (code === '1') return 'bridge';
-  if (code === '-1') return 'tunnel';
-  if (code === '2') return 'upper-level';
-  return 'ground';
-}
 
 function edgeNormal(dirX, dirZ, nx, nz, alongSlope, acrossSlope) {
   const vx = -alongSlope * dirX - acrossSlope * nx;

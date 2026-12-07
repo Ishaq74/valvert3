@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-06T23:04:57.213Z",
+  "generatedAt": "2026-12-07T06:39:19.815Z",
   "status": "pass",
   "versions": {
     "manifestSchemaVersion": 2,
@@ -15,9 +15,9 @@
     "city": "c744845f9fe61d64449facb515cad09bd096fae2a40c7ed4a1e170fd9a2be821",
     "terrain": "ba2726274bb9a2f2fbbef3bcfe486ade85ebfa053ce9c88b82e385170bf00fbe",
     "farTerrain": "9f8fced56580bae46e2a699e32c5564bc944dc2c0981a648bebc043a1e3f93f9",
-    "manifest": "36f2fcb9ea34d54a288c7db2847f0e1e28a9079265fcd974718489bae6550188",
+    "manifest": "47b42d06029b0dbddac18bed5f21367eb06cb112ef334118d8fc1bb076cde296",
     "tiles": "26e7085448841492bde9df3215dc1adaf42e372ce6097be79a5c8d04e028f59e",
-    "generators": "530c9fb7bb6e08e9f6fe0466cc16c087f08eec51ab483c5ad141b9f8958096d9",
+    "generators": "74acfd8d6c041e28ec8ea9b40f8ca8a6b43062c8c51dbd503d3bcb3bc6516c3b",
     "reporter": "73f0cf3a0a64bd7408a432c768d9493ee1549e801a6001691efe4cd73a8d3e89"
   },
   "metrics": {

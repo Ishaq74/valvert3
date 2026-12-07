@@ -1,14 +1,12 @@
+import { roadSurfaceClass as classifyRoad } from './roadSurface.mjs';
+
 export type CityPoint = [number, number];
 
 /** Classe de surface issue du champ source `position_par_rapport_au_sol`. */
 export type PedestrianSurfaceClass = 'ground' | 'bridge' | 'tunnel' | 'upper-level';
 
 export function roadSurfaceClass(road: { surfacePosition?: string | number | null }): PedestrianSurfaceClass {
-  const code = String(road.surfacePosition ?? '0');
-  if (code === '1') return 'bridge';
-  if (code === '-1') return 'tunnel';
-  if (code === '2') return 'upper-level';
-  return 'ground';
+  return classifyRoad(road) as PedestrianSurfaceClass;
 }
 
 export interface CityGeometry {
@@ -26,7 +24,7 @@ export interface CityCollisionData {
     roads?: Array<{ geometry?: CityGeometry | null }>;
     buildings?: Array<{ geometry?: CityGeometry | null }>;
     waterAreas?: Array<{ geometry?: CityGeometry | null }>;
-    waterways?: Array<{ geometry?: CityGeometry | null }>;
+    waterways?: Array<{ geometry?: CityGeometry | null; widthM?: number | null }>;
   };
 }
 
@@ -42,7 +40,7 @@ export interface CityCollisionIndex {
   largeShapes: CityCollisionShape[];
   boundary: CityGeometry;
   boundaryRings: CityPoint[][][];
-  waterwayBuckets: Map<string, Array<{ a: CityPoint; b: CityPoint }>>;
+  waterwayBuckets: Map<string, Array<{ a: CityPoint; b: CityPoint; widthM: number }>>;
   bounds: CityCollisionData['frame']['bounds'];
 }
 
@@ -170,13 +168,14 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
       }
     }
   }
-  const waterwayBuckets = new Map<string, Array<{ a: CityPoint; b: CityPoint }>>();
+  const waterwayBuckets = new Map<string, Array<{ a: CityPoint; b: CityPoint; widthM: number }>>();
   for (const feature of city.features.waterways ?? []) {
     for (const line of linePaths(feature.geometry)) {
       for (let i = 1; i < line.length; i++) {
         const a = line[i - 1],
           b = line[i];
         if (!isPoint(a) || !isPoint(b) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1) continue;
+        const widthM = Number(feature.widthM);
         const minX = Math.floor(Math.min(a[0], b[0]) / cellSize);
         const maxX = Math.floor(Math.max(a[0], b[0]) / cellSize);
         const minZ = Math.floor(Math.min(a[1], b[1]) / cellSize);
@@ -185,8 +184,9 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
           for (let cx = minX; cx <= maxX; cx++) {
             const key = keyFor(cx, cz);
             const bucket = waterwayBuckets.get(key);
-            if (bucket) bucket.push({ a, b });
-            else waterwayBuckets.set(key, [{ a, b }]);
+            const segment = { a, b, widthM: Number.isFinite(widthM) && widthM > 0 ? widthM : 4 };
+            if (bucket) bucket.push(segment);
+            else waterwayBuckets.set(key, [segment]);
           }
         }
       }
@@ -262,12 +262,12 @@ export function isCityPositionBlocked(
   if (surfaceClass !== 'bridge' && surfaceClass !== 'upper-level') {
     const bucket = index.waterwayBuckets.get(keyFor(Math.floor(x / index.cellSize), Math.floor(z / index.cellSize)));
     if (bucket) {
-      for (const { a, b } of bucket) {
+      for (const { a, b, widthM } of bucket) {
         const dx = b[0] - a[0],
           dz = b[1] - a[1];
         const lengthSq = dx * dx + dz * dz;
         const t = lengthSq > 1e-8 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq)) : 0;
-        if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) <= radius + 0.2) return true;
+        if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) <= radius + Math.max(0.2, widthM / 2)) return true;
       }
     }
   }
@@ -440,8 +440,10 @@ export function buildPedestrianNetwork(
     return id;
   };
 
+  const promotedNodes = new Set<number>();
   const link = (a: number, b: number): void => {
-    if (a === b || levels[a] !== levels[b]) return;
+    if (a === b) return;
+    if (levels[a] !== levels[b] && !promotedNodes.has(a) && !promotedNodes.has(b)) return;
     const pa = points[a],
       pb = points[b];
     const distance = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
@@ -594,11 +596,18 @@ export function buildPedestrianNetwork(
         const t = division / divisions;
         const x = ax + (bx - ax) * t;
         const z = az + (bz - az) * t;
-        if (isBlocked(x, z, 0.18, segment.level)) {
-          previous = -1;
-          continue;
+        let level = segment.level;
+        if (isBlocked(x, z, 0.18, level)) {
+          // Une voie au sol qui franchit un cours d'eau nivelé est portée par
+          // le tablier : le rendu et la navigation restent cohérents.
+          if (level !== 'ground' || isBlocked(x, z, 0.18, 'bridge')) {
+            previous = -1;
+            continue;
+          }
+          level = 'bridge';
         }
-        const node = nodeFor(x, z, segment.level);
+        const node = nodeFor(x, z, level);
+        if (level === 'bridge' && segment.level === 'ground') promotedNodes.add(node);
         if (previous >= 0) link(previous, node);
         previous = node;
       }

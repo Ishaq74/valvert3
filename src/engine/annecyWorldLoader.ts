@@ -1355,8 +1355,13 @@ export async function loadAnnecyWorld(
   const treeCollisionBuckets = new Map<string, TreeSpot[]>();
   const treeCellSize = 8;
   const treeBucketKey = (x: number, z: number) => `${Math.floor(x / treeCellSize)}:${Math.floor(z / treeCellSize)}`;
-  const blockedByCity = (x: number, z: number, radius = 0.38): boolean => {
-    if (isCityPositionBlocked(collision, x, z, radius)) return true;
+  const blockedByCity = (
+    x: number,
+    z: number,
+    radius = 0.38,
+    level: import('./cityNavigation').PedestrianSurfaceClass = 'ground',
+  ): boolean => {
+    if (isCityPositionBlocked(collision, x, z, radius, level)) return true;
     const cx = Math.floor(x / treeCellSize),
       cz = Math.floor(z / treeCellSize);
     const treeRadius = 0.68 + radius * 0.15;
@@ -1501,7 +1506,12 @@ export async function loadAnnecyWorld(
     }
     return best;
   };
-  const isBlocked = (x: number, z: number) => blockedByCity(x, z, 0.38);
+  const isBlocked = (
+    x: number,
+    z: number,
+    radius = 0.38,
+    level: import('./cityNavigation').PedestrianSurfaceClass = 'ground',
+  ) => blockedByCity(x, z, radius, level);
   await report('Préparation de la mini-carte et de la scène communale…');
   const minimapCanvas = makeMinimap(city),
     exteriorGroup = new THREE.Group();
@@ -1701,8 +1711,15 @@ export async function loadAnnecyWorld(
     furniture: street.furniture,
     devLabelsGroup: labelsGroup,
     updateDevLabels,
-    nearestWaypoint: (x, z) => graph.nearestNode(x, z),
-    findPath: (from, to) => graph.findPath(from, to),
+    nearestWaypoint: (x, z, level = 'ground') => graph.nearestNode(x, z, level),
+    findPath: (from, to, level) => {
+      if (level) return graph.findPath(from, to, level);
+      for (const candidate of ['ground', 'bridge', 'upper-level', 'tunnel'] as const) {
+        const path = graph.findPath(from, to, candidate);
+        if (path.length) return path;
+      }
+      return [];
+    },
     findSafePosition,
   };
   await report('Carte d’Annecy chargée : relief, réseau piéton, arbres et bâtiments prêts.');

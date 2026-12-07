@@ -55,8 +55,7 @@ async function main(): Promise<void> {
   const graph = buildPedestrianNetwork(city.features.roads, {
     sampleSpacingM: 18,
     snapDistanceM: 8,
-    isBlocked: (x, z, radius = 0.18) =>
-      isCityPositionBlocked(collision, x, z, radius),
+    isBlocked: (x, z, radius = 0.18, level = 'ground') => isCityPositionBlocked(collision, x, z, radius, level),
   });
   const buildDurationMs = performance.now() - startedAt;
   const edgeCount = graph.adjacency.reduce((sum, neighbours) => sum + neighbours.length, 0) / 2;
@@ -97,7 +96,11 @@ async function main(): Promise<void> {
   const school = snap(places.school);
 
   const route = (from: StoryPlace, to: StoryPlace) => {
-    const path = graph.findPath([from.x, from.z], [to.x, to.z]);
+    let path: number[] = [];
+    for (const level of ['ground', 'bridge', 'upper-level', 'tunnel'] as const) {
+      path = graph.findPath([from.x, from.z], [to.x, to.z], level);
+      if (path.length >= 2) break;
+    }
     if (path.length < 2) throw new Error(`Aucun itinéraire piéton A* entre ${from.label} et ${to.label}.`);
     let lengthM = 0;
     for (let i = 1; i < path.length; i++) {
@@ -106,7 +109,13 @@ async function main(): Promise<void> {
     if (lengthM > 15_000) {
       throw new Error(`Itinéraire aberrant (${lengthM.toFixed(0)} m) entre ${from.label} et ${to.label}.`);
     }
-    return { nodes: path.length, lengthM: Math.round(lengthM) };
+    const walkMinutes = lengthM / 1.3 / 60;
+    if (walkMinutes > 15) {
+      throw new Error(
+        `Temps de marche narratif dépassé (${walkMinutes.toFixed(1)} min) entre ${from.label} et ${to.label}.`,
+      );
+    }
+    return { nodes: path.length, lengthM: Math.round(lengthM), walkMinutes: Math.round(walkMinutes) };
   };
 
   const toKarimHome = route(places.school, places.karimHome);
@@ -116,27 +125,46 @@ async function main(): Promise<void> {
     throw new Error(`Réseau piéton trop fragmenté : plus grande composante ${(reachableRatio * 100).toFixed(1)} %.`);
   }
 
-  console.log(JSON.stringify({
-    municipality: city.city.insee,
-    areaKm2: city.areaKm2,
-    addresses: {
-      karimHome: { label: places.karimHome.label, score: places.karimHome.score, snapM: Number(karimHome.distanceM.toFixed(1)), buildingFootprints: city.features.buildings.length },
-      claireHome: { label: places.claireHome.label, score: places.claireHome.score, snapM: Number(claireHome.distanceM.toFixed(1)) },
-      school: { label: places.school.label, score: places.school.score, snapM: Number(school.distanceM.toFixed(1)) },
-    },
-    graph: {
-      nodes: graph.points.length,
-      edges: edgeCount,
-      components: componentCount,
-      largestComponentNodes: largestComponent,
-      largestComponentRatio: Number(reachableRatio.toFixed(4)),
-      buildDurationMs: Math.round(buildDurationMs),
-    },
-    scenarioRoutes: {
-      schoolToKarimHome: { from: places.school.label, to: places.karimHome.label, ...toKarimHome },
-      schoolToClaireHome: { from: places.school.label, to: places.claireHome.label, ...toClaireHome },
-    },
-  }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        municipality: city.city.insee,
+        areaKm2: city.areaKm2,
+        addresses: {
+          karimHome: {
+            label: places.karimHome.label,
+            score: places.karimHome.score,
+            snapM: Number(karimHome.distanceM.toFixed(1)),
+            buildingFootprints: city.features.buildings.length,
+          },
+          claireHome: {
+            label: places.claireHome.label,
+            score: places.claireHome.score,
+            snapM: Number(claireHome.distanceM.toFixed(1)),
+          },
+          school: {
+            label: places.school.label,
+            score: places.school.score,
+            snapM: Number(school.distanceM.toFixed(1)),
+          },
+        },
+        graph: {
+          nodes: graph.points.length,
+          edges: edgeCount,
+          components: componentCount,
+          largestComponentNodes: largestComponent,
+          largestComponentRatio: Number(reachableRatio.toFixed(4)),
+          buildDurationMs: Math.round(buildDurationMs),
+        },
+        scenarioRoutes: {
+          schoolToKarimHome: { from: places.school.label, to: places.karimHome.label, ...toKarimHome },
+          schoolToClaireHome: { from: places.school.label, to: places.claireHome.label, ...toClaireHome },
+        },
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 main().catch((error: unknown) => {
