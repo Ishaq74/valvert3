@@ -247,6 +247,20 @@ export async function buildGeometryReport() {
     return counts;
   }, {});
 
+  // Points de contrôle répartis sur l'emprise, et non seulement l'origine :
+  // la différence résiduelle y est celle du pas 10 m / 100 m, pas un décalage.
+  const farDatumControls = [
+    [0, 0],
+    [1000, 2000],
+    [-5000, 7000],
+  ].map(([x, z]) => {
+    const localHeight = sampleHeight(terrain, x, z);
+    const farHeight = sampleHeight(far, x, z);
+    return localHeight === null || farHeight === null
+      ? { x, z, localHeight, farHeight, diffM: null }
+      : { x, z, localHeight, farHeight, diffM: Number((farHeight - localHeight).toFixed(3)) };
+  });
+
   const sortedDiffs = stats.sidewalkDiffs.sort((a, b) => a - b);
   const sortedRoadDiffs = stats.roadDiffs.sort((a, b) => a - b);
   const sortedFarDiffs = farSignedDiffs.sort((a, b) => a - b);
@@ -270,6 +284,7 @@ export async function buildGeometryReport() {
       signedMedianM: Number(percentile(sortedFarDiffs, 0.5).toFixed(3)),
       positiveCells: farPositiveCells,
       negativeCells: farNegativeCells,
+      controlPoints: farDatumControls,
     },
     farOverlapMaxM: Number(farMaxDiff.toFixed(3)),
     farDatumOffsetM,
@@ -396,7 +411,7 @@ function summary(report) {
     `- Relief lointain : ${report.metrics.farCoverage.communeCells} cellules communales en recouvrement brut ; écart brut max ${report.metrics.farOverlapMaxM} m, moyen ${report.metrics.farCoverage.meanOverlapDiffM} m (résolution 10 m vs 100 m).`,
   );
   lines.push(
-    `- Datum : écart signé moyen ${report.metrics.farDatumOffsetM} m, médiane ${report.metrics.farCoverage.signedMedianM} m (${report.metrics.farCoverage.positiveCells} positifs / ${report.metrics.farCoverage.negativeCells} négatifs) : aucun décalage systématique. La couture rendue est validée sur les sommets du contour dans \`tests/far-relief.test.ts\`.`,
+    `- Datum : écart signé moyen ${report.metrics.farDatumOffsetM} m, médiane ${report.metrics.farCoverage.signedMedianM} m (${report.metrics.farCoverage.positiveCells} positifs / ${report.metrics.farCoverage.negativeCells} négatifs), points de contrôle ${JSON.stringify(report.metrics.farCoverage.controlPoints.map((point) => point.diffM))} : aucun décalage systématique. La couture rendue est validée au pas source dans \`tests/far-relief.test.ts\`.`,
   );
   lines.push(
     `- Parapets (triangles verticaux de tablier) : ${report.metrics.railingTriangles} (objectif : ${report.advisories.railingTriangles.objective}) ; toits > 45° : ${report.metrics.roofs.over45} ; toits refusés : ${report.metrics.rejectedRoofs}, toits plats par règle : ${report.metrics.flatRoofs}, toits orientés : ${report.metrics.orientedRoofs} (montée max ${report.metrics.maxRoofRiseM} m), triangles de toit aplatis (pente > 45° ou face fine) : ${report.metrics.flattenedRoofTriangles}.`,

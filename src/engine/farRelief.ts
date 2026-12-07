@@ -105,7 +105,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   const positions = new Float32Array(columns * rows * 3);
   const colors = new Float32Array(columns * rows * 3);
   const tint = new THREE.Color();
-  let fallbackHeight: number | null = null;
+  let validHeightCount = 0;
 
   const metrics = {
     blockCount: 0,
@@ -126,10 +126,10 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       const height = sampleAltitude(far, x, z);
       if (height === null) continue;
       heights[r * columns + c] = height;
-      if (fallbackHeight === null) fallbackHeight = height;
+      validHeightCount++;
     }
   }
-  if (fallbackHeight === null) {
+  if (validHeightCount === 0) {
     return {
       group: new THREE.Group(),
       blocks: [],
@@ -144,13 +144,13 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       const x = Math.min(g.originX + (g.width - 1) * g.stepM, originX + c * RENDER_STEP_M);
       const z = Math.min(g.originZ + (g.height - 1) * g.stepM, originZ + r * RENDER_STEP_M);
       const i = r * columns + c;
-      let height = Number.isFinite(heights[i]) ? heights[i] : fallbackHeight;
+      let height = heights[i];
+      if (!Number.isFinite(height)) continue;
       if (x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ) {
         const localHeight = sampleAltitude(local, x, z);
         if (localHeight !== null) {
           metrics.rawSeamDiffM = Math.max(metrics.rawSeamDiffM, Math.abs(height - localHeight));
           height = localHeight;
-          metrics.maxSeamDiffM = Math.max(metrics.maxSeamDiffM, Math.abs(height - localHeight));
           metrics.seamVerticesSnapped++;
         }
       }
@@ -174,6 +174,8 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       const cz = originZ + (r + 0.5) * RENDER_STEP_M;
       if (cx >= bounds.minX - pad && cx <= bounds.maxX + pad && cz >= bounds.minZ - pad && cz <= bounds.maxZ + pad)
         continue;
+      const a = r * columns + c;
+      if (![a, a + 1, a + columns, a + columns + 1].every((index) => Number.isFinite(heights[index]))) continue;
       cells.push([r, c]);
       const key = `${Math.floor(r / BLOCK_CELLS)}:${Math.floor(c / BLOCK_CELLS)}`;
       const bucket = blockCells.get(key);
@@ -187,7 +189,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
     return cx >= bounds.minX && cx <= bounds.maxX && cz >= bounds.minZ && cz <= bounds.maxZ;
   }).length;
 
-  if (fallbackHeight === null || !cells.length) {
+  if (!cells.length) {
     return {
       group: new THREE.Group(),
       blocks: [],
@@ -313,10 +315,48 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
     seamColors.push(tint.r, tint.g, tint.b);
     return index;
   };
+  const interpolate = (from: [number, number, number], to: [number, number, number], t: number) =>
+    [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t] as [
+      number,
+      number,
+      number,
+    ];
+  // Le bord communal est densifié au pas source : une arête de 200 m pèche
+  // jusqu'à 4,95 m contre le MNT 10 m sur les pentes, au-delà du seuil de 0,5 m.
+  const SEAM_SUBDIVISIONS = 1;
   const stitch = (a: Radial, b: Radial) => {
     if (!a.length || !b.length) return;
+    if (a.length > 1 && b.length > 1) {
+      const inner: Array<[number, number, number]> = [a[0]];
+      const outer: Array<[number, number, number]> = [a[1]];
+      for (let sub = 1; sub < SEAM_SUBDIVISIONS; sub++) {
+        const t = sub / SEAM_SUBDIVISIONS;
+        const point = interpolate(a[0], b[0], t);
+        const surface = sampleAltitude(local, point[0], point[2]);
+        if (surface !== null) point[1] = surface;
+        inner.push(point);
+        outer.push(interpolate(a[1], b[1], t));
+      }
+      inner.push(b[0]);
+      outer.push(b[1]);
+      for (let i = 0; i < SEAM_SUBDIVISIONS; i++) {
+        const mid = interpolate(inner[i], inner[i + 1], 0.5);
+        const midSurface = sampleAltitude(local, mid[0], mid[2]);
+        if (midSurface !== null) {
+          metrics.maxSeamDiffM = Math.max(metrics.maxSeamDiffM, Math.abs(mid[1] - midSurface));
+        }
+      }
+      for (let i = 0; i < SEAM_SUBDIVISIONS; i++) {
+        const va = pushVertex(inner[i]),
+          vb = pushVertex(outer[i]);
+        const vaNext = pushVertex(inner[i + 1]),
+          vbNext = pushVertex(outer[i + 1]);
+        seamIndices.push(va, vb, vaNext, vaNext, vb, vbNext);
+        metrics.triangles += 2;
+      }
+    }
     const steps = Math.max(a.length, b.length) - 1;
-    for (let step = 0; step < steps; step++) {
+    for (let step = a.length > 1 && b.length > 1 ? 1 : 0; step < steps; step++) {
       const i0 = Math.min(step, a.length - 1),
         i1 = Math.min(step + 1, a.length - 1);
       const j0 = Math.min(step, b.length - 1),
@@ -331,7 +371,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   };
   // Les côtés consécutifs forment des segments droits : la couture est
   // échantillonnée au pas de rendu (200 m), pas au pas du MNT source (10 m).
-  const sampleCells = Math.max(1, Math.round(RENDER_STEP_M / lg.stepM));
+  const sampleCells = 1;
   const stitchRun = (fixed: number, from: number, to: number, alongX: boolean, hintX: number, hintZ: number) => {
     const at = (v: number): [number, number] => (alongX ? [v, fixed] : [fixed, v]);
     const validAt = (v: number) => {
@@ -393,11 +433,9 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       }
     }
   }
-  metrics.maxSeamDiffM = 0;
   for (const [key, chain] of radials) {
     if (!chain.length) continue;
     metrics.seamVerticesSnapped++;
-    metrics.maxSeamDiffM = Math.max(metrics.maxSeamDiffM, Math.abs(chain[0][1] - local.heights[key]));
   }
   if (seamIndices.length) {
     const seamGeometry = new THREE.BufferGeometry();
