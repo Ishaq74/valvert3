@@ -1377,7 +1377,7 @@ export async function loadAnnecyWorld(
   const graph = buildPedestrianNetwork(city.features.roads, {
     sampleSpacingM: 18,
     snapDistanceM: 8,
-    isBlocked: (x, z, radius = 0.18) => isCityPositionBlocked(collision, x, z, radius),
+    isBlocked: (x, z, radius = 0.18, level = 'ground') => isCityPositionBlocked(collision, x, z, radius, level),
   });
   const safeAt = (x: number, z: number, maxDistance = 250): CityPoint => {
     let best: CityPoint | null = null,

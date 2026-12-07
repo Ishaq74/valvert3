@@ -1,5 +1,16 @@
 export type CityPoint = [number, number];
 
+/** Classe de surface issue du champ source `position_par_rapport_au_sol`. */
+export type PedestrianSurfaceClass = 'ground' | 'bridge' | 'tunnel' | 'upper-level';
+
+export function roadSurfaceClass(road: { surfacePosition?: string | number | null }): PedestrianSurfaceClass {
+  const code = String(road.surfacePosition ?? '0');
+  if (code === '1') return 'bridge';
+  if (code === '-1') return 'tunnel';
+  if (code === '2') return 'upper-level';
+  return 'ground';
+}
+
 export interface CityGeometry {
   type: string;
   coordinates?: unknown;
@@ -15,6 +26,7 @@ export interface CityCollisionData {
     roads?: Array<{ geometry?: CityGeometry | null }>;
     buildings?: Array<{ geometry?: CityGeometry | null }>;
     waterAreas?: Array<{ geometry?: CityGeometry | null }>;
+    waterways?: Array<{ geometry?: CityGeometry | null }>;
   };
 }
 
@@ -30,6 +42,7 @@ export interface CityCollisionIndex {
   largeShapes: CityCollisionShape[];
   boundary: CityGeometry;
   boundaryRings: CityPoint[][][];
+  waterwayBuckets: Map<string, Array<{ a: CityPoint; b: CityPoint }>>;
   bounds: CityCollisionData['frame']['bounds'];
 }
 
@@ -49,14 +62,12 @@ export function polygonRings(geometry: CityGeometry | null | undefined): CityPoi
   if (!geometry) return [];
   switch (geometry.type) {
     case 'Polygon':
-      return [((geometry.coordinates ?? []) as unknown[]).map((ring) =>
-        Array.isArray(ring) ? ring.filter(isPoint) : [],
-      )];
+      return [
+        ((geometry.coordinates ?? []) as unknown[]).map((ring) => (Array.isArray(ring) ? ring.filter(isPoint) : [])),
+      ];
     case 'MultiPolygon':
       return ((geometry.coordinates ?? []) as unknown[]).map((polygon) =>
-        Array.isArray(polygon)
-          ? polygon.map((ring) => (Array.isArray(ring) ? ring.filter(isPoint) : []))
-          : [],
+        Array.isArray(polygon) ? polygon.map((ring) => (Array.isArray(ring) ? ring.filter(isPoint) : [])) : [],
       );
     case 'GeometryCollection':
       return (geometry.geometries ?? []).flatMap(polygonRings);
@@ -87,7 +98,7 @@ function containsRing(point: CityPoint, ring: CityPoint[]): boolean {
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i];
     const b = ring[j];
-    if ((a[1] > point[1]) !== (b[1] > point[1])) {
+    if (a[1] > point[1] !== b[1] > point[1]) {
       const crossX = ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0];
       if (point[0] < crossX) inside = !inside;
     }
@@ -159,12 +170,35 @@ export function createCityCollisionIndex(city: CityCollisionData, cellSize = 100
       }
     }
   }
+  const waterwayBuckets = new Map<string, Array<{ a: CityPoint; b: CityPoint }>>();
+  for (const feature of city.features.waterways ?? []) {
+    for (const line of linePaths(feature.geometry)) {
+      for (let i = 1; i < line.length; i++) {
+        const a = line[i - 1],
+          b = line[i];
+        if (!isPoint(a) || !isPoint(b) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1) continue;
+        const minX = Math.floor(Math.min(a[0], b[0]) / cellSize);
+        const maxX = Math.floor(Math.max(a[0], b[0]) / cellSize);
+        const minZ = Math.floor(Math.min(a[1], b[1]) / cellSize);
+        const maxZ = Math.floor(Math.max(a[1], b[1]) / cellSize);
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          for (let cx = minX; cx <= maxX; cx++) {
+            const key = keyFor(cx, cz);
+            const bucket = waterwayBuckets.get(key);
+            if (bucket) bucket.push({ a, b });
+            else waterwayBuckets.set(key, [{ a, b }]);
+          }
+        }
+      }
+    }
+  }
   return {
     cellSize,
     buckets,
     largeShapes,
     boundary: city.boundary,
     boundaryRings: polygonRings(city.boundary),
+    waterwayBuckets,
     bounds: city.frame.bounds,
   };
 }
@@ -174,6 +208,7 @@ export function isCityPositionBlocked(
   x: number,
   z: number,
   radius = 0.35,
+  surfaceClass: PedestrianSurfaceClass = 'ground',
 ): boolean {
   if (
     x < index.bounds.minX ||
@@ -213,9 +248,7 @@ export function isCityPositionBlocked(
     if (!index.boundaryRings.some((polygon) => containsPolygon([px, pz], polygon))) {
       return true;
     }
-    const bucket = index.buckets.get(
-      keyFor(Math.floor(px / index.cellSize), Math.floor(pz / index.cellSize)),
-    );
+    const bucket = index.buckets.get(keyFor(Math.floor(px / index.cellSize), Math.floor(pz / index.cellSize)));
     if (bucket) {
       for (const shape of bucket) {
         if (blockedByShape(px, pz, shape)) return true;
@@ -225,16 +258,26 @@ export function isCityPositionBlocked(
       if (blockedByShape(px, pz, shape)) return true;
     }
   }
+  // Les ponts et niveaux supérieurs passent au-dessus des cours d'eau.
+  if (surfaceClass !== 'bridge' && surfaceClass !== 'upper-level') {
+    const bucket = index.waterwayBuckets.get(keyFor(Math.floor(x / index.cellSize), Math.floor(z / index.cellSize)));
+    if (bucket) {
+      for (const { a, b } of bucket) {
+        const dx = b[0] - a[0],
+          dz = b[1] - a[1];
+        const lengthSq = dx * dx + dz * dz;
+        const t = lengthSq > 1e-8 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lengthSq)) : 0;
+        if (Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z) <= radius + 0.2) return true;
+      }
+    }
+  }
   return false;
 }
 
 /** Start the walking viewer on the nearest unblocked road segment to city center. */
 export function findCityWalkStart(city: CityCollisionData, index: CityCollisionIndex): CityPoint {
   const bounds = city.frame.bounds;
-  const center: CityPoint = [
-    (bounds.minX + bounds.maxX) / 2,
-    (bounds.minZ + bounds.maxZ) / 2,
-  ];
+  const center: CityPoint = [(bounds.minX + bounds.maxX) / 2, (bounds.minZ + bounds.maxZ) / 2];
   let best: CityPoint | null = null;
   let bestDistance = Infinity;
 
@@ -244,10 +287,7 @@ export function findCityWalkStart(city: CityCollisionData, index: CityCollisionI
         const a = line[i - 1];
         const b = line[i];
         for (const t of [0.25, 0.5, 0.75]) {
-          const candidate: CityPoint = [
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-          ];
+          const candidate: CityPoint = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
           if (isCityPositionBlocked(index, candidate[0], candidate[1], 0.42)) continue;
           const distance = (candidate[0] - center[0]) ** 2 + (candidate[1] - center[1]) ** 2;
           if (distance < bestDistance) {
@@ -274,19 +314,20 @@ export function findCityWalkStart(city: CityCollisionData, index: CityCollisionI
   throw new Error('Aucun point de marche libre trouvé dans la commune.');
 }
 
-
 export interface PedestrianRoadFeature {
   id?: string;
   nature?: string | null;
   pedestrianAccess?: string | number | boolean | null;
+  surfacePosition?: string | number | null;
   geometry?: CityGeometry | null;
 }
 
 export interface PedestrianNetwork {
   points: CityPoint[];
   adjacency: number[][];
-  nearestNode: (x: number, z: number) => number;
-  findPath: (from: CityPoint, to: CityPoint) => number[];
+  levels: PedestrianSurfaceClass[];
+  nearestNode: (x: number, z: number, level?: PedestrianSurfaceClass) => number;
+  findPath: (from: CityPoint, to: CityPoint, level?: PedestrianSurfaceClass) => number[];
 }
 
 class MinHeap {
@@ -352,7 +393,7 @@ export function buildPedestrianNetwork(
   options: {
     sampleSpacingM?: number;
     snapDistanceM?: number;
-    isBlocked?: (x: number, z: number, radius?: number) => boolean;
+    isBlocked?: (x: number, z: number, radius?: number, level?: PedestrianSurfaceClass) => boolean;
   } = {},
 ): PedestrianNetwork {
   const sampleSpacing = Math.max(8, Math.min(40, options.sampleSpacingM ?? 20));
@@ -361,21 +402,23 @@ export function buildPedestrianNetwork(
   const nodeCellSize = snapDistance;
   const intersectionCellSize = 100;
   const points: CityPoint[] = [];
+  const levels: PedestrianSurfaceClass[] = [];
   const adjacency: Array<Map<number, number>> = [];
   const nodeBuckets = new Map<string, number[]>();
-  const nodeKey = (x: number, z: number) =>
-    `${Math.floor(x / nodeCellSize)}:${Math.floor(z / nodeCellSize)}`;
+  const nodeKey = (x: number, z: number, level: PedestrianSurfaceClass) =>
+    `${Math.floor(x / nodeCellSize)}:${Math.floor(z / nodeCellSize)}:${level}`;
 
-  const nodeFor = (x: number, z: number): number => {
+  const nodeFor = (x: number, z: number, level: PedestrianSurfaceClass): number => {
     const cx = Math.floor(x / nodeCellSize);
     const cz = Math.floor(z / nodeCellSize);
     let best = -1;
     let bestDistance = snapDistance * snapDistance;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
-        const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}`);
+        const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}:${level}`);
         if (!candidates) continue;
         for (const candidate of candidates) {
+          if (levels[candidate] !== level) continue;
           const point = points[candidate];
           const distance = (point[0] - x) ** 2 + (point[1] - z) ** 2;
           if (distance < bestDistance) {
@@ -388,8 +431,9 @@ export function buildPedestrianNetwork(
     if (best >= 0) return best;
     const id = points.length;
     points.push([x, z]);
+    levels.push(level);
     adjacency.push(new Map());
-    const key = nodeKey(x, z);
+    const key = nodeKey(x, z, level);
     const bucket = nodeBuckets.get(key);
     if (bucket) bucket.push(id);
     else nodeBuckets.set(key, [id]);
@@ -397,19 +441,16 @@ export function buildPedestrianNetwork(
   };
 
   const link = (a: number, b: number): void => {
-    if (a === b) return;
-    const pa = points[a], pb = points[b];
+    if (a === b || levels[a] !== levels[b]) return;
+    const pa = points[a],
+      pb = points[b];
     const distance = Math.hypot(pa[0] - pb[0], pa[1] - pb[1]);
     if (distance < 0.1 || distance > sampleSpacing * 1.65) return;
     // Refuse an edge if any point along it crosses a building, water or the
     // municipal border. Checking intermediate points avoids long diagonal
     // shortcuts through obstacles between two otherwise safe samples.
     for (const t of [0.25, 0.5, 0.75]) {
-      if (isBlocked(
-        pa[0] + (pb[0] - pa[0]) * t,
-        pa[1] + (pb[1] - pa[1]) * t,
-        0.18,
-      )) return;
+      if (isBlocked(pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t, 0.18, levels[a])) return;
     }
     const current = adjacency[a].get(b);
     if (current === undefined || distance < current) {
@@ -424,6 +465,7 @@ export function buildPedestrianNetwork(
     cuts: number[];
     pathId: number;
     segmentId: number;
+    level: PedestrianSurfaceClass;
     bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   }
   const segments: Segment[] = [];
@@ -433,14 +475,22 @@ export function buildPedestrianNetwork(
     for (const line of linePaths(road.geometry)) {
       if (line.length < 2) continue;
       for (let i = 1; i < line.length; i++) {
-        const a = line[i - 1], b = line[i];
+        const a = line[i - 1],
+          b = line[i];
         if (!isPoint(a) || !isPoint(b)) continue;
         if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1) continue;
         segments.push({
-          a, b, cuts: [0, 1], pathId, segmentId: i - 1,
+          a,
+          b,
+          cuts: [0, 1],
+          pathId,
+          segmentId: i - 1,
+          level: roadSurfaceClass(road),
           bounds: {
-            minX: Math.min(a[0], b[0]), maxX: Math.max(a[0], b[0]),
-            minZ: Math.min(a[1], b[1]), maxZ: Math.max(a[1], b[1]),
+            minX: Math.min(a[0], b[0]),
+            maxX: Math.max(a[0], b[0]),
+            minZ: Math.min(a[1], b[1]),
+            maxZ: Math.max(a[1], b[1]),
           },
         });
       }
@@ -474,17 +524,22 @@ export function buildPedestrianNetwork(
 
     for (const otherIndex of candidates) {
       const other = segments[otherIndex];
+      if (other.level !== current.level) continue;
       if (other.pathId === current.pathId && Math.abs(other.segmentId - current.segmentId) <= 1) continue;
       if (
         current.bounds.maxX < other.bounds.minX - 1e-7 ||
         current.bounds.minX > other.bounds.maxX + 1e-7 ||
         current.bounds.maxZ < other.bounds.minZ - 1e-7 ||
         current.bounds.minZ > other.bounds.maxZ + 1e-7
-      ) continue;
+      )
+        continue;
 
-      const rx = current.b[0] - current.a[0], rz = current.b[1] - current.a[1];
-      const sx = other.b[0] - other.a[0], sz = other.b[1] - other.a[1];
-      const qx = other.a[0] - current.a[0], qz = other.a[1] - current.a[1];
+      const rx = current.b[0] - current.a[0],
+        rz = current.b[1] - current.a[1];
+      const sx = other.b[0] - other.a[0],
+        sz = other.b[1] - other.a[1];
+      const qx = other.a[0] - current.a[0],
+        qz = other.a[1] - current.a[1];
       const denominator = cross(rx, rz, sx, sz);
       if (Math.abs(denominator) < 1e-8) continue;
       const t = cross(qx, qz, sx, sz) / denominator;
@@ -527,7 +582,8 @@ export function buildPedestrianNetwork(
     segment.cuts.sort((a, b) => a - b);
     let previous = -1;
     for (let cutIndex = 1; cutIndex < segment.cuts.length; cutIndex++) {
-      const t0 = segment.cuts[cutIndex - 1], t1 = segment.cuts[cutIndex];
+      const t0 = segment.cuts[cutIndex - 1],
+        t1 = segment.cuts[cutIndex];
       const ax = segment.a[0] + (segment.b[0] - segment.a[0]) * t0;
       const az = segment.a[1] + (segment.b[1] - segment.a[1]) * t0;
       const bx = segment.a[0] + (segment.b[0] - segment.a[0]) * t1;
@@ -538,11 +594,11 @@ export function buildPedestrianNetwork(
         const t = division / divisions;
         const x = ax + (bx - ax) * t;
         const z = az + (bz - az) * t;
-        if (isBlocked(x, z, 0.18)) {
+        if (isBlocked(x, z, 0.18, segment.level)) {
           previous = -1;
           continue;
         }
-        const node = nodeFor(x, z);
+        const node = nodeFor(x, z, segment.level);
         if (previous >= 0) link(previous, node);
         previous = node;
       }
@@ -551,19 +607,25 @@ export function buildPedestrianNetwork(
 
   if (points.length < 2) throw new Error('Le réseau piéton IGN ne contient pas assez de points.');
 
-  const nearestNode = (x: number, z: number): number => {
-    const cx = Math.floor(x / nodeCellSize), cz = Math.floor(z / nodeCellSize);
-    let best = -1, bestDistance = Infinity;
+  const nearestNode = (x: number, z: number, level: PedestrianSurfaceClass = 'ground'): number => {
+    const cx = Math.floor(x / nodeCellSize),
+      cz = Math.floor(z / nodeCellSize);
+    let best = -1,
+      bestDistance = Infinity;
     for (let ring = 0; ring <= 12; ring++) {
       for (let dz = -ring; dz <= ring; dz++) {
         for (let dx = -ring; dx <= ring; dx++) {
           if (ring > 0 && Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-          const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}`);
+          const candidates = nodeBuckets.get(`${cx + dx}:${cz + dz}:${level}`);
           if (!candidates) continue;
           for (const candidate of candidates) {
+            if (levels[candidate] !== level) continue;
             const point = points[candidate];
             const distance = (point[0] - x) ** 2 + (point[1] - z) ** 2;
-            if (distance < bestDistance) { bestDistance = distance; best = candidate; }
+            if (distance < bestDistance) {
+              bestDistance = distance;
+              best = candidate;
+            }
           }
         }
       }
@@ -571,22 +633,31 @@ export function buildPedestrianNetwork(
     }
     if (best < 0) {
       for (let i = 0; i < points.length; i++) {
+        if (levels[i] !== level) continue;
         const distance = (points[i][0] - x) ** 2 + (points[i][1] - z) ** 2;
-        if (distance < bestDistance) { bestDistance = distance; best = i; }
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = i;
+        }
       }
     }
     return best;
   };
 
-  const findPath = (from: CityPoint, to: CityPoint): number[] => {
-    const start = nearestNode(from[0], from[1]), goal = nearestNode(to[0], to[1]);
+  const findPath = (from: CityPoint, to: CityPoint, level: PedestrianSurfaceClass = 'ground'): number[] => {
+    const start = nearestNode(from[0], from[1], level),
+      goal = nearestNode(to[0], to[1], level);
     if (start < 0 || goal < 0) return [];
     if (start === goal) return [start];
-    const costs = new Float64Array(points.length); costs.fill(Infinity); costs[start] = 0;
-    const parents = new Int32Array(points.length); parents.fill(-1);
+    const costs = new Float64Array(points.length);
+    costs.fill(Infinity);
+    costs[start] = 0;
+    const parents = new Int32Array(points.length);
+    parents.fill(-1);
     const closed = new Uint8Array(points.length);
     const heap = new MinHeap();
-    const heuristic = (node: number) => Math.hypot(points[node][0] - points[goal][0], points[node][1] - points[goal][1]);
+    const heuristic = (node: number) =>
+      Math.hypot(points[node][0] - points[goal][0], points[node][1] - points[goal][1]);
     heap.push(start, heuristic(start));
     while (heap.size) {
       const current = heap.pop()!;
@@ -597,7 +668,8 @@ export function buildPedestrianNetwork(
         if (closed[next]) continue;
         const cost = costs[current.node] + distance;
         if (cost >= costs[next]) continue;
-        costs[next] = cost; parents[next] = current.node;
+        costs[next] = cost;
+        parents[next] = current.node;
         heap.push(next, cost + heuristic(next));
       }
     }
@@ -614,5 +686,5 @@ export function buildPedestrianNetwork(
     return path;
   };
 
-  return { points, adjacency: adjacency.map((row) => [...row.keys()]), nearestNode, findPath };
+  return { points, levels, adjacency: adjacency.map((row) => [...row.keys()]), nearestNode, findPath };
 }
