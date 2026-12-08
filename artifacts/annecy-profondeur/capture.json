@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-07T23:35:07.019Z",
+  "capturedAt": "2026-12-08T00:02:11.604Z",
   "url": "http://127.0.0.1:3000",
   "profil": "profondeur",
   "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
@@ -14,76 +14,148 @@
     "farM": 28000,
     "debugRendererInfoAvailable": true
   },
+  "wallChecks": [
+    {
+      "anchor": "school",
+      "bearingDeg": 0,
+      "file": "380m-school-0deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 45,
+      "file": "380m-school-45deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 90,
+      "file": "380m-school-90deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 135,
+      "file": "380m-school-135deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 180,
+      "file": "380m-school-180deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 225,
+      "file": "380m-school-225deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 270,
+      "file": "380m-school-270deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 315,
+      "file": "380m-school-315deg.png"
+    },
+    {
+      "anchor": "school",
+      "bearingDeg": 0,
+      "movedM": 10,
+      "file": "380m-school-marche.png"
+    },
+    {
+      "anchor": "park",
+      "bearingDeg": 0,
+      "file": "380m-park-0deg.png"
+    },
+    {
+      "anchor": "park",
+      "bearingDeg": 90,
+      "file": "380m-park-90deg.png"
+    },
+    {
+      "anchor": "park",
+      "bearingDeg": 180,
+      "file": "380m-park-180deg.png"
+    },
+    {
+      "anchor": "park",
+      "bearingDeg": 270,
+      "file": "380m-park-270deg.png"
+    },
+    {
+      "anchor": "lake",
+      "bearingDeg": 0,
+      "file": "380m-lake-0deg.png"
+    },
+    {
+      "anchor": "lake",
+      "bearingDeg": 90,
+      "file": "380m-lake-90deg.png"
+    },
+    {
+      "anchor": "lake",
+      "bearingDeg": 180,
+      "file": "380m-lake-180deg.png"
+    },
+    {
+      "anchor": "lake",
+      "bearingDeg": 270,
+      "file": "380m-lake-270deg.png"
+    }
+  ],
   "observations": [
     {
-      "distanceM": 380,
-      "bearingDeg": 0,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 45,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 90,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 135,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 180,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 225,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 270,
-      "stable": true
-    },
-    {
-      "distanceM": 380,
-      "bearingDeg": 315,
-      "stable": true
-    },
-    {
       "distanceM": 800,
       "bearingDeg": 0,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "f3840b1b605c5e43d0e75bde269b99bea0991e3b9c03e1929a6a1ac0ff4bcf4c",
+        "f3840b1b605c5e43d0e75bde269b99bea0991e3b9c03e1929a6a1ac0ff4bcf4c"
+      ]
     },
     {
       "distanceM": 800,
       "bearingDeg": 120,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "fe11d0797a89742386b4c537ea468cb6965087d4cf646059f9ee0e95ac7f894a",
+        "fe11d0797a89742386b4c537ea468cb6965087d4cf646059f9ee0e95ac7f894a"
+      ]
     },
     {
       "distanceM": 800,
       "bearingDeg": 240,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "dc4e98720e60da12aa986165e985aa727e6470b1ad62769d4ad9c3a43405a662",
+        "dc4e98720e60da12aa986165e985aa727e6470b1ad62769d4ad9c3a43405a662"
+      ]
     },
     {
       "distanceM": 2000,
       "bearingDeg": 0,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "b3a963df265add1f4ed318cbab8a9846580b68df2d4bada30cf602a299e15d36",
+        "b3a963df265add1f4ed318cbab8a9846580b68df2d4bada30cf602a299e15d36"
+      ]
     },
     {
       "distanceM": 2000,
       "bearingDeg": 120,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "51e187a3ad9776ab536dacd91836cf8251aed1630bb01d540f5a66bd087960f2",
+        "51e187a3ad9776ab536dacd91836cf8251aed1630bb01d540f5a66bd087960f2"
+      ]
     },
     {
       "distanceM": 2000,
       "bearingDeg": 240,
-      "stable": true
+      "stable": true,
+      "hashes": [
+        "6c0b395d5e03f8743ae04c2171d19fad65a708f0b0b00ec13d6f9cbe13913520",
+        "6c0b395d5e03f8743ae04c2171d19fad65a708f0b0b00ec13d6f9cbe13913520"
+      ]
     }
   ],
   "failures": []

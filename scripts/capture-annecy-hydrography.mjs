@@ -30,6 +30,7 @@ const mapFile = summits ? '02-carte-emprise.png' : '02-carte-cours-deau.png';
 const failures = [];
 const webglContexts = [];
 
+if (depth) await fs.rm(outputDir, { recursive: true, force: true });
 await fs.mkdir(outputDir, { recursive: true });
 const browser = await chromium.launch({
   headless: true,
@@ -133,24 +134,46 @@ try {
     // Bande basse du canvas : sol, routes et eau, sans ciel animé ni HUD.
     const groundClip = { x: 320, y: 620, width: 1160, height: 330 };
     const observations = [];
-    // 380 m : les huit azimuts vérifient l'absence de paroi synthétique sur
-    // un tour complet ; 800 m et 2 km : trois directions pour la profondeur.
-    const views = [
-      [380, [0, 45, 90, 135, 180, 225, 270, 315]],
-      [800, [0, 120, 240]],
-      [2000, [0, 120, 240]],
-    ];
-    for (const [distance, bearings] of views) {
+    const wallChecks = [];
+    const hash = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+    // 380 m : tour complet depuis trois points de vue de référence, puis marche.
+    for (const [anchorId, bearings] of [
+      ['school', [0, 45, 90, 135, 180, 225, 270, 315]],
+      ['park', [0, 90, 180, 270]],
+      ['lake', [0, 90, 180, 270]],
+    ]) {
+      const placed = await page.evaluate((a) => window.__vvFlyAt?.(380, 0, a) ?? false, anchorId);
+      if (!placed) throw new Error(`Point de vue 380 m impossible depuis ${anchorId}`);
+      await page.waitForTimeout(1_000);
       for (const bearing of bearings) {
+        const turned = await page.evaluate((b) => window.__vvTurn?.(b) ?? false, bearing);
+        if (!turned) throw new Error(`Rotation impossible à ${bearing}°`);
+        await page.waitForTimeout(400);
+        const file = `380m-${anchorId}-${bearing}deg.png`;
+        await page.screenshot({ path: `${outputDir}/${file}`, timeout: 120_000 });
+        wallChecks.push({ anchor: anchorId, bearingDeg: bearing, file });
+      }
+      if (anchorId === 'school') {
+        await page.evaluate(() => window.__vvTurn?.(0));
+        for (let step = 0; step < 5; step++) {
+          const moved = await page.evaluate(() => window.__vvWalk?.(2) ?? false);
+          if (!moved) throw new Error('Marche impossible depuis le lycée');
+        }
+        await page.waitForTimeout(600);
+        await page.screenshot({ path: `${outputDir}/380m-school-marche.png`, timeout: 120_000 });
+        wallChecks.push({ anchor: 'school', bearingDeg: 0, movedM: 10, file: '380m-school-marche.png' });
+      }
+    }
+    // 800 m et 2 km : trois directions, stabilité mesurée sur le sol.
+    for (const distance of [800, 2000]) {
+      for (const bearing of [0, 120, 240]) {
         const placed = await page.evaluate(({ d, b }) => window.__vvFlyAt?.(d, b) ?? false, {
           d: distance,
           b: bearing,
         });
         if (!placed) throw new Error(`Point de vue impossible à ${distance} m / ${bearing}°`);
-        await page.waitForTimeout(1_000);
-        const name = `${distance}m-${bearing}deg`;
-        await page.screenshot({ path: `${outputDir}/${name}.png`, timeout: 120_000 });
-        const hash = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+        await page.waitForTimeout(2_000);
+        await page.screenshot({ path: `${outputDir}/${distance}m-${bearing}deg.png`, timeout: 120_000 });
         const hashes = [hash(await page.screenshot({ clip: groundClip, timeout: 120_000 }))];
         await page.waitForTimeout(600);
         hashes.push(hash(await page.screenshot({ clip: groundClip, timeout: 120_000 })));
@@ -158,14 +181,11 @@ try {
           await page.waitForTimeout(600);
           hashes.push(hash(await page.screenshot({ clip: groundClip, timeout: 120_000 })));
         }
-        // Un LOD peut basculer entre deux images : un troisième échantillon
-        // départage, sans masquer un scintillement persistant.
-        const counts = new Map();
-        for (const value of hashes) counts.set(value, (counts.get(value) ?? 0) + 1);
         observations.push({
           distanceM: distance,
           bearingDeg: bearing,
-          stable: Math.max(...counts.values()) >= 2,
+          stable: hashes.every((value) => value === hashes[0]),
+          hashes,
         });
       }
     }
@@ -178,6 +198,7 @@ try {
           profil: profile,
           source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
           webglContext: webglContexts[0] ?? null,
+          wallChecks,
           observations,
           failures,
         },
@@ -185,7 +206,13 @@ try {
         2,
       ) + '\n',
     );
+    const unstable = observations.filter((item) => !item.stable);
     if (failures.length) throw new Error(failures.join('\n'));
+    if (unstable.length) {
+      throw new Error(
+        `Scintillement détecté : ${unstable.map((item) => `${item.distanceM}m/${item.bearingDeg}°`).join(', ')}`,
+      );
+    }
     console.log(`Captures écrites dans ${outputDir}`);
     await browser.close();
     process.exit(0);

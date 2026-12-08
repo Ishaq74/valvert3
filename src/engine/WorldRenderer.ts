@@ -37,6 +37,29 @@ export interface WebGLContextInfo {
   debugRendererInfoAvailable: boolean;
 }
 
+/**
+ * Lit le contexte réel sans exiger d'extension : les champs non masqués
+ * restent `null` quand `WEBGL_debug_renderer_info` est absente.
+ */
+export function readWebGLContextInfo(
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+  nearM: number,
+  farM: number,
+): WebGLContextInfo {
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return {
+    version: String(gl.getParameter(gl.VERSION)),
+    vendor: String(gl.getParameter(gl.VENDOR)),
+    renderer: String(gl.getParameter(gl.RENDERER)),
+    unmaskedVendor: info ? String(gl.getParameter(info.UNMASKED_VENDOR_WEBGL)) : null,
+    unmaskedRenderer: info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : null,
+    depthBits: Number(gl.getParameter(gl.DEPTH_BITS)),
+    nearM,
+    farM,
+    debugRendererInfoAvailable: info !== null,
+  };
+}
+
 export interface RendererCallbacks {
   onPromptChange: (label: string | null) => void;
   onPauseRequest: () => void;
@@ -181,8 +204,8 @@ export class WorldRenderer {
     // Détection matérielle : sur un GPU logiciel / intégré très limité, on
     // descend la résolution interne plutôt que de casser le framerate.
     const gl = this.renderer.getContext();
-    const info = gl.getExtension('WEBGL_debug_renderer_info');
-    const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    const contextInfo = readWebGLContextInfo(gl, NEAR_PLANE_M, this.world.farPlane ?? 600);
+    const name = contextInfo.unmaskedRenderer ?? contextInfo.renderer;
     this.softwareRenderer = /SwiftShader|llvmpipe|softpipe|Basic Render|Software/i.test(name);
     this.lowEndGpu = this.softwareRenderer || /Intel|Mali|Adreno|PowerVR/i.test(name);
     this.renderer.domElement.style.display = 'block';
@@ -205,17 +228,6 @@ export class WorldRenderer {
 
     // Profondeur standard : on consigne near/far et le buffer réel plutôt que
     // de présumer un reverse-Z ou un DEPTH_BITS de 24 sur la machine cible.
-    const contextInfo: WebGLContextInfo = {
-      version: String(gl.getParameter(gl.VERSION)),
-      vendor: String(gl.getParameter(gl.VENDOR)),
-      renderer: String(gl.getParameter(gl.RENDERER)),
-      unmaskedVendor: info ? String(gl.getParameter(info.UNMASKED_VENDOR_WEBGL)) : null,
-      unmaskedRenderer: name || null,
-      depthBits: Number(gl.getParameter(gl.DEPTH_BITS)),
-      nearM: NEAR_PLANE_M,
-      farM: this.camera.far,
-      debugRendererInfoAvailable: info !== null,
-    };
     console.info('[vv-webgl]', JSON.stringify(contextInfo));
     this.cb.onContextInfo?.(contextInfo);
 

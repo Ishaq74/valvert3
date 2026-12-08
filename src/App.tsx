@@ -86,16 +86,29 @@ export default function App() {
   });
   const devStateRef = useRef<DevControlsState>(devState);
 
-  // Hook de capture reproductible, réservé au profil développeur : place la
-  // caméra à une distance et un azimut donnés depuis l'ancre du lycée.
+  // Hooks de capture reproductible, réservés au profil développeur : poser la
+  // caméra, tourner sur place et marcher depuis les points de vue de référence.
   useEffect(() => {
     if (!DEV_TOOLS) return;
-    const global = window as Window & { __vvFlyAt?: (distanceM: number, bearingDeg: number) => boolean };
-    global.__vvFlyAt = (distanceM, bearingDeg) => {
+    type CaptureAnchor = 'school' | 'park' | 'lake';
+    const global = window as Window & {
+      __vvFlyAt?: (distanceM: number, bearingDeg: number, anchorId?: CaptureAnchor) => boolean;
+      __vvTurn?: (bearingDeg: number) => boolean;
+      __vvWalk?: (meters: number) => boolean;
+    };
+    const anchorPoint = (world: WorldData, id: CaptureAnchor) => {
+      if (id === 'park') return world.startPos;
+      if (id === 'lake' && world.landscapeViewpoints) {
+        const lake = world.landscapeViewpoints.lake;
+        return { x: lake.x, z: lake.z, yaw: lake.yaw };
+      }
+      return world.storyAnchors?.school ?? world.startPos;
+    };
+    global.__vvFlyAt = (distanceM, bearingDeg, anchorId = 'school') => {
       const world = worldRef.current;
       const renderer = rendererRef.current;
       if (!world || !renderer || !Number.isFinite(distanceM) || !Number.isFinite(bearingDeg)) return false;
-      const anchor = world.storyAnchors?.school ?? world.startPos;
+      const anchor = anchorPoint(world, anchorId);
       const rad = (bearingDeg * Math.PI) / 180;
       const x = anchor.x + Math.sin(rad) * distanceM;
       const z = anchor.z - Math.cos(rad) * distanceM;
@@ -121,8 +134,30 @@ export default function App() {
       renderer.moveFlyCameraTo(x, base + 60, z, Math.atan2(x - anchor.x, z - anchor.z), -0.25);
       return true;
     };
+    global.__vvTurn = (bearingDeg) => {
+      const renderer = rendererRef.current;
+      if (!renderer || !Number.isFinite(bearingDeg)) return false;
+      const pose = renderer.getFlyPose();
+      const rad = (bearingDeg * Math.PI) / 180;
+      const yaw = Math.atan2(Math.sin(rad), -Math.cos(rad));
+      renderer.moveFlyCameraTo(pose.x, pose.y, pose.z, yaw, -0.25);
+      return true;
+    };
+    global.__vvWalk = (meters) => {
+      const world = worldRef.current;
+      const renderer = rendererRef.current;
+      if (!world || !renderer || !Number.isFinite(meters)) return false;
+      const pose = renderer.getFlyPose();
+      const x = pose.x - Math.sin(pose.yaw) * meters;
+      const z = pose.z - Math.cos(pose.yaw) * meters;
+      if (world.getHeight(x, z) === null) return false;
+      renderer.moveFlyCameraTo(x, pose.y, z, pose.yaw, -0.25);
+      return true;
+    };
     return () => {
       delete global.__vvFlyAt;
+      delete global.__vvTurn;
+      delete global.__vvWalk;
     };
   }, []);
   devStateRef.current = devState;

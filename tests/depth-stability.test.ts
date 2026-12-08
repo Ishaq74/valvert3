@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readWebGLContextInfo } from '../src/engine/WorldRenderer';
 
 const read = (file: string) => fs.readFileSync(path.resolve(file), 'utf8');
 
@@ -18,6 +19,23 @@ test('la paroi synthétique est masquée par défaut', () => {
   const renderer = read('src/engine/WorldRenderer.ts');
   assert.match(renderer, /private ringDebugAllowed = false/);
   assert.match(renderer, /this\.horizon\.visible = isExt && this\.ringDebugAllowed/);
+});
+
+test('le repli sans WEBGL_debug_renderer_info reste lisible', () => {
+  const gl = {
+    VERSION: 1,
+    VENDOR: 2,
+    RENDERER: 3,
+    DEPTH_BITS: 4,
+    getExtension: () => null,
+    getParameter: (key: number) => ({ 1: 'WebGL 2.0', 2: 'WebKit', 3: 'WebKit WebGL', 4: 24 })[key],
+  } as unknown as WebGLRenderingContext;
+  const info = readWebGLContextInfo(gl, 0.5, 28000);
+  assert.equal(info.debugRendererInfoAvailable, false);
+  assert.equal(info.unmaskedVendor, null);
+  assert.equal(info.unmaskedRenderer, null);
+  assert.equal(info.depthBits, 24);
+  assert.equal(info.nearM, 0.5);
 });
 
 test('le contexte WebGL est consigné avec un repli sans extension', () => {
