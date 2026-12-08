@@ -245,13 +245,14 @@ export function emptyMesh() {
 }
 
 export function roadWidth(road) {
+  const nature = String(road.nature ?? '').toLowerCase();
+  // widthM décrit l'arc livré (souvent 3 m), pas la largeur de la chaussée circulaire.
+  if (nature.includes('rond-point')) return 8;
   const supplied = Number(road.widthM);
   if (Number.isFinite(supplied) && supplied > 0) return Math.max(1.2, Math.min(36, supplied));
-  const nature = String(road.nature ?? '').toLowerCase();
   if (nature.includes('autoroutier')) return 16;
   if (nature.includes('2 chaussées')) return 13;
   if (nature.includes('1 chaussée')) return 6.5;
-  if (nature.includes('rond-point')) return 8;
   if (nature.includes('chemin')) return 3;
   if (nature.includes('sentier')) return 1.5;
   if (nature.includes('escalier')) return 1.4;
@@ -421,6 +422,40 @@ export function buildRoadTiles(city, terrain, tiles) {
     deckEdgeTriangles: 0,
     tunnelPortalFrames: 0,
   };
+
+  // Un rond-point est livré en arcs courts : les regrouper en une couronne
+  // pleine évite les traits laissés par les extrémités des bandes de chaussée.
+  const roundaboutDiscs = [];
+  for (const road of city.features.roads ?? []) {
+    if (!/rond[\s-]?point/i.test(String(road.nature ?? ''))) continue;
+    for (const point of linePaths(road.geometry).flat()) {
+      const existing = roundaboutDiscs.find((disc) => Math.hypot(disc.x - point[0], disc.z - point[1]) < 18);
+      if (existing) existing.points.push(point);
+      else roundaboutDiscs.push({ x: point[0], z: point[1], points: [point], radius: 0 });
+    }
+  }
+  const recomputeDisc = (disc) => {
+    disc.x = disc.points.reduce((sum, point) => sum + point[0], 0) / disc.points.length;
+    disc.z = disc.points.reduce((sum, point) => sum + point[1], 0) / disc.points.length;
+    disc.radius = Math.max(...disc.points.map((point) => Math.hypot(point[0] - disc.x, point[1] - disc.z))) + 2;
+  };
+  roundaboutDiscs.forEach(recomputeDisc);
+  let mergedDiscs = true;
+  while (mergedDiscs) {
+    mergedDiscs = false;
+    outer: for (let i = 0; i < roundaboutDiscs.length; i++) {
+      for (let j = i + 1; j < roundaboutDiscs.length; j++) {
+        const first = roundaboutDiscs[i],
+          second = roundaboutDiscs[j];
+        if (Math.hypot(first.x - second.x, first.z - second.z) >= (first.radius + second.radius) * 0.6) continue;
+        first.points.push(...second.points);
+        recomputeDisc(first);
+        roundaboutDiscs.splice(j, 1);
+        mergedDiscs = true;
+        break outer;
+      }
+    }
+  }
 
   const roadLines = [];
   for (const road of city.features.roads ?? []) {
@@ -708,7 +743,9 @@ export function buildRoadTiles(city, terrain, tiles) {
           junctionKeys.add(key);
           const ground = sampleHeight(terrain, point[0], point[1]);
           if (ground === null) continue;
-          const half = Math.max(first.width, second.width) / 2;
+          // Un léger débord couvre les interstices entre bandes et trottoirs
+          // aux carrefours, sans élargir la chaussée visible.
+          const half = Math.max(first.width, second.width) / 2 + 1.5;
           const y = ground + ROAD_LIFT_M;
           const [tx, tz] = tileFor(point[0], point[1]);
           const tile = createTile(tiles, tx, tz);
@@ -733,6 +770,32 @@ export function buildRoadTiles(city, terrain, tiles) {
           statistics.junctionSegments++;
         }
       }
+    }
+  }
+
+  for (const disc of roundaboutDiscs) {
+    if (disc.points.length < 3 || !Number.isFinite(disc.radius) || disc.radius <= 0) continue;
+    const ground = sampleHeight(terrain, disc.x, disc.z);
+    if (ground === null) continue;
+    const [tx, tz] = tileFor(disc.x, disc.z);
+    const tile = createTile(tiles, tx, tz);
+    const y = ground + ROAD_LIFT_M + 0.02;
+    const segments = Math.max(16, Math.ceil((disc.radius * 2) / 3));
+    for (let i = 0; i < segments; i++) {
+      const angle = (i / segments) * Math.PI * 2;
+      const next = ((i + 1) / segments) * Math.PI * 2;
+      const a = [disc.x + Math.cos(angle) * disc.radius, disc.z + Math.sin(angle) * disc.radius];
+      const b = [disc.x + Math.cos(next) * disc.radius, disc.z + Math.sin(next) * disc.radius];
+      addRoofTriangle(
+        tile.roads,
+        [disc.x, disc.z],
+        a,
+        b,
+        y,
+        (sampleHeight(terrain, a[0], a[1]) ?? ground) + ROAD_LIFT_M + 0.02,
+        (sampleHeight(terrain, b[0], b[1]) ?? ground) + ROAD_LIFT_M + 0.02,
+      );
+      statistics.junctionSegments++;
     }
   }
 

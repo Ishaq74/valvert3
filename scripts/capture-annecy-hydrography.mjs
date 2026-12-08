@@ -61,7 +61,8 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 1 });
 page.on('pageerror', (error) => failures.push(error.message));
 page.on('console', (message) => {
-  if (message.type() === 'error') failures.push(message.text());
+  // Ce poste n'a pas de périphérique audio : l'erreur WebAudio est attendue.
+  if (message.type() === 'error' && !/AudioContext|WebAudio/i.test(message.text())) failures.push(message.text());
   if (message.text().startsWith('[vv-webgl]')) {
     try {
       webglContexts.push(JSON.parse(message.text().slice('[vv-webgl]'.length).trim()));
@@ -73,8 +74,8 @@ page.on('console', (message) => {
 
 try {
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 90_000 });
-  await page.getByRole('button', { name: /Commencer à 18 h 50/ }).waitFor({ timeout: 300_000 });
-  await page.getByRole('button', { name: /Commencer à 18 h 50/ }).click();
+  await page.getByRole('button', { name: /(?:Commencer à|Recommencer depuis) 18 h 50/ }).waitFor({ timeout: 300_000 });
+  await page.getByRole('button', { name: /(?:Commencer à|Recommencer depuis) 18 h 50/ }).click();
   await page.getByRole('button', { name: /F3 Dev/ }).waitFor({ timeout: 180_000 });
   await page.waitForTimeout(8_000);
 

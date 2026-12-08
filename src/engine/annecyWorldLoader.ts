@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FAR_PLANE_M } from './annecyCoverage.mjs';
 import { FOG_DENSITY_BASE } from './fogDensity';
 import { createAltitudeSampler, placeObject } from './altitude';
@@ -1007,17 +1008,31 @@ function treeMeshes(
       }
     }
   }
-  const crownGeometries = [
-    new THREE.SphereGeometry(1.55, 7, 5),
-    new THREE.IcosahedronGeometry(2.0, 0),
-    new THREE.ConeGeometry(1.6, 4.4, 6),
-  ];
-  const trunkGeometry = new THREE.CylinderGeometry(0.12, 0.18, 3.5, 5);
-  const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x66513a });
+  // Couronnes à plusieurs volumes : un icosaèdre à 0 subdivision ou un cône
+  // à 6 faces projettent une silhouette noire et anguleuse au crépuscule.
+  const broadleaf = mergeGeometries(
+    [new THREE.SphereGeometry(1.45, 10, 7).translate(0, 0.2, 0), new THREE.SphereGeometry(1.05, 8, 6).translate(0.7, 0, 0.3)],
+    false,
+  );
+  const oak = mergeGeometries(
+    [new THREE.IcosahedronGeometry(1.75, 1), new THREE.IcosahedronGeometry(1.05, 1).translate(0.55, 0.1, -0.25)],
+    false,
+  );
+  const pine = mergeGeometries(
+    [
+      new THREE.ConeGeometry(1.7, 2.4, 10).translate(0, -1.1, 0),
+      new THREE.ConeGeometry(1.35, 2.2, 10).translate(0, 0.1, 0),
+      new THREE.ConeGeometry(1.0, 2.0, 10).translate(0, 1.2, 0),
+    ],
+    false,
+  );
+  const crownGeometries = [broadleaf, oak, pine];
+  const trunkGeometry = new THREE.CylinderGeometry(0.14, 0.2, 3.6, 8);
+  const trunkMaterial = new THREE.MeshLambertMaterial({ color: 0x7a6044, emissive: 0x241a10, emissiveIntensity: 0.4 });
   const crownMaterials = [
-    new THREE.MeshLambertMaterial({ color: 0x65934e }),
-    new THREE.MeshLambertMaterial({ color: 0x4e7e45 }),
-    new THREE.MeshLambertMaterial({ color: 0x315e3d }),
+    new THREE.MeshLambertMaterial({ color: 0x7fb45c, emissive: 0x2a4a22, emissiveIntensity: 0.5 }),
+    new THREE.MeshLambertMaterial({ color: 0x668f4f, emissive: 0x213e1d, emissiveIntensity: 0.5 }),
+    new THREE.MeshLambertMaterial({ color: 0x4f8a5c, emissive: 0x1b3a26, emissiveIntensity: 0.55 }),
   ];
   const counts = [0, 0, 0];
   spots.forEach((spot) => counts[spot.kind]++);
@@ -1560,14 +1575,14 @@ export async function loadAnnecyWorld(
     // Biais de profondeur calibré : les chaussées et trottoirs restent au-dessus
     // du terrain à grande distance sans dépendre d'un reverse-Z ni d'une extension.
     roads: new THREE.MeshLambertMaterial({
-      color: 0x55595b,
+      color: 0x6d706e,
       map: grain,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     }),
     sidewalks: new THREE.MeshLambertMaterial({
-      color: 0xc2c0b3,
+      color: 0xa9a69a,
       map: grain,
       polygonOffset: true,
       polygonOffsetFactor: -1,

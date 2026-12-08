@@ -8,7 +8,7 @@
     "provenance": "niveau documenté dans docs/audit/audit-exterieur-2026-12-06.md §1",
     "verticalDatum": "altitudes absolues du MNT VVTERRA1 (EPSG:2154 local)"
   },
-  "roads": 276359,
+  "roads": 276384,
   "buildings": 30211,
   "description": "Couche dérivée : altitudes de référence sous chaussées et assises, calculées au bake sans écrire le MNT source."
 }
