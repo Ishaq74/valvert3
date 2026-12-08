@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
 const playwright = await import(modulePath ? pathToFileURL(modulePath).href : 'playwright');
@@ -30,8 +31,13 @@ const mapFile = summits ? '02-carte-emprise.png' : '02-carte-cours-deau.png';
 const failures = [];
 const webglContexts = [];
 
-if (depth) await fs.rm(outputDir, { recursive: true, force: true });
 await fs.mkdir(outputDir, { recursive: true });
+if (depth) {
+  // Les captures précédentes sont remplacées, mais pas le README.
+  for (const entry of await fs.readdir(outputDir)) {
+    if (entry.endsWith('.png')) await fs.rm(path.join(outputDir, entry), { force: true });
+  }
+}
 const browser = await chromium.launch({
   headless: true,
   args: [
