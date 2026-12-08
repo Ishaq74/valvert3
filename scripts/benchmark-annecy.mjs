@@ -6,15 +6,44 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 const modulePath = process.env.PLAYWRIGHT_MODULE_PATH;
-const playwright = await import(modulePath ? pathToFileURL(modulePath).href : 'playwright');
+let playwright;
+try {
+  playwright = await import('playwright');
+} catch {
+  if (!modulePath) {
+    console.error(
+      'Playwright requis : installer-le hors du dépôt puis définir PLAYWRIGHT_MODULE_PATH vers index.js (voir docs/benchmark.md).',
+    );
+    process.exit(2);
+  }
+  playwright = await import(pathToFileURL(modulePath).href);
+}
 const chromium = playwright.chromium ?? playwright.default?.chromium;
 const baseUrl = process.env.ANNECY_BENCHMARK_URL ?? 'http://127.0.0.1:4173/?benchmark=1';
 const outputDir = process.env.ANNECY_BENCHMARK_OUTPUT ?? 'artifacts/annecy-benchmark';
 const failures = [];
 const webglContexts = [];
+
+async function buildHash() {
+  const dist = path.resolve('dist');
+  const files = [];
+  const walk = async (dir) => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (entry.name.endsWith('.js') || entry.name.endsWith('.html') || entry.name.endsWith('.css'))
+        files.push(full);
+    }
+  };
+  await walk(dist);
+  const digest = crypto.createHash('sha256');
+  for (const file of files.sort()) digest.update(await fs.readFile(file));
+  return digest.digest('hex');
+}
 
 const percentile = (samples, p) => {
   if (!samples.length) return 0;
@@ -23,22 +52,32 @@ const percentile = (samples, p) => {
 };
 
 async function sample(page, durationMs) {
-  const samples = await page.evaluate(
+  const result = await page.evaluate(
     (duration) =>
       new Promise((resolve) => {
         const values = [];
+        const calls = [];
+        const triangles = [];
+        const pending = [];
         let last = performance.now();
         const end = last + duration;
         const tick = (now) => {
           values.push(now - last);
+          const stats = window.__vvBenchmark?.metrics()?.stats;
+          if (stats) {
+            calls.push(stats.drawCalls);
+            triangles.push(stats.triangles);
+            pending.push(stats.pendingTiles);
+          }
           last = now;
           if (now < end) requestAnimationFrame(tick);
-          else resolve(values);
+          else resolve({ values, calls, triangles, pending });
         };
         requestAnimationFrame(tick);
       }),
     durationMs,
   );
+  const { values: samples, calls, triangles, pending } = result;
   const metrics = await page.evaluate(() => window.__vvBenchmark?.metrics() ?? null);
   const memoryMb = await page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null));
   return {
@@ -46,15 +85,21 @@ async function sample(page, durationMs) {
     p50Ms: percentile(samples, 0.5),
     p95Ms: percentile(samples, 0.95),
     p99Ms: percentile(samples, 0.99),
-    drawCalls: metrics?.stats?.drawCalls ?? null,
-    triangles: metrics?.stats?.triangles ?? null,
-    pendingTiles: metrics?.stats?.pendingTiles ?? null,
+    drawCallsMax: calls.length ? Math.max(...calls) : (metrics?.stats?.drawCalls ?? null),
+    trianglesMax: triangles.length ? Math.max(...triangles) : (metrics?.stats?.triangles ?? null),
+    pendingTilesMax: pending.length ? Math.max(...pending) : (metrics?.stats?.pendingTiles ?? null),
     qualityTier: metrics?.quality?.tier ?? null,
     memoryMb: memoryMb === null ? null : Number(memoryMb.toFixed(1)),
   };
 }
 
 await fs.mkdir(outputDir, { recursive: true });
+const manifest = JSON.parse(await fs.readFile(path.resolve('public/data/annecy-tiles/manifest.json'), 'utf8'));
+const tilePoints = (manifest.tiles ?? []).slice(0, 10).map((tile) => ({
+  x: (tile.x + 0.5) * manifest.tileSizeM,
+  z: (tile.z + 0.5) * manifest.tileSizeM,
+  yaw: 0,
+}));
 const browser = await chromium.launch({
   headless: true,
   args: [
@@ -103,9 +148,9 @@ try {
     );
     if (!placed) throw new Error('Téléportation extérieure impossible');
     await page.waitForTimeout(2_000);
-    await page.keyboard.down('z');
+    await page.keyboard.down('w');
     await page.waitForTimeout(6_000);
-    await page.keyboard.up('z');
+    await page.keyboard.up('w');
     await page.keyboard.down('s');
     const exterior = await sample(page, 12_000);
     await page.keyboard.up('s');
@@ -118,40 +163,39 @@ try {
     await page.waitForTimeout(2_000);
     const interior = await sample(page, 12_000);
 
-    // Stabilité : traverser dix frontières de tuiles de 500 m puis relever la mémoire.
-    const memoryBefore = await page.evaluate(() =>
-      performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
-    );
+    // Stabilité : dix centres de tuiles du manifeste, avec mémoire à chaque
+    // arrêt et un court relevé de frame time pendant la traversée.
     const tiles = [];
-    for (let i = 0; i < 10; i++) {
-      const ok = await page.evaluate(({ x, z, yaw }) => window.__vvBenchmark.teleport('exterior', x, z, yaw), {
-        x: -2000 + i * 450,
-        z: -3000 + i * 650,
-        yaw: 0,
-      });
+    const memoryMb = [];
+    for (const point of tilePoints) {
+      const ok = await page.evaluate(({ x, z, yaw }) => window.__vvBenchmark.teleport('exterior', x, z, yaw), point);
       tiles.push(ok);
       await page.waitForTimeout(400);
+      const used = await page.evaluate(() => (performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null));
+      if (used !== null) memoryMb.push(Number(used.toFixed(1)));
     }
-    const memoryAfter = await page.evaluate(() =>
-      performance.memory ? performance.memory.usedJSHeapSize / 1048576 : null,
-    );
+    const borderFrames = await sample(page, 3_000);
     passes.push({
       kind,
       exterior,
       interior,
       tileBorders: {
         visited: tiles.filter(Boolean).length,
-        expected: 10,
-        memoryBeforeMb: memoryBefore === null ? null : Number(memoryBefore.toFixed(1)),
-        memoryAfterMb: memoryAfter === null ? null : Number(memoryAfter.toFixed(1)),
+        expected: tilePoints.length,
+        tileSizeM: manifest.tileSizeM,
+        memoryMb,
+        memoryGrowthMb: memoryMb.length ? Number((memoryMb.at(-1) - memoryMb[0]).toFixed(1)) : null,
+        frameStats: borderFrames,
       },
     });
   }
 
   const context = webglContexts[0] ?? null;
-  const targetMachine = context
-    ? /Intel.*P3000|HD Graphics P3000/i.test(`${context.vendor} ${context.unmaskedRenderer}`)
-    : false;
+  const targetMachine =
+    context && (context.unmaskedRenderer ?? context.renderer)
+      ? /Intel.*P3000|HD Graphics P3000/i.test(`${context.vendor} ${context.unmaskedRenderer ?? context.renderer}`)
+      : false;
+  const allowNonTarget = process.env.ANNECY_BENCHMARK_ALLOW_NON_TARGET === '1';
   const worstExteriorP95Ms = Math.max(...passes.map((pass) => pass.exterior.p95Ms));
   const worstInteriorP95Ms = Math.max(...passes.map((pass) => pass.interior.p95Ms));
   const report = {
@@ -160,6 +204,7 @@ try {
     protocole:
       'build de production, ?benchmark=1, trois passages (un froid, deux chauds), extérieur 12 s + intérieur 12 s, dix frontières de tuiles',
     world: 'Annecy actif (aucun ?lod historique)',
+    buildHash: await buildHash(),
     webglContext: context,
     targetMachine,
     passes,
@@ -171,13 +216,22 @@ try {
       ? worstExteriorP95Ms <= 22.2
         ? 'target-floor-met'
         : 'target-floor-breached'
-      : 'target-machine-not-measured',
+      : context?.debugRendererInfoAvailable === false
+        ? 'target-machine-unknown'
+        : 'target-machine-not-measured',
+    nonTargetAllowed: allowNonTarget,
     failures,
   };
   await fs.writeFile(path.join(outputDir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
+  await fs.rm(path.join(outputDir, 'failure.png'), { force: true });
   if (failures.length) throw new Error(failures.join('\n'));
   if (targetMachine && worstExteriorP95Ms > 22.2) {
     throw new Error(`Plancher machine cible dépassé : ${worstExteriorP95Ms} ms`);
+  }
+  if (!targetMachine && !allowNonTarget) {
+    throw new Error(
+      `Machine cible non identifiée (${report.verdict}) : relancer dessus, ou ANNECY_BENCHMARK_ALLOW_NON_TARGET=1 pour archiver une mesure de développement`,
+    );
   }
   console.log(`Benchmark archivé dans ${outputDir} — ${report.verdict}`);
 } catch (error) {

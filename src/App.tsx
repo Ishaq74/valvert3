@@ -238,7 +238,9 @@ export default function App() {
       teleport: (scene, x, z, yaw) => {
         const engine = engineRef.current;
         const renderer = rendererRef.current;
+        const world = worldRef.current;
         if (!engine || !renderer || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+        if (scene === 'exterior' && (!world || world.getHeight(x, z) === null)) return false;
         engine.teleportActive(scene, x, z, yaw);
         renderer.syncActiveSceneVisibility(scene);
         benchmarkRef.current.scene = scene;

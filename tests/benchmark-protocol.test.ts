@@ -9,10 +9,12 @@ test('le protocole mesure le monde actif, sans drapeau historique', () => {
   const script = read('scripts/benchmark-annecy.mjs');
   assert.doesNotMatch(script, /\?lod=/);
   assert.match(script, /benchmark=1/);
-  for (const field of ['p50Ms', 'p95Ms', 'p99Ms', 'drawCalls', 'triangles', 'memoryMb', 'DEPTH_BITS']) {
-    if (field !== 'DEPTH_BITS') assert.match(script, new RegExp(field), `${field} absent`);
+  for (const field of ['p50Ms', 'p95Ms', 'p99Ms', 'drawCallsMax', 'trianglesMax', 'memoryMb', 'buildHash']) {
+    assert.match(script, new RegExp(field), `${field} absent`);
   }
   assert.match(script, /\[vv-webgl\]/);
+  assert.match(script, /ANNECY_BENCHMARK_ALLOW_NON_TARGET/);
+  assert.match(script, /PLAYWRIGHT_MODULE_PATH/);
   assert.match(script, /targetMachine/);
   assert.match(script, /22\.2/);
   assert.match(script, /tileBorders/);
@@ -38,11 +40,14 @@ test('le relevé archivé distingue machine de développement et machine cible',
     ['cold', 'hot', 'hot'],
   );
   assert.equal(report.webglContext.depthBits, 24);
+  assert.match(report.buildHash, /^[0-9a-f]{64}$/);
   assert.equal(report.targetMachine, false);
   assert.equal(report.verdict, 'target-machine-not-measured');
   for (const pass of report.passes) {
     assert.equal(pass.tileBorders.visited, 10);
-    assert.equal(pass.tileBorders.memoryAfterMb, pass.tileBorders.memoryBeforeMb);
+    assert.equal(pass.tileBorders.memoryGrowthMb, 0);
+    assert.ok(pass.tileBorders.frameStats.samples > 0);
+    assert.ok(pass.exterior.drawCallsMax > 0 && pass.exterior.trianglesMax > 0);
   }
   const doc = read('docs/benchmark.md');
   assert.match(doc, /pnpm benchmark:annecy/);
