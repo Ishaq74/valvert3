@@ -93,6 +93,7 @@ export default function App() {
     type CaptureAnchor = 'school' | 'park' | 'lake';
     const global = window as Window & {
       __vvFlyAt?: (distanceM: number, bearingDeg: number, anchorId?: CaptureAnchor) => boolean;
+      __vvViewFrom?: (bearingDeg: number, anchorId?: CaptureAnchor) => boolean;
       __vvTurn?: (bearingDeg: number) => boolean;
       __vvWalk?: (meters: number) => boolean;
       __vvAtmosphere?: () => { hour: number; fogColor: string; fogDensity: number; background: string } | null;
@@ -137,6 +138,20 @@ export default function App() {
       renderer.moveFlyCameraTo(x, base + 60, z, Math.atan2(x - anchor.x, z - anchor.z), -0.25);
       return true;
     };
+    global.__vvViewFrom = (bearingDeg, anchorId = 'school') => {
+      const world = worldRef.current;
+      const renderer = rendererRef.current;
+      if (!world || !renderer || !Number.isFinite(bearingDeg)) return false;
+      const anchor = anchorPoint(world, anchorId);
+      const base = world.getHeight(anchor.x, anchor.z);
+      if (base === null) return false;
+      const fly = { ...devStateRef.current, freeFly: true, timePaused: true };
+      devStateRef.current = fly;
+      setDevState(fly);
+      renderer.setDevState(fly);
+      renderer.moveFlyCameraTo(anchor.x, base + 8, anchor.z, (-bearingDeg * Math.PI) / 180, 0.04);
+      return true;
+    };
     global.__vvTurn = (bearingDeg) => {
       const renderer = rendererRef.current;
       if (!renderer || !Number.isFinite(bearingDeg)) return false;
@@ -175,6 +190,7 @@ export default function App() {
       delete global.__vvPauseTime;
       delete global.__vvPose;
       delete global.__vvAtmosphere;
+      delete global.__vvViewFrom;
       delete global.__vvFlyAt;
       delete global.__vvTurn;
       delete global.__vvWalk;

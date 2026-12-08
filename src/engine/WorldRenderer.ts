@@ -17,6 +17,7 @@ import {
 } from './qualityController';
 import { createTwilightSky, type SkySystem } from './skyDome';
 import { createDistantHorizon, horizonWorldY } from './distantHorizon';
+import { FOG_DENSITY_BASE } from './fogDensity';
 import { clampFlyPosition, groundHeightAt, type WorldData } from './worldData';
 
 const SOFTWARE_DPR_CAP = 1.0;
@@ -1238,7 +1239,7 @@ export class WorldRenderer {
     this.scene.background = atmo.horizonColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(atmo.horizonColor);
-      this.scene.fog.density = annecyFogDensity(this.world.fogDensity ?? 0.0004, atmo.fogDensity);
+      this.scene.fog.density = annecyFogDensity(this.world.fogDensity ?? FOG_DENSITY_BASE, atmo.fogDensity);
     }
 
     this.hemi.color.copy(atmo.hemiSkyColor);

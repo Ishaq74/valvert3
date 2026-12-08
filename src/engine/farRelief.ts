@@ -44,7 +44,7 @@ interface Grid {
   colors: Float32Array;
 }
 
-function tintAt(target: THREE.Color, _x: number, y: number, _z: number, _bounds: WorldBounds): THREE.Color {
+function tintAt(target: THREE.Color, y: number): THREE.Color {
   // Matière, pas atmosphère : la brume est maintenant partagée par tous les
   // matériaux via `scene.fog`, avec la même couleur que le ciel.
   const valley = new THREE.Color(0x6f8a5a),
@@ -154,7 +154,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
       positions[i * 3] = x;
       positions[i * 3 + 1] = height;
       positions[i * 3 + 2] = z;
-      tintAt(tint, x, height, z, bounds);
+      tintAt(tint, height);
       colors[i * 3] = tint.r;
       colors[i * 3 + 1] = tint.g;
       colors[i * 3 + 2] = tint.b;
@@ -307,7 +307,7 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
   const pushVertex = (point: [number, number, number]): number => {
     const index = seamPositions.length / 3;
     seamPositions.push(point[0], point[1], point[2]);
-    tintAt(tint, point[0], point[1], point[2], bounds);
+    tintAt(tint, point[1]);
     seamColors.push(tint.r, tint.g, tint.b);
     return index;
   };

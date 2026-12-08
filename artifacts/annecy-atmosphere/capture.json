@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-08T00:54:36.582Z",
+  "capturedAt": "2026-12-08T01:56:18.029Z",
   "url": "http://127.0.0.1:3000",
   "profil": "atmosphere",
   "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
@@ -24,6 +24,16 @@
         "fogDensity": 0.00013,
         "background": "#644c5f"
       },
+      "silhouettes": [
+        {
+          "bearingDeg": 121.3,
+          "file": "silhouette-0630-121_3.png"
+        },
+        {
+          "bearingDeg": 186.2,
+          "file": "silhouette-0630-186_2.png"
+        }
+      ],
       "lakeStable": true
     },
     {
@@ -35,6 +45,16 @@
         "fogDensity": 0.0000906315789473684,
         "background": "#c2dcf0"
       },
+      "silhouettes": [
+        {
+          "bearingDeg": 121.3,
+          "file": "silhouette-1300-121_3.png"
+        },
+        {
+          "bearingDeg": 186.2,
+          "file": "silhouette-1300-186_2.png"
+        }
+      ],
       "lakeStable": true
     },
     {
@@ -46,6 +66,16 @@
         "fogDensity": 0.00012039482598606566,
         "background": "#edab7f"
       },
+      "silhouettes": [
+        {
+          "bearingDeg": 121.3,
+          "file": "silhouette-1850-121_3.png"
+        },
+        {
+          "bearingDeg": 186.2,
+          "file": "silhouette-1850-186_2.png"
+        }
+      ],
       "lakeStable": true
     },
     {
@@ -57,6 +87,16 @@
         "fogDensity": 0.00013,
         "background": "#192338"
       },
+      "silhouettes": [
+        {
+          "bearingDeg": 121.3,
+          "file": "silhouette-2230-121_3.png"
+        },
+        {
+          "bearingDeg": 186.2,
+          "file": "silhouette-2230-186_2.png"
+        }
+      ],
       "lakeStable": true
     }
   ],
@@ -73,7 +113,8 @@
       "z": 252,
       "yaw": 3.141592653589793
     },
-    "displacementM": 200
+    "displacementM": 200,
+    "imageChanged": true
   },
   "failures": []
 }

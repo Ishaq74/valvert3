@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FAR_PLANE_M } from './annecyCoverage.mjs';
+import { FOG_DENSITY_BASE } from './fogDensity';
 import { createAltitudeSampler, placeObject } from './altitude';
 import { buildFarRelief, type FarReliefBuild } from './farRelief';
 import { allowGeneratedTree, type TreeDiagnostics } from './treeBudget';
@@ -1739,7 +1740,7 @@ export async function loadAnnecyWorld(
     worldId: WORLD_ID,
     bounds,
     farPlane: FAR_PLANE_M,
-    fogDensity: 0.0004,
+    fogDensity: FOG_DENSITY_BASE,
     maxAltitude: 1_300,
     km: 1,
     kv: 1,

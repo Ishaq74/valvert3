@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /**
- * Capture reproductible de la coloration hydrographique sur les données Annecy livrées.
- * Nécessite un serveur `pnpm preview` et Playwright (PLAYWRIGHT_MODULE_PATH ou dépendance locale).
+ * Capture reproductible des données Annecy livrées. Les profils `debug`, `profondeur`
+ * et `atmosphere` utilisent des hooks réservés au profil développeur : serveur
+ * `pnpm dev` (port 3000). Les autres profils fonctionnent avec `pnpm preview`.
+ * Playwright : PLAYWRIGHT_MODULE_PATH ou dépendance locale.
  */
 import fs from 'node:fs/promises';
 import crypto from 'node:crypto';
@@ -154,13 +156,22 @@ try {
       [/22:30 Nuit/, '2230', 22.5],
     ]) {
       await page.getByRole('button', { name: label }).click({ force: true });
-      await page.getByRole('button', { name: /Lycée · vue ADR-0003/ }).click({ force: true });
       // Un saut d'heure peut déclencher un appel narratif : on le laisse sonner.
       if (await page.getByRole('button', { name: /Laisser sonner/ }).count()) await page.keyboard.press('2');
       await page.evaluate(() => window.__vvPauseTime?.());
-      await page.waitForTimeout(1_500);
-      await page.screenshot({ path: `${outputDir}/silhouette-${slug}.png`, timeout: 120_000 });
+      const silhouettes = [];
+      for (const bearing of [121.3, 186.2]) {
+        const viewed = await page.evaluate((b) => window.__vvViewFrom?.(b, 'school') ?? false, bearing);
+        if (!viewed) throw new Error(`Point de vue de crête impossible à ${bearing}°`);
+        await page.waitForTimeout(1_200);
+        const file = `silhouette-${slug}-${String(bearing).replace('.', '_')}.png`;
+        await page.screenshot({ path: `${outputDir}/${file}`, timeout: 120_000 });
+        silhouettes.push({ bearingDeg: bearing, file });
+      }
       const atmo = await page.evaluate(() => window.__vvAtmosphere?.() ?? null);
+      if (!atmo || Math.abs(atmo.hour - expectedHour) > 0.05) {
+        throw new Error(`Atmosphère non conforme à ${slug} : ${JSON.stringify(atmo)}`);
+      }
       await page.getByRole('button', { name: /^Lac$/ }).click({ force: true });
       await page.waitForTimeout(1_500);
       await page.screenshot({ path: `${outputDir}/lac-${slug}.png`, timeout: 120_000 });
@@ -171,6 +182,7 @@ try {
         hour: slug,
         expectedHour,
         atmosphere: atmo,
+        silhouettes,
         lakeStable: hashes.every((value) => value === hashes[0]),
       });
     }
@@ -179,12 +191,12 @@ try {
     if (!placed) throw new Error('Point de vue de parallaxe impossible');
     await page.waitForTimeout(1_500);
     const before = await page.evaluate(() => window.__vvPose?.() ?? null);
-    await page.screenshot({ path: `${outputDir}/parallaxe-avant.png`, timeout: 120_000 });
+    const beforeImage = hash(await page.screenshot({ path: `${outputDir}/parallaxe-avant.png`, timeout: 120_000 }));
     const walked = await page.evaluate(() => window.__vvWalk?.(200) ?? false);
     if (!walked) throw new Error('Déplacement latéral impossible');
     await page.waitForTimeout(1_000);
     const after = await page.evaluate(() => window.__vvPose?.() ?? null);
-    await page.screenshot({ path: `${outputDir}/parallaxe-apres.png`, timeout: 120_000 });
+    const afterImage = hash(await page.screenshot({ path: `${outputDir}/parallaxe-apres.png`, timeout: 120_000 }));
     const parallaxM = before && after ? Math.hypot(after.x - before.x, after.z - before.z) : 0;
     await fs.writeFile(
       `${outputDir}/capture.json`,
@@ -196,7 +208,12 @@ try {
           source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
           webglContext: webglContexts[0] ?? null,
           observations,
-          parallax: { before, after, displacementM: Number(parallaxM.toFixed(1)) },
+          parallax: {
+            before,
+            after,
+            displacementM: Number(parallaxM.toFixed(1)),
+            imageChanged: beforeImage !== afterImage,
+          },
           failures,
         },
         null,
@@ -206,7 +223,7 @@ try {
     const unstable = observations.filter((item) => !item.lakeStable);
     if (failures.length) throw new Error(failures.join('\n'));
     if (unstable.length) throw new Error(`Lac instable à ${unstable.map((item) => item.hour).join(', ')}`);
-    if (parallaxM < 50) throw new Error(`Parallaxe insuffisante : ${parallaxM} m`);
+    if (parallaxM < 50 || beforeImage === afterImage) throw new Error(`Parallaxe insuffisante : ${parallaxM} m`);
     console.log(`Captures écrites dans ${outputDir}`);
     await browser.close();
     process.exit(0);

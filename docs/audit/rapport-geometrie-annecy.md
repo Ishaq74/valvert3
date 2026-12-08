@@ -1,6 +1,6 @@
 # Rapport géométrique — Annecy (tuiles livrées)
 
-Généré le 2026-12-07T21:49:56.443Z · statut **pass**
+Généré le 2026-12-08T01:42:50.296Z · statut **pass**
 
 Sources : snapshot BD TOPO 2026-11-30T16:18:59.443Z · schéma de manifeste 2 · 3 542 014 triangles.
 
