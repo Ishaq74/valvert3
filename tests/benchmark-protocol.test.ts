@@ -34,6 +34,8 @@ test('le mode benchmark n’expose aucun outil visible en Release', () => {
 test('le relevé archivé distingue machine de développement et machine cible', () => {
   const report = JSON.parse(read('artifacts/annecy-benchmark/benchmark.json'));
   assert.equal(report.world, 'Annecy actif (aucun ?lod historique)');
+  assert.ok(['software', 'hardware'].includes(report.gpuMode));
+  assert.equal(typeof report.headless, 'boolean');
   assert.equal(report.passes.length, 3);
   assert.deepEqual(
     report.passes.map((pass: { kind: string }) => pass.kind),

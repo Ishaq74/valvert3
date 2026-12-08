@@ -24,6 +24,8 @@ try {
 }
 const chromium = playwright.chromium ?? playwright.default?.chromium;
 const baseUrl = process.env.ANNECY_BENCHMARK_URL ?? 'http://127.0.0.1:4173/?benchmark=1';
+const gpuMode = process.env.ANNECY_BENCHMARK_GPU === 'hardware' ? 'hardware' : 'software';
+const headless = process.env.ANNECY_BENCHMARK_HEADED !== '1';
 const outputDir = process.env.ANNECY_BENCHMARK_OUTPUT ?? 'artifacts/annecy-benchmark';
 const failures = [];
 const webglContexts = [];
@@ -95,18 +97,45 @@ async function sample(page, durationMs) {
 
 await fs.mkdir(outputDir, { recursive: true });
 const manifest = JSON.parse(await fs.readFile(path.resolve('public/data/annecy-tiles/manifest.json'), 'utf8'));
-const tilePoints = (manifest.tiles ?? []).slice(0, 10).map((tile) => ({
-  x: (tile.x + 0.5) * manifest.tileSizeM,
-  z: (tile.z + 0.5) * manifest.tileSizeM,
-  yaw: 0,
-}));
+const terrainBuffer = await fs.readFile(path.resolve('public/data/annecy-terrain.bin'));
+const terrainHeaderSize = terrainBuffer.readUInt32LE(8);
+const terrainGrid = JSON.parse(terrainBuffer.toString('utf8', 12, 12 + terrainHeaderSize)).grid;
+const terrainStart = 12 + terrainHeaderSize;
+const terrainMask = new Uint8Array(
+  terrainBuffer.buffer,
+  terrainBuffer.byteOffset + terrainStart,
+  terrainGrid.width * terrainGrid.height,
+);
+const hasMeasuredAltitude = (x, z) => {
+  const c = Math.round((x - terrainGrid.originX) / terrainGrid.stepM);
+  const r = Math.round((z - terrainGrid.originZ) / terrainGrid.stepM);
+  return (
+    c >= 0 && r >= 0 && c < terrainGrid.width && r < terrainGrid.height && terrainMask[r * terrainGrid.width + c] === 1
+  );
+};
+const tilePoints = [];
+for (const tile of manifest.tiles ?? []) {
+  let point = null;
+  for (const fraction of [0.5, 0.25, 0.75]) {
+    const x = (tile.x + fraction) * manifest.tileSizeM;
+    const z = (tile.z + fraction) * manifest.tileSizeM;
+    if (hasMeasuredAltitude(x, z)) {
+      point = { x, z, yaw: 0 };
+      break;
+    }
+  }
+  if (point) tilePoints.push(point);
+  if (tilePoints.length === 10) break;
+}
+if (tilePoints.length < 10) throw new Error('Dix tuiles avec altitude mesurée introuvables');
 const browser = await chromium.launch({
-  headless: true,
+  headless,
   args: [
     '--enable-webgl',
     '--ignore-gpu-blocklist',
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
+    // Le mode logiciel est reproductible partout ; le mode matériel ne force
+    // aucun ANGLE et exige une session graphique sur la Machine cible.
+    ...(gpuMode === 'software' ? ['--use-gl=angle', '--use-angle=swiftshader'] : []),
     '--disable-dev-shm-usage',
     '--no-sandbox',
   ],
@@ -204,6 +233,8 @@ try {
     protocole:
       'build de production, ?benchmark=1, trois passages (un froid, deux chauds), extérieur 12 s + intérieur 12 s, dix frontières de tuiles',
     world: 'Annecy actif (aucun ?lod historique)',
+    gpuMode,
+    headless,
     buildHash: await buildHash(),
     webglContext: context,
     targetMachine,

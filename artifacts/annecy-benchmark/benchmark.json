@@ -1,9 +1,11 @@
 {
-  "generatedAt": "2026-12-08T03:13:42.246Z",
+  "generatedAt": "2026-12-08T06:14:25.800Z",
   "url": "http://127.0.0.1:4173/?benchmark=1",
   "protocole": "build de production, ?benchmark=1, trois passages (un froid, deux chauds), extérieur 12 s + intérieur 12 s, dix frontières de tuiles",
   "world": "Annecy actif (aucun ?lod historique)",
-  "buildHash": "c7b8c6f496c8a07bffbf38a01514c1a0f8cb97dbbb713db14bb956cbac11f8bd",
+  "gpuMode": "software",
+  "headless": true,
+  "buildHash": "12e46501714dd29b7c20318ba456882a80e836faf4d8098d5c51a43afe14b6fd",
   "webglContext": {
     "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
     "vendor": "WebKit",
@@ -20,129 +22,129 @@
     {
       "kind": "cold",
       "exterior": {
-        "samples": 16,
-        "p50Ms": 799.9,
-        "p95Ms": 1583.4,
-        "p99Ms": 1583.4,
-        "drawCallsMax": 329,
-        "trianglesMax": 496039,
-        "pendingTilesMax": 0,
-        "qualityTier": 4,
-        "memoryMb": 179.3
-      },
-      "interior": {
-        "samples": 15,
-        "p50Ms": 800,
-        "p95Ms": 1633.3,
-        "p99Ms": 1633.3,
-        "drawCallsMax": 32,
-        "trianglesMax": 384,
-        "pendingTilesMax": 3,
-        "qualityTier": 4,
-        "memoryMb": 179.3
-      },
-      "tileBorders": {
-        "visited": 10,
-        "expected": 10,
-        "tileSizeM": 500,
-        "memoryMb": [
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3
-        ],
-        "memoryGrowthMb": 0,
-        "frameStats": {
-          "samples": 4,
-          "p50Ms": 683.4,
-          "p95Ms": 1366.5,
-          "p99Ms": 1366.5,
-          "drawCallsMax": 737,
-          "trianglesMax": 528992,
-          "pendingTilesMax": 0,
-          "qualityTier": 4,
-          "memoryMb": 179.3
-        }
-      }
-    },
-    {
-      "kind": "hot",
-      "exterior": {
-        "samples": 14,
-        "p50Ms": 816.6,
-        "p95Ms": 2349.9,
-        "p99Ms": 2349.9,
-        "drawCallsMax": 329,
-        "trianglesMax": 496039,
-        "pendingTilesMax": 0,
-        "qualityTier": 4,
-        "memoryMb": 179.3
-      },
-      "interior": {
-        "samples": 15,
-        "p50Ms": 800,
-        "p95Ms": 1849.9,
-        "p99Ms": 1849.9,
-        "drawCallsMax": 32,
-        "trianglesMax": 384,
-        "pendingTilesMax": 3,
-        "qualityTier": 4,
-        "memoryMb": 179.3
-      },
-      "tileBorders": {
-        "visited": 10,
-        "expected": 10,
-        "tileSizeM": 500,
-        "memoryMb": [
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3,
-          179.3
-        ],
-        "memoryGrowthMb": 0,
-        "frameStats": {
-          "samples": 4,
-          "p50Ms": 733.3,
-          "p95Ms": 1333.3,
-          "p99Ms": 1333.3,
-          "drawCallsMax": 737,
-          "trianglesMax": 528992,
-          "pendingTilesMax": 0,
-          "qualityTier": 4,
-          "memoryMb": 179.3
-        }
-      }
-    },
-    {
-      "kind": "hot",
-      "exterior": {
-        "samples": 16,
-        "p50Ms": 766.6,
-        "p95Ms": 1650,
-        "p99Ms": 1650,
-        "drawCallsMax": 329,
-        "trianglesMax": 496039,
-        "pendingTilesMax": 0,
-        "qualityTier": 4,
-        "memoryMb": 179.3
-      },
-      "interior": {
         "samples": 17,
-        "p50Ms": 799.9,
-        "p95Ms": 1599.9,
-        "p99Ms": 1599.9,
+        "p50Ms": 816.6,
+        "p95Ms": 866.7,
+        "p99Ms": 866.7,
+        "drawCallsMax": 329,
+        "trianglesMax": 496039,
+        "pendingTilesMax": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 15,
+        "p50Ms": 800,
+        "p95Ms": 2466.5,
+        "p99Ms": 2466.5,
+        "drawCallsMax": 32,
+        "trianglesMax": 384,
+        "pendingTilesMax": 3,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "tileBorders": {
+        "visited": 10,
+        "expected": 10,
+        "tileSizeM": 500,
+        "memoryMb": [
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3
+        ],
+        "memoryGrowthMb": 0,
+        "frameStats": {
+          "samples": 25,
+          "p50Ms": 100,
+          "p95Ms": 399.9,
+          "p99Ms": 616.6,
+          "drawCallsMax": 33,
+          "trianglesMax": 235219,
+          "pendingTilesMax": 0,
+          "qualityTier": 4,
+          "memoryMb": 179.3
+        }
+      }
+    },
+    {
+      "kind": "hot",
+      "exterior": {
+        "samples": 16,
+        "p50Ms": 816.7,
+        "p95Ms": 1616.6,
+        "p99Ms": 1616.6,
+        "drawCallsMax": 329,
+        "trianglesMax": 496039,
+        "pendingTilesMax": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 14,
+        "p50Ms": 800,
+        "p95Ms": 2383.3,
+        "p99Ms": 2383.3,
+        "drawCallsMax": 32,
+        "trianglesMax": 384,
+        "pendingTilesMax": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "tileBorders": {
+        "visited": 10,
+        "expected": 10,
+        "tileSizeM": 500,
+        "memoryMb": [
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3,
+          179.3
+        ],
+        "memoryGrowthMb": 0,
+        "frameStats": {
+          "samples": 25,
+          "p50Ms": 100.1,
+          "p95Ms": 549.9,
+          "p99Ms": 566.7,
+          "drawCallsMax": 33,
+          "trianglesMax": 235219,
+          "pendingTilesMax": 0,
+          "qualityTier": 4,
+          "memoryMb": 179.3
+        }
+      }
+    },
+    {
+      "kind": "hot",
+      "exterior": {
+        "samples": 15,
+        "p50Ms": 816.6,
+        "p95Ms": 1980.5,
+        "p99Ms": 1980.5,
+        "drawCallsMax": 329,
+        "trianglesMax": 496039,
+        "pendingTilesMax": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 16,
+        "p50Ms": 816.6,
+        "p95Ms": 1683.2,
+        "p99Ms": 1683.2,
         "drawCallsMax": 32,
         "trianglesMax": 384,
         "pendingTilesMax": 3,
@@ -168,11 +170,11 @@
         "memoryGrowthMb": 0,
         "frameStats": {
           "samples": 4,
-          "p50Ms": 683.2,
-          "p95Ms": 1333.3,
-          "p99Ms": 1333.3,
-          "drawCallsMax": 737,
-          "trianglesMax": 528992,
+          "p50Ms": 699.9,
+          "p95Ms": 1599.9,
+          "p99Ms": 1599.9,
+          "drawCallsMax": 33,
+          "trianglesMax": 235219,
           "pendingTilesMax": 0,
           "qualityTier": 4,
           "memoryMb": 179.3
@@ -180,8 +182,8 @@
       }
     }
   ],
-  "worstExteriorP95Ms": 2349.9,
-  "worstInteriorP95Ms": 1849.9,
+  "worstExteriorP95Ms": 1980.5,
+  "worstInteriorP95Ms": 2466.5,
   "objectiveMs": 16.7,
   "floorMs": 22.2,
   "verdict": "target-machine-not-measured",
