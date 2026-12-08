@@ -95,6 +95,9 @@ export default function App() {
       __vvFlyAt?: (distanceM: number, bearingDeg: number, anchorId?: CaptureAnchor) => boolean;
       __vvTurn?: (bearingDeg: number) => boolean;
       __vvWalk?: (meters: number) => boolean;
+      __vvAtmosphere?: () => { hour: number; fogColor: string; fogDensity: number; background: string } | null;
+      __vvPose?: () => { x: number; y: number; z: number; yaw: number } | null;
+      __vvPauseTime?: () => boolean;
     };
     const anchorPoint = (world: WorldData, id: CaptureAnchor) => {
       if (id === 'park') return world.startPos;
@@ -154,7 +157,24 @@ export default function App() {
       renderer.moveFlyCameraTo(x, pose.y, z, pose.yaw, -0.25);
       return true;
     };
+    global.__vvPose = () => rendererRef.current?.getFlyPose() ?? null;
+    global.__vvPauseTime = () => {
+      const next = { ...devStateRef.current, timePaused: true };
+      devStateRef.current = next;
+      setDevState(next);
+      rendererRef.current?.setDevState(next);
+      return true;
+    };
+    global.__vvAtmosphere = () => {
+      const renderer = rendererRef.current;
+      const engine = engineRef.current;
+      if (!renderer || !engine) return null;
+      return { hour: engine.state.worldTimeSec / 3600, ...renderer.getAtmosphereInfo() };
+    };
     return () => {
+      delete global.__vvPauseTime;
+      delete global.__vvPose;
+      delete global.__vvAtmosphere;
       delete global.__vvFlyAt;
       delete global.__vvTurn;
       delete global.__vvWalk;

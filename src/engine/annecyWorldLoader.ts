@@ -1580,11 +1580,16 @@ export async function loadAnnecyWorld(
     'roads-overview': new THREE.LineBasicMaterial({ color: 0xb49b77, transparent: true, opacity: 0.86 }),
     'buildings-overview': new THREE.LineBasicMaterial({ color: 0x3d4548, transparent: true, opacity: 0.76 }),
     'boundary-overview': new THREE.LineBasicMaterial({ color: 0xf0d4a0, transparent: true, opacity: 0.96 }),
+    // Rive du lac : le ruban vertical et la surface sont coplanaires sur un
+    // bord ; un biais borné évite le scintillement sans animation GPU.
     'water-overview': new THREE.MeshStandardMaterial({
       color: 0x397f9d,
       roughness: 0.54,
       transparent: true,
       opacity: 0.9,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
     'vegetation-overview': new THREE.MeshStandardMaterial({
       color: 0x537d50,
@@ -1597,6 +1602,9 @@ export async function loadAnnecyWorld(
       transparent: true,
       opacity: 0.9,
       side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
   };
   for (const [kind, file] of Object.entries(manifest.overviewFiles ?? {})) {

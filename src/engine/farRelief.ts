@@ -44,18 +44,15 @@ interface Grid {
   colors: Float32Array;
 }
 
-function tintAt(target: THREE.Color, x: number, y: number, z: number, bounds: WorldBounds): THREE.Color {
+function tintAt(target: THREE.Color, _x: number, y: number, _z: number, _bounds: WorldBounds): THREE.Color {
+  // Matière, pas atmosphère : la brume est maintenant partagée par tous les
+  // matériaux via `scene.fog`, avec la même couleur que le ciel.
   const valley = new THREE.Color(0x6f8a5a),
     rock = new THREE.Color(0x99968c);
-  const snow = new THREE.Color(0xd7dcd8),
-    haze = new THREE.Color(0xb9c9d2);
+  const snow = new THREE.Color(0xd7dcd8);
   target.copy(valley);
   if (y > 900) target.lerp(rock, THREE.MathUtils.clamp((y - 900) / 500, 0, 1));
   if (y > 1700) target.lerp(snow, THREE.MathUtils.clamp((y - 1700) / 450, 0, 1));
-  const dx = Math.max(bounds.minX - x, 0, x - bounds.maxX);
-  const dz = Math.max(bounds.minZ - z, 0, z - bounds.maxZ);
-  const air = 0.82 * THREE.MathUtils.clamp((Math.hypot(dx, dz) - 1500) / 13000, 0, 1);
-  if (air > 0) target.lerp(haze, air);
   return target;
 }
 
@@ -206,7 +203,6 @@ export function buildFarRelief(far: AltitudeTerrain, local: AltitudeTerrain, bou
     color: 0xffffff,
     vertexColors: true,
     side: THREE.DoubleSide,
-    fog: false,
   });
   const blocks: FarReliefBlock[] = [];
   for (const [id, bucket] of blockCells) {

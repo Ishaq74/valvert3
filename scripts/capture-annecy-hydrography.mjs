@@ -17,9 +17,16 @@ const summits = profile === 'sommets';
 const bridges = profile === 'ponts';
 const relief = profile === 'relief';
 const depth = profile === 'profondeur';
+const atmosphere = profile === 'atmosphere';
 const outputDir =
   process.env.ANNECY_CAPTURE_OUTPUT ??
-  (summits ? 'artifacts/annecy-sommets' : depth ? 'artifacts/annecy-profondeur' : 'artifacts/annecy-hydrographie');
+  (summits
+    ? 'artifacts/annecy-sommets'
+    : depth
+      ? 'artifacts/annecy-profondeur'
+      : atmosphere
+        ? 'artifacts/annecy-atmosphere'
+        : 'artifacts/annecy-hydrographie');
 const aerialFile = relief
   ? '01-lycee-sol.png'
   : summits
@@ -32,7 +39,7 @@ const failures = [];
 const webglContexts = [];
 
 await fs.mkdir(outputDir, { recursive: true });
-if (depth) {
+if (depth || atmosphere) {
   // Les captures précédentes sont remplacées, mais pas le README.
   for (const entry of await fs.readdir(outputDir)) {
     if (entry.endsWith('.png')) await fs.rm(path.join(outputDir, entry), { force: true });
@@ -136,6 +143,74 @@ try {
     { timeout: 180_000 },
   );
   await page.waitForTimeout(8_000);
+  if (atmosphere) {
+    const hash = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
+    const lakeClip = { x: 320, y: 620, width: 1160, height: 330 };
+    const observations = [];
+    for (const [label, slug, expectedHour] of [
+      [/06:30 Aube/, '0630', 6.5],
+      [/13:00 Midi/, '1300', 13],
+      [/18:50 Crép./, '1850', 18 + 50 / 60],
+      [/22:30 Nuit/, '2230', 22.5],
+    ]) {
+      await page.getByRole('button', { name: label }).click({ force: true });
+      await page.getByRole('button', { name: /Lycée · vue ADR-0003/ }).click({ force: true });
+      // Un saut d'heure peut déclencher un appel narratif : on le laisse sonner.
+      if (await page.getByRole('button', { name: /Laisser sonner/ }).count()) await page.keyboard.press('2');
+      await page.evaluate(() => window.__vvPauseTime?.());
+      await page.waitForTimeout(1_500);
+      await page.screenshot({ path: `${outputDir}/silhouette-${slug}.png`, timeout: 120_000 });
+      const atmo = await page.evaluate(() => window.__vvAtmosphere?.() ?? null);
+      await page.getByRole('button', { name: /^Lac$/ }).click({ force: true });
+      await page.waitForTimeout(1_500);
+      await page.screenshot({ path: `${outputDir}/lac-${slug}.png`, timeout: 120_000 });
+      const hashes = [hash(await page.screenshot({ clip: lakeClip, timeout: 120_000 }))];
+      await page.waitForTimeout(600);
+      hashes.push(hash(await page.screenshot({ clip: lakeClip, timeout: 120_000 })));
+      observations.push({
+        hour: slug,
+        expectedHour,
+        atmosphere: atmo,
+        lakeStable: hashes.every((value) => value === hashes[0]),
+      });
+    }
+    await page.getByRole('button', { name: /13:00 Midi/ }).click({ force: true });
+    const placed = await page.evaluate(() => window.__vvFlyAt?.(380, 0, 'school') ?? false);
+    if (!placed) throw new Error('Point de vue de parallaxe impossible');
+    await page.waitForTimeout(1_500);
+    const before = await page.evaluate(() => window.__vvPose?.() ?? null);
+    await page.screenshot({ path: `${outputDir}/parallaxe-avant.png`, timeout: 120_000 });
+    const walked = await page.evaluate(() => window.__vvWalk?.(200) ?? false);
+    if (!walked) throw new Error('Déplacement latéral impossible');
+    await page.waitForTimeout(1_000);
+    const after = await page.evaluate(() => window.__vvPose?.() ?? null);
+    await page.screenshot({ path: `${outputDir}/parallaxe-apres.png`, timeout: 120_000 });
+    const parallaxM = before && after ? Math.hypot(after.x - before.x, after.z - before.z) : 0;
+    await fs.writeFile(
+      `${outputDir}/capture.json`,
+      JSON.stringify(
+        {
+          capturedAt: new Date().toISOString(),
+          url: baseUrl,
+          profil: profile,
+          source: 'données BD TOPO livrées dans public/data, rendu Chromium SwiftShader',
+          webglContext: webglContexts[0] ?? null,
+          observations,
+          parallax: { before, after, displacementM: Number(parallaxM.toFixed(1)) },
+          failures,
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    const unstable = observations.filter((item) => !item.lakeStable);
+    if (failures.length) throw new Error(failures.join('\n'));
+    if (unstable.length) throw new Error(`Lac instable à ${unstable.map((item) => item.hour).join(', ')}`);
+    if (parallaxM < 50) throw new Error(`Parallaxe insuffisante : ${parallaxM} m`);
+    console.log(`Captures écrites dans ${outputDir}`);
+    await browser.close();
+    process.exit(0);
+  }
   if (depth) {
     // Bande basse du canvas : sol, routes et eau, sans ciel animé ni HUD.
     const groundClip = { x: 320, y: 620, width: 1160, height: 330 };

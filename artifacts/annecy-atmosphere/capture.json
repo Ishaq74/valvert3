@@ -1,0 +1,79 @@
+{
+  "capturedAt": "2026-12-08T00:54:36.582Z",
+  "url": "http://127.0.0.1:3000",
+  "profil": "atmosphere",
+  "source": "données BD TOPO livrées dans public/data, rendu Chromium SwiftShader",
+  "webglContext": {
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "unmaskedVendor": "Google Inc. (Google)",
+    "unmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "depthBits": 24,
+    "nearM": 0.5,
+    "farM": 28000,
+    "debugRendererInfoAvailable": true
+  },
+  "observations": [
+    {
+      "hour": "0630",
+      "expectedHour": 6.5,
+      "atmosphere": {
+        "hour": 6.5,
+        "fogColor": "#644c5f",
+        "fogDensity": 0.00013,
+        "background": "#644c5f"
+      },
+      "lakeStable": true
+    },
+    {
+      "hour": "1300",
+      "expectedHour": 13,
+      "atmosphere": {
+        "hour": 13,
+        "fogColor": "#c2dcf0",
+        "fogDensity": 0.0000906315789473684,
+        "background": "#c2dcf0"
+      },
+      "lakeStable": true
+    },
+    {
+      "hour": "1850",
+      "expectedHour": 18.833333333333332,
+      "atmosphere": {
+        "hour": 18.833333333333332,
+        "fogColor": "#edab7f",
+        "fogDensity": 0.00012039482598606566,
+        "background": "#edab7f"
+      },
+      "lakeStable": true
+    },
+    {
+      "hour": "2230",
+      "expectedHour": 22.5,
+      "atmosphere": {
+        "hour": 22.5,
+        "fogColor": "#192338",
+        "fogDensity": 0.00013,
+        "background": "#192338"
+      },
+      "lakeStable": true
+    }
+  ],
+  "parallax": {
+    "before": {
+      "x": -598.5,
+      "y": 508.3629898071289,
+      "z": 52,
+      "yaw": 3.141592653589793
+    },
+    "after": {
+      "x": -598.5,
+      "y": 508.3629898071289,
+      "z": 252,
+      "yaw": 3.141592653589793
+    },
+    "displacementM": 200
+  },
+  "failures": []
+}

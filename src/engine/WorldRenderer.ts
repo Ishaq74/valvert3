@@ -24,6 +24,19 @@ const SOFTWARE_DPR_FLOOR = 0.85;
 const LOW_END_DPR_CAP = 0.85;
 /** Plan proche prudent : 0,5 m au lieu de 0,1 m, sans reverse-Z ni seconde passe. */
 export const NEAR_PLANE_M = 0.5;
+/** Un seul FogExp2 pour toutes les couches : facteur et bornes traçés dans l'ADR-0005. */
+export const FOG_DENSITY_SCALE = 0.25;
+export const FOG_REFERENCE_HAZE = 0.0019;
+export const FOG_DENSITY_MIN = 0.00003;
+export const FOG_DENSITY_MAX = 0.00013;
+
+export function annecyFogDensity(base: number, haze: number): number {
+  return THREE.MathUtils.clamp(
+    base * FOG_DENSITY_SCALE * THREE.MathUtils.clamp(haze / FOG_REFERENCE_HAZE, 0.4, 1.4),
+    FOG_DENSITY_MIN,
+    FOG_DENSITY_MAX,
+  );
+}
 
 export interface WebGLContextInfo {
   version: string;
@@ -469,6 +482,15 @@ export class WorldRenderer {
       this.vz = 0;
     }
     this.applyDebugVisuals();
+  }
+
+  public getAtmosphereInfo(): { fogColor: string; fogDensity: number; background: string } {
+    const fog = this.scene.fog;
+    return {
+      fogColor: fog ? `#${fog.color.getHexString()}` : '',
+      fogDensity: fog instanceof THREE.FogExp2 ? fog.density : 0,
+      background: this.scene.background instanceof THREE.Color ? `#${this.scene.background.getHexString()}` : '',
+    };
   }
 
   public getFlyPose(): { x: number; y: number; z: number; yaw: number } {
@@ -1216,7 +1238,7 @@ export class WorldRenderer {
     this.scene.background = atmo.horizonColor;
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(atmo.horizonColor);
-      this.scene.fog.density = this.world.fogDensity ?? atmo.fogDensity;
+      this.scene.fog.density = annecyFogDensity(this.world.fogDensity ?? 0.0004, atmo.fogDensity);
     }
 
     this.hemi.color.copy(atmo.hemiSkyColor);
