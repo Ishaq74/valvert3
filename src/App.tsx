@@ -34,11 +34,14 @@ import type {
   DevControlsState,
   ProtagonistId,
   SaveSlotSummary,
+  SceneId,
   SeasonId,
   UiMode,
 } from './types/game';
 
 const DEV_TOOLS = import.meta.env.DEV;
+/** Mode benchmark explicite : API de mesure silencieuse, aucun panneau visible. */
+const BENCHMARK = new URLSearchParams(window.location.search).has('benchmark');
 
 export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -196,6 +199,69 @@ export default function App() {
       delete global.__vvWalk;
     };
   }, []);
+
+  // API de mesure silencieuse, active seulement avec ?benchmark=1 en Release.
+  // Aucun bouton ni HUD de développement n'est rendu dans ce mode.
+  useEffect(() => {
+    if (!BENCHMARK) return;
+    type BenchAnchors = Record<string, { x: number; z: number; yaw: number }>;
+    const global = window as Window & {
+      __vvBenchmark?: {
+        metrics: () => typeof benchmarkRef.current;
+        anchors: () => BenchAnchors;
+        teleport: (scene: SceneId, x: number, z: number, yaw: number) => boolean;
+        setTime: (minutes: number) => boolean;
+        pauseTime: (paused: boolean) => boolean;
+      };
+    };
+    global.__vvBenchmark = {
+      metrics: () => ({
+        ...benchmarkRef.current,
+        stats: benchmarkRef.current.stats ? { ...benchmarkRef.current.stats } : null,
+      }),
+      anchors: () => {
+        const world = worldRef.current;
+        const interiors = interiorsRef.current;
+        const anchors: BenchAnchors = {};
+        if (world) {
+          if (world.storyAnchors?.school) anchors.school = world.storyAnchors.school;
+          anchors.park = world.startPos;
+          if (world.landscapeViewpoints) anchors.lake = world.landscapeViewpoints.lake;
+        }
+        if (interiors) {
+          for (const key of ['apartment', 'classroom', 'claireHome'] as const) {
+            anchors[key] = interiors[key].spawn;
+          }
+        }
+        return anchors;
+      },
+      teleport: (scene, x, z, yaw) => {
+        const engine = engineRef.current;
+        const renderer = rendererRef.current;
+        if (!engine || !renderer || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+        engine.teleportActive(scene, x, z, yaw);
+        renderer.syncActiveSceneVisibility(scene);
+        benchmarkRef.current.scene = scene;
+        return true;
+      },
+      setTime: (minutes) => {
+        const engine = engineRef.current;
+        if (!engine || !Number.isFinite(minutes)) return false;
+        engine.setWorldTimeMinutes(minutes);
+        return true;
+      },
+      pauseTime: (paused) => {
+        const next = { ...devStateRef.current, timePaused: paused };
+        devStateRef.current = next;
+        setDevState(next);
+        rendererRef.current?.setDevState(next);
+        return true;
+      },
+    };
+    return () => {
+      delete global.__vvBenchmark;
+    };
+  }, []);
   devStateRef.current = devState;
   const [dialogue, setDialogue] = useState<ActiveDialogue | null>(null);
   const [promptLabel, setPromptLabel] = useState<string | null>(null);
@@ -206,6 +272,12 @@ export default function App() {
   const [devFps, setDevFps] = useState<number>(60);
   const [perfStats, setPerfStats] = useState<FrameStats | null>(null);
   const [webglContext, setWebglContext] = useState<WebGLContextInfo | null>(null);
+  const benchmarkRef = useRef<{
+    stats: FrameStats | null;
+    quality: QualityState | null;
+    context: WebGLContextInfo | null;
+    scene: string;
+  }>({ stats: null, quality: null, context: null, scene: 'exterior' });
   const [qualityState, setQualityState] = useState<QualityState | null>(null);
   const [bakedActive, setBakedActive] = useState(false);
   const [perfVisible, setPerfVisible] = useState(false);
@@ -352,9 +424,18 @@ export default function App() {
                 rendererRef.current?.setDevState(next);
               },
               onFpsUpdate: (fps) => setDevFps(fps),
-              onPerfUpdate: (stats) => setPerfStats(stats),
-              onQualityUpdate: (state) => setQualityState(state),
-              onContextInfo: (info) => setWebglContext(info),
+              onPerfUpdate: (stats) => {
+                setPerfStats(stats);
+                benchmarkRef.current.stats = stats;
+              },
+              onQualityUpdate: (state) => {
+                setQualityState(state);
+                benchmarkRef.current.quality = state;
+              },
+              onContextInfo: (info) => {
+                setWebglContext(info);
+                benchmarkRef.current.context = info;
+              },
             },
           );
           rendererRef.current = wr;

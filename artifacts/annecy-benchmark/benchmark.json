@@ -1,0 +1,119 @@
+{
+  "generatedAt": "2026-12-08T02:37:21.930Z",
+  "url": "http://127.0.0.1:4173/?benchmark=1",
+  "protocole": "build de production, ?benchmark=1, trois passages (un froid, deux chauds), extérieur 12 s + intérieur 12 s, dix frontières de tuiles",
+  "world": "Annecy actif (aucun ?lod historique)",
+  "webglContext": {
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+    "vendor": "WebKit",
+    "renderer": "WebKit WebGL",
+    "unmaskedVendor": "Google Inc. (Google)",
+    "unmaskedRenderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+    "depthBits": 24,
+    "nearM": 0.5,
+    "farM": 28000,
+    "debugRendererInfoAvailable": true
+  },
+  "targetMachine": false,
+  "passes": [
+    {
+      "kind": "cold",
+      "exterior": {
+        "samples": 17,
+        "p50Ms": 800,
+        "p95Ms": 1600,
+        "p99Ms": 1600,
+        "drawCalls": 329,
+        "triangles": 496075,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 15,
+        "p50Ms": 816.6,
+        "p95Ms": 1666.6,
+        "p99Ms": 1666.6,
+        "drawCalls": 32,
+        "triangles": 384,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "tileBorders": {
+        "visited": 10,
+        "expected": 10,
+        "memoryBeforeMb": 179.3,
+        "memoryAfterMb": 179.3
+      }
+    },
+    {
+      "kind": "hot",
+      "exterior": {
+        "samples": 16,
+        "p50Ms": 800,
+        "p95Ms": 1583.3,
+        "p99Ms": 1583.3,
+        "drawCalls": 329,
+        "triangles": 496147,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 18,
+        "p50Ms": 766.7,
+        "p95Ms": 1240.4,
+        "p99Ms": 1240.4,
+        "drawCalls": 32,
+        "triangles": 384,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "tileBorders": {
+        "visited": 10,
+        "expected": 10,
+        "memoryBeforeMb": 179.3,
+        "memoryAfterMb": 179.3
+      }
+    },
+    {
+      "kind": "hot",
+      "exterior": {
+        "samples": 16,
+        "p50Ms": 500,
+        "p95Ms": 1583.2,
+        "p99Ms": 1583.2,
+        "drawCalls": 329,
+        "triangles": 496075,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "interior": {
+        "samples": 17,
+        "p50Ms": 766.6,
+        "p95Ms": 2400,
+        "p99Ms": 2400,
+        "drawCalls": 32,
+        "triangles": 384,
+        "pendingTiles": 0,
+        "qualityTier": 4,
+        "memoryMb": 179.3
+      },
+      "tileBorders": {
+        "visited": 10,
+        "expected": 10,
+        "memoryBeforeMb": 179.3,
+        "memoryAfterMb": 179.3
+      }
+    }
+  ],
+  "worstExteriorP95Ms": 1600,
+  "worstInteriorP95Ms": 2400,
+  "objectiveMs": 16.7,
+  "floorMs": 22.2,
+  "verdict": "target-machine-not-measured",
+  "failures": []
+}

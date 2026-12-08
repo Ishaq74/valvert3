@@ -4,8 +4,8 @@ French-language narrative open-world sim. React 19 + Vite 8 + TS 7 + Three.js. T
 
 ## Commands
 
-- Verify with `pnpm lint` (`tsc --noEmit`) **and** `pnpm test` (`tsx --test tests/*.test.ts` : narrative, cartographie Annecy, horizon, streaming, sauvegardes). After the P0 stabilisation (issues #18–#22) both are green: 153 tests, no TypeScript diagnostics, and `pnpm build` passes. `pnpm format:check` remains red on pre-existing files. See `docs/audit/audit-exterieur-2026-12-06.md` for the historical defect list. `pnpm format` / `pnpm format:check` use Prettier. ESLint is intentionally absent: `typescript-eslint` does not support TS 7.0 yet.
-- `pnpm dev` serves on port 3000 / 0.0.0.0; `pnpm build` and `pnpm preview` for production. `pnpm clean` uses POSIX `rm -rf dist server.js` — run it in Git Bash or delete `dist` manually on Windows.
+- Verify with `pnpm lint` (`tsc --noEmit`) **and** `pnpm test` (`tsx --test tests/*.test.ts` : narrative, cartographie Annecy, horizon, streaming, sauvegardes). After the P0 stabilisation (issues #18–#22) both are green: 156 tests, no TypeScript diagnostics, and `pnpm build` passes. `pnpm format:check` remains red on pre-existing files. See `docs/audit/audit-exterieur-2026-12-06.md` for the historical defect list. `pnpm format` / `pnpm format:check` use Prettier. ESLint is intentionally absent: `typescript-eslint` does not support TS 7.0 yet.
+- `pnpm dev` serves on port 3000 / 0.0.0.0; `pnpm build` and `pnpm preview` for production. `pnpm clean` uses POSIX `rm -rf dist server.js` — run it in Git Bash or delete `dist` manually on Windows. `pnpm benchmark:annecy` runs the reproducible production benchmark against `http://127.0.0.1:4173/?benchmark=1` (see `docs/benchmark.md`); `?benchmark=1` exposes a silent measurement API only, never a visible dev panel.
 - **pnpm is the package manager** (`packageManager: pnpm@10.28.0`, `pnpm-lock.yaml`). Do not reintroduce `bun.lock`. CI uses `pnpm install --frozen-lockfile`.
 
 ## Architecture

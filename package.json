@@ -19,6 +19,7 @@
     "bake:annecy": "node scripts/bake-annecy-tiles.mjs",
     "validate:annecy-bake": "node scripts/bake-annecy-tiles.mjs --validate",
     "report:annecy-geometry": "node scripts/report-annecy-geometry.mjs",
+    "benchmark:annecy": "node scripts/benchmark-annecy.mjs",
     "cartography:annecy": "pnpm fetch:annecy && pnpm fetch:annecy:terrain && pnpm bake:annecy",
     "validate:annecy-navigation": "tsx scripts/check-annecy-navigation.ts"
   },
